@@ -1,0 +1,89 @@
+<p align="left">
+  <img src="images/icon.png" alt="Lumia Studio Logo" width="96" height="96">
+</p>
+
+# Lumia Studio (`v1.0.0`)
+
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
+[![Dalamud API 15](https://img.shields.io/badge/Dalamud-API%2015-brightgreen.svg)](#dalamud-custom-repository)
+[![ReShade 6.0+](https://img.shields.io/badge/ReShade-6.0%2B%20Add--on%20Support-orange.svg)](#dalamud-custom-repository)
+
+**Lumia Studio** is a **100% free, original, zero-dependency** all-in-one virtual photography studio for **Final Fantasy XIV** (GPose & Gameplay). It combines a unified Dalamud plugin (`/lumia`), an auto-loaded native ReShade 6 add-on bridge (`LumiaStudioBridge.addon64`), and **6 core studio shaders** — built to complement **Ktisis** & **Brio** with Native Pre-UI rendering, surface-aware PBR lighting, GPose Stacked Optical DoF, True Pre-Tonemap HDR color grading, 4K/8K hotsampling support, and a Live 90° Vertical Previewer with lossless Auto-Rotate & Auto-Crop.
+
+Every module includes an independent **ON/OFF** toggle and **GPose-Only** guard with **0% GPU overhead** when inactive.
+
+---
+
+## Feature Summary
+
+* **Zero-Step Native Bridge, Pre-UI & Guided Setup:** Automatically loads the bundled `LumiaStudioBridge.addon64` (`v1.0.0`) straight from the plugin folder with **Native Pre-UI Rendering** (shaders render cleanly underneath FFXIV menus & HUD), **Surface-Aware PBR Lighting** (real skin, hair, fabric, and metal response), **True Pre-Tonemap HDR**, **4K/8K Hotsampling Scaling** with live resolution badge, **GShade safety** (never writes to managed `gshade-shaders`), and **1-Click Smart Fast Reload**.
+* **Studio Lighting, Live-FOV SSGI & Volumetric GodRays (`/llight`):**
+  * Up to **20 world-space studio lights** — Softbox, Spotlight (with Gobos), Point, Sun, **Tube**, **Ring**, **3D Curved Spline** *(Arch / S-Curve / Halo Loop)*, **Plane Light**, and **IES Photometric** *(real `.ies` LM-63 import + 6 built-in profiles)* — with optional depth-occluded **Visible 3D Neon** and **8 Dynamic Soft Shadow Slots**.
+  * 3D viewport badge selection (`1–20`), **3D Rotation Trackball (X/Y/Z)**, **ImGuizmo** (`Move / Rotate / Scale`), `Shift+Click` group select, `Alt+Drag` instant duplicate, 40-step Undo/Redo, Darkroom backdrop dimming, Skin SSS, and 6 Quick Rigs.
+  * **Live-FOV & Motion-Aware SSGI/AO** (`Lumia_SSGI_Studio.fx`) with real-time FFXIV camera FOV sync, 3D camera-motion anti-ghosting, Auto Quality (GPose Ultra / Gameplay Fast), 4K/8K-consistent denoising, and Darkroom sky-bounce dimming.
+  * **Volumetric GodRays** (`Lumia_GodRays.fx`): 4 intuitive source modes — **Directional Angle** *(Compass Dial for parallel shafts)*, **Screen Source** *(2D Pad + Viewport Drag)*, **3D World Gizmo**, and **Link Studio Light**.
+* **Camera Science, Stacked Optical DoF & True HDR Color Grading (`/lcolor` / `/lgrade`):**
+  * **GPose Stacked Optical DoF & Portrait Auto-Blur** (`Lumia_OpticsDOF.fx`): Cinema-grade multi-frame physical bokeh with **zero hair halos**, luminous HDR night bokeh, **Portrait Auto-Blur** with fine hair-edge protection, **Auto-Stack on 4K/8K Upscale**, and **True 3D Head-Bone Eye-AF** (`j_kao`) across all races, emotes, and Ktisis/Brio poses.
+  * **48 Built-in Starter Looks:** 15 curated GPose mood looks (**5 Dreamy**, **5 Natural**, **5 Gothic**) plus **33 Camera ISP Profiles & Signature Looks** across 7 iconic brands *(Hasselblad, Leica, Sony, Fujifilm, Canon, Nikon, Kodak 35mm)*.
+  * **32-Bit HDR Color Studio** (`Lumia_ColorStudio.fx`): True HDR Highlight Recovery & Optical Halation, Live HDR Inspector, Bradford LMS White Balance, Exposure EV, Pivot Contrast, Tone Zones, Half-Res Bilateral Clarity, 2D Lift/Gamma/Gain Color Wheels, Skin-Safe Oklab Vibrance/Saturation, 6-Band Selective HSL, Monotone PCHIP Spline Curves, Filmic Tonemappers *(AgX / ACES / Neutral / Soft Print)*, A/B Compare, and 4-mode Split-Screen Wipe.
+* **Unified Hub, Vertical Previewer & Lossless Auto-Crop (`/lumia`):**
+  * Glass / Soft Accent UI with quick vector toggles, **Full-Scene Presets** *(Lights + SSGI + GodRays + Lens DoF + Color in one JSON)*, built-in **User Guide & Patch Notes**, and **Live 90° Rotated Vertical Previewer** (`Lumia_VerticalPreview.fx`) with **Lossless Auto-Rotate & Pixel-Exact Auto-Crop** (`9:16`, `4:5`, `1:1`, etc., automatically saved to a non-destructive `Cropped\` folder and always hidden in screenshots).
+
+---
+
+## Dalamud Custom Repository
+
+### Requirements
+* **ReShade 6.0+** installed with **Full Add-on Support** enabled *(GShade without ReShade 6 add-on API is not supported)*.
+* **FFXIV / Dalamud** (API 15).
+
+### 1-Click Installation
+1. In FFXIV, open **Dalamud Settings (`/xlsettings`) → Experimental → Custom Plugin Repositories**.
+2. Add this repository URL and click **Save**:
+   ```text
+   https://raw.githubusercontent.com/Avalandor/Lumia-Studio/main/pluginmaster.json
+   ```
+3. Open **Plugin Installer (`/xlplugins`)**, search for **Lumia Studio**, and click **Install**.
+4. Type **`/lumia`** in-game, open **Settings (Gear icon) → Guided Shader Setup**, verify the destination (`GShade Custom Shaders\Shaders` or `reshade-shaders\Shaders` — never `gshade-shaders`), click **Install / Update Core Shaders** and **Install Base Presets**, then click **Reload ReShade**.
+5. Verify your Depth Buffer is configured in the ReShade **Add-ons → Depth** tab.
+
+---
+
+## Core Shader Suite (6 Bundled Shaders — Zero External Textures)
+Located in [`Shaders/`](Shaders/):
+* `Lumia_SSGI_Studio.fx` — Live-FOV & Motion-Aware SSGI/AO
+* `Lumia_StudioLight.fx` — 20 World-Space PBR Studio Lights, Visible 3D Neon & IES Photometric
+* `Lumia_GodRays.fx` — 3D-Tracked Volumetric GodRays
+* `Lumia_OpticsDOF.fx` — GPose Stacked Optical DoF, Portrait Auto-Blur & 3D Eye-AF
+* `Lumia_ColorStudio.fx` — 33 Camera ISP Profiles & 32-Bit True HDR Color Grading
+* `Lumia_VerticalPreview.fx` — Live 90° Upright Vertical Previewer *(Hidden In Screenshots)*
+
+---
+
+## Recommended ReShade Pipeline Order
+
+```text
+Lumia_SSGI_Studio       (Live-FOV SSGI & AO)
+ -> Lumia_StudioLight   (20 World-Space PBR Lights, Neon & IES)
+ -> Lumia_GodRays       (Volumetric GodRays)
+ -> Lumia_OpticsDOF     (Stacked Optical DoF & 3D Head-Bone Eye-AF)
+ -> Lumia_ColorStudio   (33 Camera ISP & 32-Bit True HDR Grading)
+ -> Lumia_VerticalPreview (Optional Live 90° Upright Previewer — Hidden In Screenshots)
+```
+*(Native Pre-UI renders all effects cleanly underneath FFXIV's menus and HUD automatically.)*
+
+> **Tip — Enhancing Your GPose Further (Mix & Match Friendly):** Lumia Studio's 2 official Master Presets intentionally include only the 6 core shaders to keep your pipeline fast and clutter-free. Feel free to combine Lumia Studio with your favorite third-party ReShade shaders:
+> * **Bloom / Soft Glow / Halation:** Place *after* `Lumia_OpticsDOF` and *before* `Lumia_ColorStudio`.
+> * **Anti-Aliasing (SMAA / FXAA / TAA), Sharpening (CAS / LumaSharpen), or Film Grain:** Place *after* `Lumia_ColorStudio` and *before* `Lumia_VerticalPreview`.
+
+---
+
+## Building From Source
+* **Bridge (`Bridge/`):** Requires Visual Studio Build Tools (MSVC x64, C++17). Run `Bridge\build_bridge.bat` → outputs `Bridge\out\LumiaStudioBridge.addon64` *(static CRT `/MT`, `/W4`, `/guard:cf`)*.
+* **Dalamud Plugin (`LumiaStudio/`):** Requires .NET 10 SDK. Place your local Dalamud assemblies into `LumiaStudio\lib\` (see `lib\README.txt`) and build `LumiaStudio\LumiaStudio.csproj`. The project automatically bundles `Bridge\out\LumiaStudioBridge.addon64`, the 6 core `.fx` shaders, and both official Master Base Presets.
+
+---
+
+## License & Credits
+* Licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see [`LICENSE`](LICENSE).
+* ReShade Add-on API headers in `Bridge/third_party/reshade/include/` are licensed under BSD-3-Clause by Patrick Mours (`crosire`).
