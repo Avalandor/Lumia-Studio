@@ -1,6 +1,6 @@
 // ============================================================================
-//  Lumia_ColorStudio.fx  (v1.2.0)
-//  @version 1.1.0
+//  Lumia_ColorStudio.fx  (v1.2.1)
+//  @version 1.1.1
 //  Pure Plugin-Driven Universal Camera ISP, Solaris-Class HDR Bloom,
 //  Spectral Chromatic Aberration & 32-Bit Color Grading Engine for FFXIV
 //  100% Controlled by Lumia Studio Dalamud Plugin (/lumia)
@@ -1279,22 +1279,36 @@ namespace LumiaColorStudio
         float  aspect  = float(BUFFER_WIDTH) * BUFFER_RCP_HEIGHT;
         float2 aspectD = delta * float2(aspect, 1.0);
         float  r       = length(aspectD);
-        float2 pxScale = ReShade::PixelSize * (GetResolutionScale() * 14.0 * caStr);
+        float2 pxScale = ReShade::PixelSize * (GetResolutionScale() * 32.0 * caStr);
+        float  fallMix = saturate(edgeFalloff * 1.45);
 
         float2 shift = float2(0.0, 0.0);
         if (caMode > 0.5 && caMode < 1.5)
         {
             // Mode 1: Anamorphic Horizontal Lateral Dispersion
-            float hMask = smoothstep(edgeFalloff * 0.45, 0.92, abs(delta.x) * 2.0);
-            float sgn   = (delta.x >= 0.0) ? 1.0 : -1.0;
-            shift = float2(sgn * hMask * pxScale.x * 1.15, 0.0);
+            // edgeFalloff = 0.00 -> uniform full-frame horizontal prism; higher -> outward from center
+            float hCurve = smoothstep(edgeFalloff * 0.35, 0.78, abs(delta.x) * 2.0);
+            float mask   = lerp(1.0, hCurve, fallMix);
+            float sgn    = (edgeFalloff < 0.05) ? 1.0 : ((delta.x >= 0.0) ? 1.0 : -1.0);
+            shift = float2(sgn * mask * pxScale.x * 1.15, 0.0);
+        }
+        else if (caMode >= 1.5)
+        {
+            // Mode 2: Classic 3-Channel Editorial RGB Split
+            // edgeFalloff = 0.00 -> crisp uniform full-frame RGB shift; higher -> radial lens corner split
+            float radialCurve = smoothstep(edgeFalloff * 0.45, 0.85, r);
+            float mask        = lerp(1.0, radialCurve, fallMix);
+            float2 radDir     = aspectD / max(r, 0.08);
+            float2 dir        = lerp(float2(1.0, 0.12), radDir, saturate(edgeFalloff * 3.0));
+            shift = dir * (mask * pxScale);
         }
         else
         {
-            // Mode 0 (Radial Spectral Prism) & Mode 2 (Classic 3-Channel Radial RGB)
-            float radialMask = smoothstep(edgeFalloff * 0.55, 0.95, r);
-            float2 dir = (r > 1e-4) ? (aspectD / r) : float2(0.0, 0.0);
-            shift = dir * (radialMask * pxScale);
+            // Mode 0: Radial Spectral Prism (0.00 = strong full-frame radial; higher = center-protected lens)
+            float radialCurve = smoothstep(edgeFalloff * 0.45, 0.85, r);
+            float mask        = lerp(1.0, radialCurve, fallMix);
+            float2 dir        = aspectD / max(r, 0.08);
+            shift = dir * (mask * pxScale);
         }
 
         if (dot(shift, shift) < 1e-10)
@@ -1310,17 +1324,17 @@ namespace LumiaColorStudio
         }
         else
         {
-            // Modes 0 & 1: 7-Tap Continuous Spectral Prism (Red->Orange->Yellow->Green->Cyan->Blue->Violet)
-            // Exact per-channel normalization (sumR=2.55, sumG=3.10, sumB=2.80) guarantees 0% white-balance drift!
+            // Modes 0 & 1: Crisp 7-Tap Continuous Spectral Prism (Red->Orange->Yellow->Green->Cyan->Blue->Violet)
+            // Exact per-channel normalization (sumR=2.10, sumG=2.60, sumB=2.10; Green centroid = 0.000) -> 0% tint drift!
             static const float  kOff[7] = { -1.000, -0.667, -0.333, 0.000, 0.333, 0.667, 1.000 };
             static const float3 kW[7]   = {
                 float3(1.00, 0.00, 0.00),
-                float3(0.85, 0.30, 0.00),
-                float3(0.45, 0.80, 0.00),
-                float3(0.00, 1.00, 0.20),
-                float3(0.00, 0.75, 0.70),
-                float3(0.00, 0.25, 1.00),
-                float3(0.25, 0.00, 0.90)
+                float3(0.75, 0.15, 0.00),
+                float3(0.25, 0.65, 0.00),
+                float3(0.00, 1.00, 0.00),
+                float3(0.00, 0.65, 0.30),
+                float3(0.00, 0.15, 0.80),
+                float3(0.10, 0.00, 1.00)
             };
 
             float3 acc = float3(0.0, 0.0, 0.0);
@@ -1332,7 +1346,7 @@ namespace LumiaColorStudio
                     : tex2Dlod(sGraded, float4(saturate(uv + shift * kOff[i]), 0.0, 0.0)).rgb;
                 acc += tap * kW[i];
             }
-            caCol = acc * float3(1.0 / 2.55, 1.0 / 3.10, 1.0 / 2.80);
+            caCol = acc * float3(1.0 / 2.10, 1.0 / 2.60, 1.0 / 2.10);
         }
 
         // Fringe intensity / saturation control + Master Strength blend
@@ -1414,7 +1428,7 @@ namespace LumiaColorStudio
 //  TECHNIQUE
 // ============================================================================
 technique Lumia_ColorStudio <
-    ui_label = "Lumia Color Studio v1.1.0 (Plugin-Driven + Solaris HDR Bloom + Spectral CA)";
+    ui_label = "Lumia Color Studio v1.1.1 (Plugin-Driven + Solaris HDR Bloom + Spectral CA)";
     ui_tooltip = "100% Plugin-Driven Universal Camera ISP, Solaris-Class 6-Mip HDR Bloom, 7-Tap Spectral Chromatic Aberration & 32-bit Color Grading Engine controlled via /lumia. Supports Native Pre-Tonemap HDR, Object Masking, and zero-cost passthrough when disabled.";
 >
 {

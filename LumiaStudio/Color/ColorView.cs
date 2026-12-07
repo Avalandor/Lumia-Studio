@@ -533,9 +533,9 @@ public sealed class ColorView
             }
 
             float caFall = look.CaEdgeFalloff;
-            if (SliderWithUndo("Center Safe Zone (Edge Falloff)", ref caFall, 0.0f, 1.0f, "%.2f", 0.35f)) look.CaEdgeFalloff = caFall;
+            if (SliderWithUndo("Center Safe Zone (Edge Falloff)", ref caFall, 0.0f, 1.0f, "%.2f", 0.20f)) look.CaEdgeFalloff = caFall;
             if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("Higher values keep your character's face in the center razor-sharp while fringes appear near frame edges.");
+                ImGui.SetTooltip("0.00 = Full-frame uniform dispersion (great for 9:16 vertical portraits).\nHigher values keep the center sharp while fringes appear near frame edges.");
 
             float caSat = look.CaFringeSat;
             if (SliderWithUndo("Fringe Intensity / Saturation", ref caSat, 0.5f, 2.0f, "%.2f", 1.0f)) look.CaFringeSat = caSat;
@@ -545,7 +545,7 @@ public sealed class ColorView
                 _state.PushUndo();
                 look.CaStrength = 0f;
                 look.CaMode = 0;
-                look.CaEdgeFalloff = 0.35f;
+                look.CaEdgeFalloff = 0.20f;
                 look.CaFringeSat = 1.0f;
             }
             ImGui.EndDisabled();

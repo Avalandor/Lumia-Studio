@@ -85,7 +85,7 @@ public sealed class ColorGradingSnapshot
     // Stage 9: Spectral Prism Chromatic Aberration (Post-Grading Lens Finishing)
     public float CaStrength { get; set; } = 0.0f;          // -1.0 .. +1.0 (0 = Off)
     public int   CaMode { get; set; } = 0;                 // 0 = Radial Prism, 1 = Anamorphic Horizontal, 2 = Classic RGB
-    public float CaEdgeFalloff { get; set; } = 0.35f;      // 0.0 .. 1.0 center safe-zone protection
+    public float CaEdgeFalloff { get; set; } = 0.20f;      // 0.0 = full-frame uniform, 0.2..1.0 = center safe-zone protection
     public float CaFringeSat { get; set; } = 1.0f;         // 0.5 .. 2.0 spectral fringe intensity
 
     public static readonly JsonSerializerSettings JsonSettings = new()
@@ -354,7 +354,7 @@ public sealed class ColorState
 
         s.CaStrength    = ClampF(s.CaStrength, -1.0f, 1.0f, 0.0f);
         s.CaMode        = Math.Clamp(s.CaMode, 0, 2);
-        s.CaEdgeFalloff = ClampF(s.CaEdgeFalloff, 0.0f, 1.0f, 0.35f);
+        s.CaEdgeFalloff = ClampF(s.CaEdgeFalloff, 0.0f, 1.0f, 0.20f);
         s.CaFringeSat   = ClampF(s.CaFringeSat, 0.5f, 2.0f, 1.0f);
     }
 }
