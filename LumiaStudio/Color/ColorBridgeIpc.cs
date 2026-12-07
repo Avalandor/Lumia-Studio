@@ -61,6 +61,12 @@ public unsafe struct HCBridgeDataV1
 
     // Stage 5 — Baked Freehand Spline Curve LUT (1,040 bytes)
     public fixed float CurveLUT[260]; // 65 * 4
+
+    // Stage 6 — Solaris-Class 6-Mip HDR Bloom & Spectral Chromatic Aberration (64 bytes)
+    public fixed float Bloom0[4];     // intensity, threshold, exposure, radius
+    public fixed float Bloom1[4];     // saturation, softKnee, blendMode, showBloomOnly
+    public fixed float Bloom2[4];     // tintR, tintG, tintB, hdrBoost
+    public fixed float CA0[4];        // strength, mode, edgeFalloff, fringeSat
 }
 
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
@@ -87,9 +93,9 @@ public enum ColorConnectionStatus
 
 public sealed unsafe class ColorBridgeIpc : IDisposable
 {
-    private const uint IpcMagic = 0x48434C32u;     // 'HCL2'
-    private const uint IpcVersion = 2u;
-    private static readonly string IpcMapName = $@"Local\LumiaColorIPC_v2_{Environment.ProcessId}";
+    private const uint IpcMagic = 0x48434C33u;     // 'HCL3'
+    private const uint IpcVersion = 3u;
+    private static readonly string IpcMapName = $@"Local\LumiaColorIPC_v3_{Environment.ProcessId}";
 
     private const uint StatusMagic = 0x48435332u;  // 'HCS2'
     private const uint StatusVersion = 2u;
@@ -218,6 +224,12 @@ public sealed unsafe class ColorBridgeIpc : IDisposable
             data.CurveLUT[i * 4 + 2] = c.Z;
             data.CurveLUT[i * 4 + 3] = c.W;
         }
+
+        // Stage 6: Solaris-Class 6-Mip HDR Bloom & Spectral Chromatic Aberration
+        Set4(data.Bloom0, look.BloomIntensity, look.BloomThreshold, look.BloomExposure, look.BloomRadius);
+        Set4(data.Bloom1, look.BloomSaturation, look.BloomSoftKnee, look.BloomBlendMode, look.BloomShowOnly ? 1f : 0f);
+        Set4(data.Bloom2, look.BloomTint.X, look.BloomTint.Y, look.BloomTint.Z, look.BloomHdrBoost);
+        Set4(data.CA0,    look.CaStrength, look.CaMode, look.CaEdgeFalloff, look.CaFringeSat);
 
         try
         {

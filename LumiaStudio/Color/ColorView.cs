@@ -60,6 +60,17 @@ public sealed class ColorView
         "Neutral Highlight Roll-Off",
         "Soft Film Print (Matte & Smooth)",
     ];
+    private static readonly string[] BloomBlendModes =
+    [
+        "Filmic HDR Add (Physical Pre-Tonemap)",
+        "Dreamy Soft Screen (Solaris Haze)",
+    ];
+    private static readonly string[] CaModes =
+    [
+        "Radial Spectral Prism (7-Tap Optical Lens)",
+        "Anamorphic Horizontal Prism (7-Tap Cinema)",
+        "Classic 3-Channel RGB Split",
+    ];
     private static readonly string[] HslBandNames =
     [
         "Red / Skin", "Yellow / Gold", "Green / Foliage",
@@ -389,6 +400,157 @@ public sealed class ColorView
                 if (SliderWithUndo("Halation Radius", ref hr, 0.40f, 2.50f, "%.2f")) cam.HalationRadius = hr;
                 Vector3 hTint = cam.HalationTint;
                 if (ColorEdit3WithUndo("Halation Tint", ref hTint)) cam.HalationTint = hTint;
+            }
+        }
+
+        if (ImGui.CollapsingHeader("Solaris-Class HDR Bloom (6-Mip Pyramid)", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            ImGui.TextDisabled("Quick Solaris Presets:");
+            ImGui.SameLine(0, 6);
+            if (ImGui.SmallButton("Off##bloom"))
+            {
+                _state.PushUndo();
+                look.BloomIntensity = 0f;
+                look.BloomShowOnly = false;
+            }
+            ImGui.SameLine(0, 4);
+            if (ImGui.SmallButton("Subtle Cinema##bloom"))
+            {
+                _state.PushUndo();
+                look.BloomIntensity = 0.28f;
+                look.BloomThreshold = 0.52f;
+                look.BloomExposure = 0.25f;
+                look.BloomRadius = 0.90f;
+                look.BloomSaturation = 1.10f;
+                look.BloomSoftKnee = 0.70f;
+                look.BloomBlendMode = 0;
+                look.BloomTint = Vector3.One;
+                look.BloomHdrBoost = 1.0f;
+            }
+            ImGui.SameLine(0, 4);
+            if (ImGui.SmallButton("Solaris Dreamy##bloom"))
+            {
+                _state.PushUndo();
+                look.BloomIntensity = 0.55f;
+                look.BloomThreshold = 0.12f;
+                look.BloomExposure = 0.45f;
+                look.BloomRadius = 1.45f;
+                look.BloomSaturation = 1.18f;
+                look.BloomSoftKnee = 0.85f;
+                look.BloomBlendMode = 1;
+                look.BloomTint = Vector3.One;
+                look.BloomHdrBoost = 1.10f;
+            }
+            ImGui.SameLine(0, 4);
+            if (ImGui.SmallButton("Golden Haze##bloom"))
+            {
+                _state.PushUndo();
+                look.BloomIntensity = 0.62f;
+                look.BloomThreshold = 0.22f;
+                look.BloomExposure = 0.55f;
+                look.BloomRadius = 1.55f;
+                look.BloomSaturation = 1.30f;
+                look.BloomSoftKnee = 0.80f;
+                look.BloomBlendMode = 1;
+                look.BloomTint = new Vector3(1.00f, 0.88f, 0.72f);
+                look.BloomHdrBoost = 1.15f;
+            }
+            ImGui.SameLine(0, 4);
+            if (ImGui.SmallButton("Neon Glow##bloom"))
+            {
+                _state.PushUndo();
+                look.BloomIntensity = 0.68f;
+                look.BloomThreshold = 0.45f;
+                look.BloomExposure = 0.80f;
+                look.BloomRadius = 1.15f;
+                look.BloomSaturation = 1.45f;
+                look.BloomSoftKnee = 0.60f;
+                look.BloomBlendMode = 0;
+                look.BloomTint = Vector3.One;
+                look.BloomHdrBoost = 1.35f;
+            }
+
+            float bInt = look.BloomIntensity;
+            if (SliderWithUndo("Bloom Intensity", ref bInt, 0f, 2.0f, "%.2f")) look.BloomIntensity = bInt;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("6-Mip HDR Pyramidal Bloom (runs in linear Pre-Tonemap space using Native HDR when active).\n0.00 = Zero-cost OFF.");
+
+            if (look.BloomIntensity > 0.001f)
+            {
+                int bMode = look.BloomBlendMode;
+                ImGui.SetNextItemWidth(260);
+                if (ImGui.Combo("Bloom Blend Mode", ref bMode, BloomBlendModes, BloomBlendModes.Length))
+                {
+                    _state.PushUndo();
+                    look.BloomBlendMode = bMode;
+                }
+
+                float bRad = look.BloomRadius;
+                if (SliderWithUndo("Bloom Radius / Spread", ref bRad, 0.15f, 2.0f, "%.2f")) look.BloomRadius = bRad;
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("Controls multi-octave spread from tight specular sparkle to wide dreamy Solaris atmosphere.");
+
+                float bExp = look.BloomExposure;
+                if (SliderWithUndo("HDR Exposure (EV)", ref bExp, -2.0f, 2.5f, "%+.2f EV")) look.BloomExposure = bExp;
+
+                float bThr = look.BloomThreshold;
+                if (SliderWithUndo("Highlight Threshold", ref bThr, 0.0f, 1.25f, "%.2f")) look.BloomThreshold = bThr;
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("0.00 = Dreamy full-scene Solaris atmosphere.\n0.40 - 0.85 = Clean cinema highlight bloom.");
+
+                float bKnee = look.BloomSoftKnee;
+                if (SliderWithUndo("Threshold Soft Knee", ref bKnee, 0.0f, 1.0f, "%.2f")) look.BloomSoftKnee = bKnee;
+
+                float bSat = look.BloomSaturation;
+                if (SliderWithUndo("Bloom Saturation", ref bSat, 0.0f, 2.0f, "%.2f")) look.BloomSaturation = bSat;
+
+                float bHdr = look.BloomHdrBoost;
+                if (SliderWithUndo("HDR Headroom Boost", ref bHdr, 0.0f, 2.0f, "%.2f")) look.BloomHdrBoost = bHdr;
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("Controls strength of Native Pre-Tonemap HDR peaks (or Inverse-Reinhard lift in SDR mode).");
+
+                Vector3 bTint = look.BloomTint;
+                if (ColorEdit3WithUndo("Bloom Tint", ref bTint)) look.BloomTint = bTint;
+
+                bool showOnly = look.BloomShowOnly;
+                if (ImGui.Checkbox("Show Bloom Buffer Only (Debug Preview)", ref showOnly))
+                    look.BloomShowOnly = showOnly;
+            }
+        }
+
+        if (ImGui.CollapsingHeader("Spectral Chromatic Aberration (Optical Prism)", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            float caStr = look.CaStrength;
+            if (SliderWithUndo("Chromatic Aberration", ref caStr, -1.0f, 1.0f, "%+.2f")) look.CaStrength = caStr;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Lateral optical lens color dispersion.\nPositive = Red outward / Blue inward; Negative = Inverted prism.\n0.00 = Zero-cost OFF.");
+
+            if (MathF.Abs(look.CaStrength) > 0.001f)
+            {
+                int caMode = look.CaMode;
+                ImGui.SetNextItemWidth(260);
+                if (ImGui.Combo("Dispersion Style", ref caMode, CaModes, CaModes.Length))
+                {
+                    _state.PushUndo();
+                    look.CaMode = caMode;
+                }
+
+                float caFall = look.CaEdgeFalloff;
+                if (SliderWithUndo("Center Safe Zone (Edge Falloff)", ref caFall, 0.0f, 1.0f, "%.2f")) look.CaEdgeFalloff = caFall;
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("Higher values keep your character's face in the center razor-sharp while fringes appear near frame edges.");
+
+                float caSat = look.CaFringeSat;
+                if (SliderWithUndo("Fringe Intensity / Saturation", ref caSat, 0.5f, 2.0f, "%.2f")) look.CaFringeSat = caSat;
+
+                if (ImGui.SmallButton("Reset Chromatic Aberration"))
+                {
+                    _state.PushUndo();
+                    look.CaStrength = 0f;
+                    look.CaMode = 0;
+                    look.CaEdgeFalloff = 0.35f;
+                    look.CaFringeSat = 1.0f;
+                }
             }
         }
 

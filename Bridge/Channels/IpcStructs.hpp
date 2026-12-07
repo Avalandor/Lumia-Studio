@@ -20,13 +20,13 @@ static constexpr int      HI_SAMPLES        = 32;
 static constexpr const wchar_t *HI_IPC_PREFIX = L"Local\\LumiaIesIPC_v2";
 
 // ============================================================================
-//  CHANNEL 2 â€” LUMIA COLOR STUDIO (IPC v2 PID-SCOPED + STATUS v2)
+//  CHANNEL 2 — LUMIA COLOR STUDIO (IPC v3 PID-SCOPED + STATUS v2)
 // ============================================================================
-static constexpr uint32_t HC_IPC_MAGIC       = 0x48434C32u; // 'HCL2'
-static constexpr uint32_t HC_IPC_VERSION     = 2u;
+static constexpr uint32_t HC_IPC_MAGIC       = 0x48434C33u; // 'HCL3'
+static constexpr uint32_t HC_IPC_VERSION     = 3u;
 static constexpr int      HC_CALIB_BANDS     = 6;
 static constexpr int      HC_CURVE_SAMPLES   = 65;
-static constexpr const wchar_t *HC_IPC_PREFIX  = L"Local\\LumiaColorIPC_v2";
+static constexpr const wchar_t *HC_IPC_PREFIX  = L"Local\\LumiaColorIPC_v3";
 
 static constexpr uint32_t HC_STATUS_MAGIC    = 0x48435332u; // 'HCS2'
 static constexpr uint32_t HC_STATUS_VERSION  = 2u;
@@ -240,9 +240,17 @@ struct HCBridgeDataV1
     float    softLightCfg[4];   // shadowProtect, highlightProtect, chromaControl, 0
     float    userHSL[HC_CALIB_BANDS][4]; // 6 bands: (hue, sat, lum, 0)
 
-    // Stage 5 â€” Baked Freehand Spline Curve LUT (1,040 bytes)
+    // Stage 5 — Baked Freehand Spline Curve LUT (1,040 bytes)
     float    curveLUT[HC_CURVE_SAMPLES][4]; // (R, G, B, Master)
+
+    // Stage 6 — Solaris-Class 6-Mip HDR Bloom & Spectral Chromatic Aberration (64 bytes)
+    float    bloom0[4];         // intensity, threshold, exposure, radius
+    float    bloom1[4];         // saturation, softKnee, blendMode (0=FilmicHDR,1=DreamyScreen), showBloomOnly
+    float    bloom2[4];         // tintR, tintG, tintB, hdrBoost
+    float    ca0[4];            // strength (-1..1), mode (0=RadialPrism,1=Anamorphic,2=ClassicRGB), edgeFalloff, fringeSat
 };
+
+static_assert(sizeof(HCBridgeDataV1) == 1632, "HCBridgeDataV1 size mismatch");
 
 struct HCBridgeStatusV1
 {

@@ -124,6 +124,10 @@ static void ResolveColorUniforms(effect_runtime *runtime)
     g_cu.hdrInspector   = FindEffectUniform(runtime, FX_NAME, "HCB_HdrInspector");
     g_cu.mask0          = FindEffectUniform(runtime, FX_NAME, "HCB_Mask0");
     g_cu.mask1          = FindEffectUniform(runtime, FX_NAME, "HCB_Mask1");
+    g_cu.bloom0         = FindEffectUniform(runtime, FX_NAME, "HCB_Bloom0");
+    g_cu.bloom1         = FindEffectUniform(runtime, FX_NAME, "HCB_Bloom1");
+    g_cu.bloom2         = FindEffectUniform(runtime, FX_NAME, "HCB_Bloom2");
+    g_cu.ca0            = FindEffectUniform(runtime, FX_NAME, "HCB_CA0");
 
     if (!g_cu.resolved || g_cu.curveLUT.handle != prevCurveHandle)
         g_cCurveDirty = true;
@@ -658,6 +662,28 @@ static void UpdateColorChannel(effect_runtime *runtime, uint32_t frameTick)
     const float maskFarM     = SafeFloat(snap.userHSL[4][3], 10.0f, 1000.0f, 120.0f);
     SetFloat4(runtime, g_cu.mask0, SafeFloat(maskMode, 0.0f, 2.0f, 0.0f), maskDepthM, maskZoneM, maskFeatherM);
     SetFloat4(runtime, g_cu.mask1, maskBgSat, maskBgExpEV, maskOverlay, maskFarM);
+
+    // Stage 6: Solaris-Class 6-Mip HDR Bloom & Spectral Chromatic Aberration
+    SetFloat4(runtime, g_cu.bloom0,
+        SafeFloat(snap.bloom0[0],  0.0f, 2.5f, 0.0f),
+        SafeFloat(snap.bloom0[1],  0.0f, 1.5f, 0.35f),
+        SafeFloat(snap.bloom0[2], -2.0f, 3.0f, 0.0f),
+        SafeFloat(snap.bloom0[3],  0.1f, 2.0f, 1.0f));
+    SetFloat4(runtime, g_cu.bloom1,
+        SafeFloat(snap.bloom1[0], 0.0f, 2.0f, 1.15f),
+        SafeFloat(snap.bloom1[1], 0.0f, 1.0f, 0.65f),
+        SafeFloat(snap.bloom1[2], 0.0f, 1.0f, 0.0f),
+        SafeFloat(snap.bloom1[3], 0.0f, 1.0f, 0.0f));
+    SetFloat4(runtime, g_cu.bloom2,
+        SafeFloat(snap.bloom2[0], 0.0f, 2.0f, 1.0f),
+        SafeFloat(snap.bloom2[1], 0.0f, 2.0f, 1.0f),
+        SafeFloat(snap.bloom2[2], 0.0f, 2.0f, 1.0f),
+        SafeFloat(snap.bloom2[3], 0.0f, 2.0f, 1.0f));
+    SetFloat4(runtime, g_cu.ca0,
+        SafeFloat(snap.ca0[0], -1.0f, 1.0f, 0.0f),
+        SafeFloat(snap.ca0[1],  0.0f, 2.0f, 0.0f),
+        SafeFloat(snap.ca0[2],  0.0f, 1.0f, 0.35f),
+        SafeFloat(snap.ca0[3],  0.5f, 2.0f, 1.0f));
 
     if (g_cu.userHSL.handle != 0)
     {

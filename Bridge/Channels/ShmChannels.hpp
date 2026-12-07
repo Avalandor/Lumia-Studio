@@ -110,6 +110,10 @@ struct ColorUniforms
     effect_uniform_variable hdrInspector = { 0 };  // Engine v2.0 Phase 4: 0=Off, 1=HDR Heatmap, 2=Raw Linear HDR
     effect_uniform_variable mask0 = { 0 };         // Object/Subject Masking: (mode, depthM, zoneM, featherM)
     effect_uniform_variable mask1 = { 0 };         // Object/Subject Masking: (bgSat, bgExpEV, showOverlay, farM)
+    effect_uniform_variable bloom0 = { 0 };        // Solaris Bloom: (intensity, threshold, exposure, radius)
+    effect_uniform_variable bloom1 = { 0 };        // Solaris Bloom: (saturation, softKnee, blendMode, showBloomOnly)
+    effect_uniform_variable bloom2 = { 0 };        // Solaris Bloom: (tintR, tintG, tintB, hdrBoost)
+    effect_uniform_variable ca0    = { 0 };        // Spectral CA:   (strength, mode, edgeFalloff, fringeSat)
 
     bool resolved = false;
 };

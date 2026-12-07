@@ -69,6 +69,25 @@ public sealed class ColorGradingSnapshot
     [JsonIgnore]
     public bool MaskShowOverlay { get; set; } = false;     // Live mask boundary preview (never saved to presets)
 
+    // Stage 8: Solaris-Class 6-Mip HDR Bloom (Linear Pre-Tonemap Space)
+    public float BloomIntensity { get; set; } = 0.0f;      // 0 = Off (zero-cost discard), 0..2.5
+    public float BloomThreshold { get; set; } = 0.35f;     // 0 = full-scene dreamy haze, 0..1.5
+    public float BloomExposure { get; set; } = 0.0f;       // -2.0 .. +3.0 EV Solaris exposure curve
+    public float BloomRadius { get; set; } = 1.05f;        // 0.1 .. 2.0 pyramid scatter/spread
+    public float BloomSaturation { get; set; } = 1.15f;    // 0.0 .. 2.0 glow color richness
+    public float BloomSoftKnee { get; set; } = 0.65f;      // 0.0 .. 1.0 C1 threshold softness
+    public int   BloomBlendMode { get; set; } = 0;         // 0 = Filmic HDR Add, 1 = Dreamy Soft Screen
+    public Vector3 BloomTint { get; set; } = Vector3.One;  // RGB tint multiplier
+    public float BloomHdrBoost { get; set; } = 1.0f;       // 0.0 .. 2.0 native HDR / Inverse-Reinhard headroom boost
+    [JsonIgnore]
+    public bool BloomShowOnly { get; set; } = false;       // Live bloom buffer debug preview (never saved)
+
+    // Stage 9: Spectral Prism Chromatic Aberration (Post-Grading Lens Finishing)
+    public float CaStrength { get; set; } = 0.0f;          // -1.0 .. +1.0 (0 = Off)
+    public int   CaMode { get; set; } = 0;                 // 0 = Radial Prism, 1 = Anamorphic Horizontal, 2 = Classic RGB
+    public float CaEdgeFalloff { get; set; } = 0.35f;      // 0.0 .. 1.0 center safe-zone protection
+    public float CaFringeSat { get; set; } = 1.0f;         // 0.5 .. 2.0 spectral fringe intensity
+
     public static readonly JsonSerializerSettings JsonSettings = new()
     {
         ObjectCreationHandling = ObjectCreationHandling.Replace,
@@ -322,5 +341,20 @@ public sealed class ColorState
         s.MaskFeatherMeters = ClampF(s.MaskFeatherMeters, 0.02f, 6f, 0.35f);
         s.MaskBgSaturation = ClampF(s.MaskBgSaturation, -1.0f, 0.5f, 0.0f);
         s.MaskBgExposureEV = ClampF(s.MaskBgExposureEV, -3.0f, 1.5f, 0.0f);
+
+        s.BloomIntensity  = ClampF(s.BloomIntensity, 0.0f, 2.5f, 0.0f);
+        s.BloomThreshold  = ClampF(s.BloomThreshold, 0.0f, 1.5f, 0.35f);
+        s.BloomExposure   = ClampF(s.BloomExposure, -2.0f, 3.0f, 0.0f);
+        s.BloomRadius     = ClampF(s.BloomRadius, 0.1f, 2.0f, 1.05f);
+        s.BloomSaturation = ClampF(s.BloomSaturation, 0.0f, 2.0f, 1.15f);
+        s.BloomSoftKnee   = ClampF(s.BloomSoftKnee, 0.0f, 1.0f, 0.65f);
+        s.BloomBlendMode  = Math.Clamp(s.BloomBlendMode, 0, 1);
+        s.BloomTint       = ClampV3(s.BloomTint, 0.0f, 2.0f, Vector3.One);
+        s.BloomHdrBoost   = ClampF(s.BloomHdrBoost, 0.0f, 2.0f, 1.0f);
+
+        s.CaStrength    = ClampF(s.CaStrength, -1.0f, 1.0f, 0.0f);
+        s.CaMode        = Math.Clamp(s.CaMode, 0, 2);
+        s.CaEdgeFalloff = ClampF(s.CaEdgeFalloff, 0.0f, 1.0f, 0.35f);
+        s.CaFringeSat   = ClampF(s.CaFringeSat, 0.5f, 2.0f, 1.0f);
     }
 }
