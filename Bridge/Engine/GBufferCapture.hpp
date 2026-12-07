@@ -53,6 +53,28 @@ static bool              g_gbCapturedThisFrame   = false;
 static bool              g_gbCapturedLastFrame   = false;
 static uint32_t          g_gbConsecutiveMisses   = 0;
 static uint32_t          g_gbReportedState       = HSE2_STATE_STANDBY_V1;
+static std::atomic<uint32_t> g_gbSwpWidth{ 0 };
+static std::atomic<uint32_t> g_gbSwpHeight{ 0 };
+
+static inline bool IsGBufferMainSceneResolution(uint32_t w, uint32_t h, uint32_t swpW, uint32_t swpH)
+{
+    if (w < 320u || h < 180u)
+        return false;
+
+    if (swpW >= 640u && swpH >= 360u)
+    {
+        // Reject mini 3D preview viewports (e.g. Ktisis Pose View, Try-On, Portrait) while
+        // keeping 100% compatibility with DLSS / FSR / Dynamic Resolution (>= 50% scale).
+        if (w < (swpW / 2u) || h < (swpH / 2u))
+            return false;
+
+        const float rtAspect  = static_cast<float>(w) / static_cast<float>(h);
+        const float swpAspect = static_cast<float>(swpW) / static_cast<float>(swpH);
+        if (rtAspect < (swpAspect * 0.85f) || rtAspect > (swpAspect * 1.15f))
+            return false;
+    }
+    return true;
+}
 
 static void UnbindGBufferFromRuntimeLocked(effect_runtime *rt)
 {
@@ -271,17 +293,21 @@ static void ProcessGBufferBindRenderTargets(
             return;
     }
 
-    // 2. Check if the newly bound pass is a candidate FFXIV G-Buffer MRT pass:
-    //    rtvCount >= 3 + active 2D DSV + valid RT0..RT2 (width >= 320, height >= 180)
+    // 2. Check if the newly bound pass is a candidate FFXIV main-scene G-Buffer MRT pass:
+    //    rtvCount >= 3 + active 2D DSV + valid RT0..RT2 matching main scene scale & aspect ratio
+    //    (rejects mini 3D preview viewports such as Ktisis Pose View, Try-On, and Portraits).
     if (count >= 3u && rtvs != nullptr && dsv.handle != 0)
     {
         const resource dsvRes = dev->get_resource_from_view(dsv);
         if (dsvRes.handle == 0)
             return;
 
+        const uint32_t swpW = g_gbSwpWidth.load(std::memory_order_relaxed);
+        const uint32_t swpH = g_gbSwpHeight.load(std::memory_order_relaxed);
+
         const resource_desc dsvDesc = dev->get_resource_desc(dsvRes);
         if ((dsvDesc.type != resource_type::texture_2d && dsvDesc.type != resource_type::surface) ||
-            dsvDesc.texture.width < 320u || dsvDesc.texture.height < 180u)
+            !IsGBufferMainSceneResolution(dsvDesc.texture.width, dsvDesc.texture.height, swpW, swpH))
         {
             return;
         }
@@ -292,6 +318,13 @@ static void ProcessGBufferBindRenderTargets(
             if (rtvs[i].handle == 0) return;
             cand[i] = dev->get_resource_from_view(rtvs[i]);
             if (cand[i].handle == 0) return;
+        }
+
+        const resource_desc r0Desc = dev->get_resource_desc(cand[0]);
+        if ((r0Desc.type != resource_type::texture_2d && r0Desc.type != resource_type::surface) ||
+            !IsGBufferMainSceneResolution(r0Desc.texture.width, r0Desc.texture.height, swpW, swpH))
+        {
+            return;
         }
 
         g_gbInMrtPass       = true;
@@ -362,9 +395,16 @@ static void MarkGBufferBindingsDirtyForReload()
     g_gbBindingsDirty = true;
 }
 
-static uint32_t FinalizeGBufferOnPresent(effect_runtime *runtime, bool wantGBuffer, bool useSecondaryMrt)
+static uint32_t FinalizeGBufferOnPresent(
+    effect_runtime *runtime,
+    bool wantGBuffer,
+    bool useSecondaryMrt,
+    uint32_t swpWidth,
+    uint32_t swpHeight)
 {
     g_gbUseSecondaryMrt.store(useSecondaryMrt, std::memory_order_relaxed);
+    g_gbSwpWidth.store(swpWidth, std::memory_order_relaxed);
+    g_gbSwpHeight.store(swpHeight, std::memory_order_relaxed);
 
     if (runtime != nullptr)
     {

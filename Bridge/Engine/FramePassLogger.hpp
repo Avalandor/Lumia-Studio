@@ -456,7 +456,7 @@ static void UpdateEngineV2OnPresent(effect_runtime *runtime, uint32_t presentTic
             hdrInspector = 1;
     }
     const uint32_t preUiState      = FinalizePreUiOnPresent(runtime, wantPreUi, presentTick);
-    const uint32_t gBufferState    = FinalizeGBufferOnPresent(runtime, wantGBuffer, useSecMrt);
+    const uint32_t gBufferState    = FinalizeGBufferOnPresent(runtime, wantGBuffer, useSecMrt, g_e2SwpWidth, g_e2SwpHeight);
     const uint32_t preTonemapState = FinalizeHdrOnPresent(runtime, wantHdr, hdrPostVfx, hdrInspector, g_e2SwpWidth, g_e2SwpHeight);
 
     // 2. If a 1-frame capture was recording during this frame, finalize and publish it now!

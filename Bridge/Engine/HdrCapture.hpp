@@ -312,7 +312,17 @@ static void ProcessHdrBindRenderTargets(
     //    (Note: FFXIV clears SwapChain early at ~#40 with 0 draws; only stop once a SwapChain pass draws!)
     if (count >= 3u && dsv.handle != 0)
     {
-        g_hdrSeen3dScene = true;
+        if (newR0.handle != 0)
+        {
+            const resource_desc mrtDesc = dev->get_resource_desc(newR0);
+            const uint32_t minMrtW = (g_hdrSwpWidth  > 640u) ? (g_hdrSwpWidth  / 2u) : 320u;
+            const uint32_t minMrtH = (g_hdrSwpHeight > 360u) ? (g_hdrSwpHeight / 2u) : 180u;
+            if ((mrtDesc.type == resource_type::texture_2d || mrtDesc.type == resource_type::surface) &&
+                mrtDesc.texture.width >= minMrtW && mrtDesc.texture.height >= minMrtH)
+            {
+                g_hdrSeen3dScene = true;
+            }
+        }
         return;
     }
 
@@ -360,6 +370,14 @@ static void ProcessHdrBindRenderTargets(
 
     if (w < minSceneW || h < minSceneH)
         return;
+
+    if (g_hdrSwpWidth >= 640u && g_hdrSwpHeight >= 360u)
+    {
+        const float rtAspect  = static_cast<float>(w) / static_cast<float>(h);
+        const float swpAspect = static_cast<float>(g_hdrSwpWidth) / static_cast<float>(g_hdrSwpHeight);
+        if (rtAspect < (swpAspect * 0.85f) || rtAspect > (swpAspect * 1.15f))
+            return;
+    }
 
     if (dsv.handle != 0)
     {
