@@ -508,14 +508,16 @@ public sealed class Plugin : IDalamudPlugin
 
         // Single 1x/frame FFXIVClientStructs 3D camera + target tracker update
         var opt = _colorState.ActiveLook.Optics;
-        if (lightActive || dofActive || ssgiActive || godRaysActive || vertPrevActive || _windowOpen)
+        bool colorNeedsDepthTrack = colorActive && _colorState.ActiveLook.MaskMode > 0 && _colorState.ActiveLook.MaskAutoTrack;
+        if (lightActive || dofActive || ssgiActive || godRaysActive || vertPrevActive || colorNeedsDepthTrack || _windowOpen)
             _cam.Update(_targetManager, _objectTable, opt.TargetHeadOffsetY);
 
         // --- Channel 1: StudioLight (GPose 20-Light World-Space Lighting) ---
         PublishStudioLightChannel(lightActive);
 
-        // --- Channel 2: ColorStudio (Camera ISP + Color Grading + Curves) ---
-        _colorIpc.Publish(_colorState, colorActive, _colorEnableReqSeq);
+        // --- Channel 2: ColorStudio (Camera ISP + Color Grading + Curves + Object Masking) ---
+        float maskSubjMeters = _cam.HasTargetTrack ? _cam.TrackedDistanceMeters : _colorState.ActiveLook.MaskManualDepth;
+        _colorIpc.Publish(_colorState, colorActive, _colorEnableReqSeq, maskSubjMeters);
 
         // --- Channel 3: OpticsDOF (Physically-Based Bokeh + 3D Target Eye-AF) ---
         _lastEffectiveFocalMm = (opt.SyncFocalLengthToCamera && _cam.HasCamera)

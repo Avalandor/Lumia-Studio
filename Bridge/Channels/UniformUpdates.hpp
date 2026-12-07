@@ -122,6 +122,8 @@ static void ResolveColorUniforms(effect_runtime *runtime)
     g_cu.curveLUT       = FindEffectUniform(runtime, FX_NAME, "HCB_CurveLUT");
     g_cu.hasHdrScene    = FindEffectUniform(runtime, FX_NAME, "HCB_HasHdrScene");
     g_cu.hdrInspector   = FindEffectUniform(runtime, FX_NAME, "HCB_HdrInspector");
+    g_cu.mask0          = FindEffectUniform(runtime, FX_NAME, "HCB_Mask0");
+    g_cu.mask1          = FindEffectUniform(runtime, FX_NAME, "HCB_Mask1");
 
     if (!g_cu.resolved || g_cu.curveLUT.handle != prevCurveHandle)
         g_cCurveDirty = true;
@@ -643,6 +645,19 @@ static void UpdateColorChannel(effect_runtime *runtime, uint32_t frameTick)
     SetInt4  (runtime, g_cu.finishInt, SafeInt(snap.enableUserHSL, 0, 1), SafeInt(snap.tonemapMode, 0, 4), 0, 0);
     SetFloat4(runtime, g_cu.finish0,   SafeFloat(snap.tonemapBlend, 0.0f, 1.0f, 1.0f), SafeFloat(snap.softLightOpacity, 0.0f, 1.0f, 0.0f), 0.0f, 0.0f);
     SetFloat4Sanitized(runtime, g_cu.finish1, snap.softLightCfg, 0.0f, 2.0f, 0.0f);
+
+    // Object / Subject Masking (zero-ABI-break packed in pad0, softLightCfg[3], and userHSL[0..4][3])
+    const float rawMaskFlags = SafeFloat(snap._pad0, 0.0f, 30.0f, 0.0f);
+    const float maskOverlay  = (rawMaskFlags >= 9.5f) ? 1.0f : 0.0f;
+    const float maskMode     = (maskOverlay > 0.5f) ? (rawMaskFlags - 10.0f) : rawMaskFlags;
+    const float maskDepthM   = SafeFloat(snap.softLightCfg[3], 0.1f, 500.0f, 3.0f);
+    const float maskZoneM    = SafeFloat(snap.userHSL[0][3], 0.15f, 20.0f, 1.20f);
+    const float maskFeatherM = SafeFloat(snap.userHSL[1][3], 0.02f, 6.0f, 0.35f);
+    const float maskBgSat    = SafeFloat(snap.userHSL[2][3], -1.0f, 0.5f, 0.0f);
+    const float maskBgExpEV  = SafeFloat(snap.userHSL[3][3], -3.0f, 1.5f, 0.0f);
+    const float maskFarM     = SafeFloat(snap.userHSL[4][3], 10.0f, 1000.0f, 120.0f);
+    SetFloat4(runtime, g_cu.mask0, SafeFloat(maskMode, 0.0f, 2.0f, 0.0f), maskDepthM, maskZoneM, maskFeatherM);
+    SetFloat4(runtime, g_cu.mask1, maskBgSat, maskBgExpEV, maskOverlay, maskFarM);
 
     if (g_cu.userHSL.handle != 0)
     {

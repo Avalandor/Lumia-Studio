@@ -781,6 +781,74 @@ public sealed class ColorView
             if (ImGui.Checkbox("8-Bit Triangular IGN Dithering (Anti-Banding)", ref dither)) look.EnableDithering = dither;
         }
 
+        if (ImGui.CollapsingHeader("Object / Subject Masking (Color Pop & Isolated Grading)", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            int mm = look.MaskMode;
+            if (ImGui.Combo("Mask Target", ref mm, "Off (Full Frame)\0Subject Only (Character)\0Background Only\0"))
+            {
+                _state.PushUndo();
+                look.MaskMode = mm;
+                if (mm == 0) look.MaskShowOverlay = false;
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Isolate color grading to just your character or just the background.\nIn 'Subject Only' mode you can also turn the background pure B&W or dim it independently!");
+
+            ImGui.SameLine(0, 6);
+            if (ImGui.SmallButton("1-Click B&W BG"))
+            {
+                _state.PushUndo();
+                look.MaskMode = 1;
+                look.MaskAutoTrack = true;
+                look.MaskBgSaturation = -1.0f;
+                _state.GradingEnabled = true;
+                _statusToast = "Applied 1-Click Subject Color Pop (B&W Background)";
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Instantly sets Subject Only + Background Saturation -100% (Pure B&W background while keeping your character in full color).");
+
+            if (look.MaskMode > 0)
+            {
+                bool autoTrk = look.MaskAutoTrack;
+                if (ImGui.Checkbox("Auto-Track Character Depth (3D Target Lock)", ref autoTrk))
+                {
+                    _state.PushUndo();
+                    look.MaskAutoTrack = autoTrk;
+                }
+                if (look.MaskAutoTrack && _cam.HasTargetTrack)
+                {
+                    ImGui.SameLine(0, 8);
+                    ImGui.TextColored(new Vector4(0.32f, 0.94f, 0.62f, 1f), $"Locked: {_cam.TrackedDistanceMeters:F2} m");
+                }
+                else if (!look.MaskAutoTrack)
+                {
+                    float md = look.MaskManualDepth;
+                    if (SliderWithUndo("Manual Object Depth (m)", ref md, 0.25f, 40.0f, "%.2f m", 3.0f)) look.MaskManualDepth = md;
+                }
+
+                float mz = look.MaskZoneMeters;
+                if (SliderWithUndo("Subject Depth Zone (m)", ref mz, 0.20f, 15.0f, "%.2f m", 1.20f)) look.MaskZoneMeters = mz;
+                float mf = look.MaskFeatherMeters;
+                if (SliderWithUndo("Mask Edge Feather (m)", ref mf, 0.02f, 4.0f, "%.2f m", 0.35f)) look.MaskFeatherMeters = mf;
+
+                if (look.MaskMode == 1)
+                {
+                    float bgSatPct = look.MaskBgSaturation * 100f;
+                    if (SliderWithUndo("Background Saturation", ref bgSatPct, -100f, 50f, "%+.0f%% (-100%% = B&W)", 0f))
+                        look.MaskBgSaturation = bgSatPct / 100f;
+
+                    float bgEv = look.MaskBgExposureEV;
+                    if (SliderWithUndo("Background Exposure", ref bgEv, -2.5f, 1.0f, "%+.2f EV", 0f))
+                        look.MaskBgExposureEV = bgEv;
+                }
+
+                bool showOv = look.MaskShowOverlay;
+                if (ImGui.Checkbox("Show Mask Overlay (Preview Affected Area)", ref showOv))
+                    look.MaskShowOverlay = showOv;
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("Highlights the masked area in translucent pink while adjusting Depth Zone & Feather (never saved to presets).");
+            }
+        }
+
         ImGui.PopItemWidth();
     }
 

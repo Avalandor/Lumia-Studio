@@ -108,6 +108,8 @@ struct ColorUniforms
     effect_uniform_variable curveLUT = { 0 };
     effect_uniform_variable hasHdrScene = { 0 };   // Engine v2.0 Phase 4: 1 when HS_HDR_SCENE is bound
     effect_uniform_variable hdrInspector = { 0 };  // Engine v2.0 Phase 4: 0=Off, 1=HDR Heatmap, 2=Raw Linear HDR
+    effect_uniform_variable mask0 = { 0 };         // Object/Subject Masking: (mode, depthM, zoneM, featherM)
+    effect_uniform_variable mask1 = { 0 };         // Object/Subject Masking: (bgSat, bgExpEV, showOverlay, farM)
 
     bool resolved = false;
 };

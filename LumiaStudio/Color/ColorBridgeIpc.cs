@@ -125,7 +125,7 @@ public sealed unsafe class ColorBridgeIpc : IDisposable
         }
     }
 
-    public void Publish(ColorState state, bool active, uint requestEnableSeq)
+    public void Publish(ColorState state, bool active, uint requestEnableSeq, float trackedSubjectMeters = 3.0f)
     {
         if (_view == null) return;
         var look = state.ActiveLook;
@@ -183,19 +183,30 @@ public sealed unsafe class ColorBridgeIpc : IDisposable
         Set4(data.WheelGamma, look.GammaColor.X, look.GammaColor.Y, look.GammaColor.Z, look.Vibrance);
         Set4(data.WheelGain,  look.GainColor.X,  look.GainColor.Y,  look.GainColor.Z,  look.Saturation);
 
+        float effMaskDepth = look.MaskAutoTrack ? trackedSubjectMeters : look.MaskManualDepth;
+        data.Pad0             = look.MaskMode + (look.MaskShowOverlay ? 10.0f : 0.0f);
         data.EnableUserHSL    = look.EnableUserHSL ? 1 : 0;
         data.TonemapMode      = look.TonemapMode;
         data.TonemapBlend     = look.TonemapBlend;
         data.SoftLightOpacity = look.SoftLightOpacity;
-        Set4(data.SoftLightCfg, look.SoftLightShadowProtect, look.SoftLightHighlightProtect, look.SoftLightChromaControl, 0f);
+        Set4(data.SoftLightCfg, look.SoftLightShadowProtect, look.SoftLightHighlightProtect, look.SoftLightChromaControl, effMaskDepth);
 
+        float[] maskPacked =
+        [
+            look.MaskZoneMeters,
+            look.MaskFeatherMeters,
+            look.MaskBgSaturation,
+            look.MaskBgExposureEV,
+            look.Optics.FarMeters,
+            0f,
+        ];
         for (int i = 0; i < 6; i++)
         {
             Vector3 hsl = (look.UserHSL != null && i < look.UserHSL.Length) ? look.UserHSL[i] : Vector3.Zero;
             data.UserHSL[i * 4 + 0] = hsl.X;
             data.UserHSL[i * 4 + 1] = hsl.Y;
             data.UserHSL[i * 4 + 2] = hsl.Z;
-            data.UserHSL[i * 4 + 3] = 0f;
+            data.UserHSL[i * 4 + 3] = maskPacked[i];
         }
 
         // Stage 5: 65-Step Spline Curve LUT

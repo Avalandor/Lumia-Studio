@@ -76,6 +76,10 @@ uniform float4 HCB_CurveLUT[HCS_CURVE_STEPS] < hidden = true; >;
 uniform int    HCB_HasHdrScene  < hidden = true; > = 0; // 1 when HS_HDR_SCENE is live
 uniform int    HCB_HdrInspector < hidden = true; > = 0; // 0=Off, 1=HDR Heatmap (>1.0), 2=Raw Linear HDR Preview
 
+// Object / Subject Depth Masking
+uniform float4 HCB_Mask0        < hidden = true; > = float4(0.0, 3.0, 1.2, 0.35);  // mode (0=Off,1=Subject,2=Background), depthM, zoneM, featherM
+uniform float4 HCB_Mask1        < hidden = true; > = float4(0.0, 0.0, 0.0, 120.0);   // bgSat (-1=B&W..0.5), bgExpEV (-3..1.5), showOverlay, farM
+
 namespace LumiaColorStudio
 {
     // ========================================================================
@@ -968,7 +972,44 @@ namespace LumiaColorStudio
             srgbCur = ApplyPhotoshopSoftLight(srgbCur, slOpacity, HCB_Finish1.x, HCB_Finish1.y, HCB_Finish1.z);
         }
 
-        float3 finalCol = saturate(lerp(origSRGB, srgbCur, saturate(HCB_MasterStrength)));
+        float3 gradedCol = saturate(lerp(origSRGB, srgbCur, saturate(HCB_MasterStrength)));
+        float3 finalCol = gradedCol;
+
+        // Optional Object / Subject Depth Masking (0=Off, 1=Subject Only, 2=Background Only)
+        if (HCB_Mask0.x > 0.5)
+        {
+            float farM      = max(HCB_Mask1.w, 10.0);
+            float pixMeters = ReShade::GetLinearizedDepth(uv) * farM;
+            float halfZone  = max(HCB_Mask0.z * 0.5, 0.05);
+            float feather   = max(HCB_Mask0.w, 0.02);
+            float distSubj  = abs(pixMeters - HCB_Mask0.y);
+            float subjMask  = 1.0 - smoothstep(halfZone, halfZone + feather, distSubj);
+
+            float activeMask = 1.0;
+            if (HCB_Mask0.x < 1.5)
+            {
+                // Mode 1: Subject Only (+ optional independent Background Saturation/B&W & Exposure)
+                activeMask = subjMask;
+                float3 bgCol = origSRGB;
+                if (abs(HCB_Mask1.x) > 1e-3 || abs(HCB_Mask1.y) > 1e-3)
+                {
+                    float3 bgLin = SRGBToLinear(origSRGB) * exp2(HCB_Mask1.y);
+                    float  bgLum = Luma(bgLin);
+                    bgLin = max(lerp(float3(bgLum, bgLum, bgLum), bgLin, max(1.0 + HCB_Mask1.x, 0.0)), 0.0);
+                    bgCol = LinearToSRGB(saturate(bgLin));
+                }
+                finalCol = lerp(bgCol, gradedCol, subjMask);
+            }
+            else
+            {
+                // Mode 2: Background Only (character stays 100% original)
+                activeMask = 1.0 - subjMask;
+                finalCol = lerp(origSRGB, gradedCol, activeMask);
+            }
+
+            if (HCB_Mask1.z > 0.5)
+                finalCol = lerp(finalCol, float3(1.0, 0.18, 0.45), activeMask * 0.42);
+        }
 
         // Single 8-bit Triangular IGN Dithering pass at the very end of the 32-bit pipeline
         if (HCB_DiagFloat.w > 0.5)

@@ -58,6 +58,17 @@ public sealed class ColorGradingSnapshot
     public float SoftLightChromaControl { get; set; } = 1.0f;
     public bool EnableDithering { get; set; } = true;
 
+    // Stage 7: Object / Subject Depth Masking
+    public int MaskMode { get; set; } = 0;                 // 0=Off, 1=Subject Only, 2=Background Only
+    public bool MaskAutoTrack { get; set; } = true;        // Lock to live 3D character distance
+    public float MaskManualDepth { get; set; } = 3.0f;     // Meters when AutoTrack is OFF
+    public float MaskZoneMeters { get; set; } = 1.20f;     // Subject depth thickness (m)
+    public float MaskFeatherMeters { get; set; } = 0.35f;  // Smooth edge transition (m)
+    public float MaskBgSaturation { get; set; } = 0.0f;    // -1.0 = pure B&W background in Subject Only mode
+    public float MaskBgExposureEV { get; set; } = 0.0f;    // -3.0 .. +1.5 EV background dim/lift
+    [JsonIgnore]
+    public bool MaskShowOverlay { get; set; } = false;     // Live mask boundary preview (never saved to presets)
+
     public static readonly JsonSerializerSettings JsonSettings = new()
     {
         ObjectCreationHandling = ObjectCreationHandling.Replace,
@@ -305,5 +316,11 @@ public sealed class ColorState
         s.SoftLightShadowProtect = ClampF(s.SoftLightShadowProtect, 0f, 1f, 0f);
         s.SoftLightHighlightProtect = ClampF(s.SoftLightHighlightProtect, 0f, 1f, 0f);
         s.SoftLightChromaControl = ClampF(s.SoftLightChromaControl, 0f, 1f, 1f);
+        s.MaskMode = Math.Clamp(s.MaskMode, 0, 2);
+        s.MaskManualDepth = ClampF(s.MaskManualDepth, 0.15f, 200f, 3.0f);
+        s.MaskZoneMeters = ClampF(s.MaskZoneMeters, 0.15f, 20f, 1.20f);
+        s.MaskFeatherMeters = ClampF(s.MaskFeatherMeters, 0.02f, 6f, 0.35f);
+        s.MaskBgSaturation = ClampF(s.MaskBgSaturation, -1.0f, 0.5f, 0.0f);
+        s.MaskBgExposureEV = ClampF(s.MaskBgExposureEV, -3.0f, 1.5f, 0.0f);
     }
 }
