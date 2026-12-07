@@ -32,6 +32,7 @@ public sealed class SettingsView
     private bool   _presetTargetInit = false;
     private bool   _forceOverwriteModified = false;
     private string _lastReloadNoteShown = string.Empty;
+    private bool   _prevNeedsSetupAttention = false;
 
     public void DrawWorkspace(
         StudioConfig cfg,
@@ -108,8 +109,11 @@ public sealed class SettingsView
         bool needsSetupAttention = bridgeLoader.State != BridgeHostState.Ready
                                 || shaderInstaller.AnyMissingOrOutdated
                                 || shaderInstaller.HasDuplicateOrMisplaced;
-        var setupFlags = needsSetupAttention ? ImGuiTreeNodeFlags.DefaultOpen : ImGuiTreeNodeFlags.None;
-        if (StudioTheme.GlassCollapsingHeader("ReShade Bridge & Guided Shader Setup", hdrCyan, setupFlags))
+        if (needsSetupAttention && !_prevNeedsSetupAttention)
+            ImGui.SetNextItemOpen(true, ImGuiCond.Always);
+        _prevNeedsSetupAttention = needsSetupAttention;
+
+        if (StudioTheme.GlassCollapsingHeader("ReShade Bridge & Guided Shader Setup", hdrCyan, ImGuiTreeNodeFlags.None))
         {
             ImGui.Indent(6f);
 
