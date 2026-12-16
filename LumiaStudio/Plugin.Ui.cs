@@ -846,7 +846,7 @@ public sealed partial class Plugin
                 DrawWrappedBullet("20 Studio Lights: Place Softboxes, Spotlights (with Gobos), Point, Sun, Neon Tubes, Rings, Curved Splines, Plane Lights, and real .IES photometric lights around your character with up to 8 soft shadow slots.");
                 DrawWrappedBullet("Camera-Relative Spawning: Keep Spawn Anchor on 'Camera Focus (Brio/Ktisis)' so new lights always face your current camera angle (works with Ktisis Camera #2).");
                 DrawWrappedBullet("Moved your camera to another side? Click the crosshair 'Align to Camera' button to swing your entire lighting rig to match the new angle.");
-                DrawWrappedBullet("3D Gizmo & Shortcuts: Use Move/Rotate/Scale gizmos directly in GPose, Shift+Click badges to group-select lights, Alt+Drag to duplicate instantly, and press the Eye icon (Photo Mode) to hide gizmos before taking a shot.");
+                DrawWrappedBullet("3D Gizmo & Shortcuts: Use Move/Rotate/Scale gizmos directly in GPose, Shift+Click badges to group-select lights, Alt+Drag to duplicate instantly, and press the Eye icon (Photo Mode) to hide gizmos before taking a shot. Note: Alt+Drag may conflict with other plugins that also use the Alt key for live interactive controls; when that happens, use the Duplicate icon button in the Light Lister instead.");
                 DrawWrappedBullet("Darkroom, SSGI & GodRays: Enable Studio Darkroom to dim ambient game lighting for dramatic portraits. Live-FOV SSGI adds natural bounce light without ghosting, and GodRays offers Compass Direction, 2D Screen Drag, 3D World Gizmo, or Link to Studio Light.");
                 ImGui.Unindent(6f);
                 ImGui.Spacing();
