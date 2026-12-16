@@ -17,6 +17,10 @@ static void UpdateChannelsPresentStatus(effect_runtime *runtime, uint32_t presen
         ResolveGodRaysUniforms(runtime);
     if (!g_vu.resolved || (g_vu.technique.handle == 0 && (presentTick % 60u) == 56u))
         ResolveVertPrevUniforms(runtime);
+    if (!g_sdu.resolved || (g_sdu.technique.handle == 0 && (presentTick % 60u) == 58u))
+        ResolveStageDepthUniforms(runtime);
+    if (!g_pu.resolved || (g_pu.technique.handle == 0 && (presentTick % 60u) == 59u))
+        ResolveParticlesUniforms(runtime);
 
     if (g_shmView == nullptr && (presentTick % 30u) == 1u)
         TryOpenSharedMemory();
@@ -30,6 +34,10 @@ static void UpdateChannelsPresentStatus(effect_runtime *runtime, uint32_t presen
         TryOpenGodRaysSharedMemory();
     if (g_vShmView == nullptr && (presentTick % 30u) == 29u)
         TryOpenVertPrevSharedMemory();
+    if (g_sdShmView == nullptr && (presentTick % 30u) == 27u)
+        TryOpenStageDepthSharedMemory();
+    if (g_pShmView == nullptr && (presentTick % 30u) == 25u)
+        TryOpenParticlesSharedMemory();
 
     bool effectsOn = runtime->get_effects_state();
 
@@ -266,31 +274,35 @@ static void UpdateChannelsPresentStatus(effect_runtime *runtime, uint32_t presen
                 if (seqLow != 0u)
                 {
                     const bool forceFull = (rsnap.requestReloadSeq & 0x01000000u) != 0u;
-                    uint32_t targetMask = (rsnap.requestReloadSeq >> 16) & 0x3Fu;
+                    uint32_t targetMask = (rsnap.requestReloadSeq >> 16) & 0xFFu;
                     if (targetMask == 0u)
-                        targetMask = 0x3Fu; // Default: all 6 Lumia core shaders
+                        targetMask = 0xFFu; // Default: all 8 Lumia core shaders
 
-                    static constexpr const char *kCoreEffectNames[6] = {
+                    static constexpr const char *kCoreEffectNames[8] = {
                         "Lumia_StudioLight.fx",
                         "Lumia_ColorStudio.fx",
                         "Lumia_OpticsDOF.fx",
                         "Lumia_SSGI_Studio.fx",
                         "Lumia_GodRays.fx",
                         "Lumia_VerticalPreview.fx",
+                        "Lumia_StageDepth.fx",
+                        "Lumia_Particles.fx",
                     };
-                    const bool coreLoaded[6] = {
-                        g_u.technique.handle  != 0,
-                        g_cu.technique.handle != 0,
-                        g_ou.technique.handle != 0,
-                        g_gu.technique.handle != 0,
-                        g_ru.technique.handle != 0,
-                        g_vu.technique.handle != 0,
+                    const bool coreLoaded[8] = {
+                        g_u.technique.handle   != 0,
+                        g_cu.technique.handle  != 0,
+                        g_ou.technique.handle  != 0,
+                        g_gu.technique.handle  != 0,
+                        g_ru.technique.handle  != 0,
+                        g_vu.technique.handle  != 0,
+                        g_sdu.technique.handle != 0,
+                        g_pu.technique.handle  != 0,
                     };
 
                     bool needFullReload = forceFull;
                     if (!needFullReload)
                     {
-                        for (int i = 0; i < 6; ++i)
+                        for (int i = 0; i < 8; ++i)
                         {
                             if ((targetMask & (1u << i)) != 0u && !coreLoaded[i])
                             {
@@ -311,7 +323,7 @@ static void UpdateChannelsPresentStatus(effect_runtime *runtime, uint32_t presen
                     else
                     {
                         // Smart Fast Reload: scoped per-effect preprocessor toggle preserves shader cache for all 100+ other shaders
-                        for (int i = 0; i < 6; ++i)
+                        for (int i = 0; i < 8; ++i)
                         {
                             if ((targetMask & (1u << i)) == 0u || !coreLoaded[i])
                                 continue;
@@ -392,5 +404,106 @@ static void UpdateChannelsPresentStatus(effect_runtime *runtime, uint32_t presen
         vst.hasUniforms     = (g_vu.active.handle != 0) ? 1u : 0u;
         vst.pad             = 0u;
         std::memcpy(g_vStatusView, &vst, sizeof(HVPBridgeStatusV1));
+    }
+
+    // --- Channel 7 (Stage Depth) Status & 1-Click Auto-Enable ---
+    uint32_t sdShaderState = 0;
+    if (g_sdu.technique.handle != 0)
+        sdShaderState = runtime->get_technique_state(g_sdu.technique) ? 2u : 1u;
+
+    if (g_sdShmView != nullptr)
+    {
+        HSDBridgeDataV1 sdsnap;
+        if (TryReadSeqlock(g_sdShmView, sdsnap) && sdsnap.magic == HSD_IPC_MAGIC && sdsnap.version == HSD_IPC_VERSION)
+        {
+            if (!g_sdHasInitEnableReq)
+            {
+                g_sdHasInitEnableReq = true;
+                g_sdLastEnableReqSeq = sdsnap.requestEnableSeq;
+            }
+            else if (sdsnap.requestEnableSeq != g_sdLastEnableReqSeq)
+            {
+                g_sdLastEnableReqSeq = sdsnap.requestEnableSeq;
+                if (sdsnap.requestEnableSeq != 0)
+                {
+                    if (!effectsOn) { runtime->set_effects_state(true); effectsOn = true; }
+                    if (g_sdu.technique.handle != 0 && sdShaderState == 1u)
+                    {
+                        runtime->set_technique_state(g_sdu.technique, true);
+                        sdShaderState = 2u;
+                    }
+                }
+            }
+        }
+    }
+
+    if (g_sdStatusView == nullptr && (presentTick % 30u) == 27u)
+        TryOpenStageDepthStatusMemory();
+
+    if (g_sdStatusView != nullptr)
+    {
+        uint32_t tw = 0, th = 0, loadedSeq = 0;
+        HasStageGpuTexture(tw, th, loadedSeq);
+
+        HSDBridgeStatusV1 sdst;
+        sdst.magic           = HSD_STATUS_MAGIC;
+        sdst.version         = HSD_STATUS_VERSION;
+        sdst.bridgeHeartbeat = ++g_sdStatusHeartbeat;
+        sdst.shaderState     = sdShaderState;
+        sdst.effectsEnabled  = effectsOn ? 1u : 0u;
+        sdst.bridgeVersion   = HS_BRIDGE_VERSION;
+        sdst.hasUniforms     = (g_sdu.active.handle != 0) ? 1u : 0u;
+        sdst.texWidth        = tw;
+        sdst.texHeight       = th;
+        sdst.loadedImageSeq  = loadedSeq;
+        std::memcpy(g_sdStatusView, &sdst, sizeof(HSDBridgeStatusV1));
+    }
+
+    // --- Channel 9 (3D Particles) Status & 1-Click Auto-Enable ---
+    uint32_t pShaderState = 0;
+    if (g_pu.technique.handle != 0)
+        pShaderState = runtime->get_technique_state(g_pu.technique) ? 2u : 1u;
+
+    if (g_pShmView != nullptr)
+    {
+        HPBBridgeDataV1 psnap;
+        if (TryReadSeqlock(g_pShmView, psnap) && psnap.magic == HPB_IPC_MAGIC && psnap.version == HPB_IPC_VERSION)
+        {
+            if (!g_pHasInitEnableReq)
+            {
+                g_pHasInitEnableReq = true;
+                g_pLastEnableReqSeq = psnap.requestEnableSeq;
+            }
+            else if (psnap.requestEnableSeq != g_pLastEnableReqSeq)
+            {
+                g_pLastEnableReqSeq = psnap.requestEnableSeq;
+                if (psnap.requestEnableSeq != 0)
+                {
+                    if (!effectsOn) { runtime->set_effects_state(true); effectsOn = true; }
+                    if (g_pu.technique.handle != 0 && pShaderState == 1u)
+                    {
+                        runtime->set_technique_state(g_pu.technique, true);
+                        pShaderState = 2u;
+                    }
+                }
+            }
+        }
+    }
+
+    if (g_pStatusView == nullptr && (presentTick % 30u) == 25u)
+        TryOpenParticlesStatusMemory();
+
+    if (g_pStatusView != nullptr)
+    {
+        HPBBridgeStatusV1 pst;
+        pst.magic           = HPB_STATUS_MAGIC;
+        pst.version         = HPB_STATUS_VERSION;
+        pst.bridgeHeartbeat = ++g_pStatusHeartbeat;
+        pst.shaderState     = pShaderState;
+        pst.effectsEnabled  = effectsOn ? 1u : 0u;
+        pst.bridgeVersion   = HS_BRIDGE_VERSION;
+        pst.hasUniforms     = (g_pu.active.handle != 0) ? 1u : 0u;
+        pst.pad             = 0u;
+        std::memcpy(g_pStatusView, &pst, sizeof(HPBBridgeStatusV1));
     }
 }

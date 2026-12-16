@@ -10,14 +10,13 @@
 #include <vector>
 
 #include <reshade.hpp>
+#include "BridgeVersion.hpp"
 
 using namespace reshade::api;
 
-extern "C" __declspec(dllexport) const char *NAME = "Lumia Studio Bridge v1.0.0";
+extern "C" __declspec(dllexport) const char *NAME = "Lumia Studio Bridge v" LUMIA_VERSION_STR;
 extern "C" __declspec(dllexport) const char *DESCRIPTION =
-    "v1.0.0 - Unified 7-Channel ReShade Bridge for Lumia Studio by Avalandor (20 Studio Lights + ColorStudio + OpticsDOF Optical Stack & Portrait Auto-Blur + Live-FOV SSGI + 3D GodRays + Vertical Previewer + Engine v2.0 Native Pre-UI, PBR G-Buffer & Deferred Pre-Tonemap HDR).";
-
-static constexpr uint32_t HS_BRIDGE_VERSION = 10000u; // v1.6.9 (Deferred HDR single-copy, zero format churn, Pre-UI ResizeBuffers hardening)
+    "v" LUMIA_VERSION_STR " - Unified 9-Channel ReShade Bridge for Lumia Studio by Avalandor (20 Studio Lights + ColorStudio + OpticsDOF Optical Stack & Portrait Auto-Blur + Live-FOV SSGI + 3D GodRays + Vertical Previewer + Stage Depth + 3D Particles + Engine v2.0 Native Pre-UI, PBR G-Buffer & Deferred Pre-Tonemap HDR).";
 
 // Safe lifecycle state (outside Windows Loader Lock + atomic render-thread callback drain)
 static HMODULE           g_hModule = nullptr;

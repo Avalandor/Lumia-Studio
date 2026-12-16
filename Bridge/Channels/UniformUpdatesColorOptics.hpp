@@ -1,0 +1,305 @@
+#pragma once
+
+// ============================================================================
+//  PER-FRAME UPDATE: CHANNEL 2 (COLOR STUDIO)
+// ============================================================================
+static void UpdateColorChannel(effect_runtime *runtime, uint32_t frameTick)
+{
+    if (!g_cu.resolved || (g_cu.active.handle == 0 && (frameTick % 60u) == 15u))
+        ResolveColorUniforms(runtime);
+
+    if (g_cu.active.handle == 0)
+        return;
+
+    if (g_cShmView == nullptr)
+    {
+        if ((frameTick % 30u) == 15u)
+            TryOpenColorSharedMemory();
+
+        if (g_cShmView == nullptr)
+        {
+            SetInt1(runtime, g_cu.active, 0);
+            return;
+        }
+    }
+
+    HCBridgeDataV1 snap;
+    if (TryReadSeqlock(g_cShmView, snap))
+    {
+        g_lastColorSnap = snap;
+        g_hasLastColorSnap = true;
+    }
+    else if (g_hasLastColorSnap)
+    {
+        snap = g_lastColorSnap;
+    }
+    else
+    {
+        SetInt1(runtime, g_cu.active, 0);
+        return;
+    }
+
+    if (snap.magic != HC_IPC_MAGIC || snap.version != HC_IPC_VERSION)
+    {
+        SetInt1(runtime, g_cu.active, 0);
+        return;
+    }
+
+    if (snap.sequence != g_cLastSeq)
+    {
+        g_cLastSeq = snap.sequence;
+        g_cStaleFrames = 0;
+    }
+    else if (g_cStaleFrames < 1000)
+    {
+        ++g_cStaleFrames;
+    }
+
+    // 0 = Offline or Disabled (zero-cost passthrough), 1 = Active Grading
+    const int32_t colorState = (g_cStaleFrames < 90) ? SafeInt(static_cast<int32_t>(snap.active), 0, 1) : 0;
+    SetInt1(runtime, g_cu.active, colorState);
+
+    if (colorState != 1)
+        return;
+
+    SetFloat1(runtime, g_cu.masterStrength, SafeFloat(snap.masterStrength, 0.0f, 1.0f, 1.0f));
+    SetInt4  (runtime, g_cu.modesInt,
+        SafeInt(snap.splitMode, 0, 3),
+        SafeInt(snap.showClipping, 0, 1),
+        SafeInt(snap.curveMode, 0, 2),
+        SafeInt(snap.masterBlendMode, 0, 2));
+    SetFloat4(runtime, g_cu.diagFloat,
+        SafeFloat(snap.splitPos, 0.0f, 1.0f, 0.5f),
+        SafeFloat(snap.clipShadow, 0.0f, 0.5f, 0.005f),
+        SafeFloat(snap.clipHighlight, 0.0f, 0.5f, 0.005f),
+        snap.enableDither ? 1.0f : 0.0f);
+
+    // Stage 1: Universal Camera ISP
+    SetFloat4Sanitized(runtime, g_cu.camMat0,   snap.camMat0,   -10.0f, 10.0f, 0.0f);
+    SetFloat4Sanitized(runtime, g_cu.camMat1,   snap.camMat1,   -10.0f, 10.0f, 0.0f);
+    SetFloat4Sanitized(runtime, g_cu.camMat2,   snap.camMat2,   -10.0f, 10.0f, 0.0f);
+    SetFloat4Sanitized(runtime, g_cu.camTone,   snap.camTone,    -4.0f,  4.0f, 0.0f);
+    SetFloat4Sanitized(runtime, g_cu.camBW,     snap.camBW,      -4.0f,  4.0f, 0.0f);
+    SetFloat4Sanitized(runtime, g_cu.camOptics, snap.camOptics,  -4.0f,  4.0f, 0.0f);
+    SetFloat4Sanitized(runtime, g_cu.camHal0,   snap.camHal0,     0.0f, 10.0f, 0.0f);
+    SetFloat4Sanitized(runtime, g_cu.camHal1,   snap.camHal1,    -2.0f,  2.0f, 0.0f);
+    SetFloat4Sanitized(runtime, g_cu.camTint,   snap.camTint,    -2.0f,  4.0f, 0.0f);
+
+    if (g_cu.camCalib.handle != 0)
+    {
+        for (int i = 0; i < HC_CALIB_BANDS; ++i)
+        {
+            const float band[4] = {
+                SafeFloat(snap.camCalib[i][0], -2.0f, 2.0f, 0.0f),
+                SafeFloat(snap.camCalib[i][1], -2.0f, 2.0f, 0.0f),
+                SafeFloat(snap.camCalib[i][2], -2.0f, 2.0f, 0.0f),
+                0.0f,
+            };
+            runtime->set_uniform_value_float(g_cu.camCalib, band, 4, static_cast<size_t>(i));
+        }
+    }
+
+    // Stage 2: Primary Grading & Clarity
+    SetFloat4Sanitized(runtime, g_cu.prim0, snap.prim0, -6.0f, 6.0f, 0.0f);
+    SetFloat4Sanitized(runtime, g_cu.prim1, snap.prim1, -4.0f, 4.0f, 0.0f);
+    SetFloat4(runtime, g_cu.prim2,
+        SafeFloat(snap.prim2[0], -2.0f, 2.0f, 0.0f),
+        SafeFloat(snap.prim2[1], -2.0f, 2.0f, 0.0f),
+        SafeFloat(snap.prim2[2],  0.2f, 6.0f, 1.75f),
+        SafeFloat(snap.prim2[3],  0.0f, 1.0f, 0.65f));
+
+    // Stage 3 & 4: Wheels, Vibrance/Sat, User HSL, Filmic & Soft Light
+    SetFloat4(runtime, g_cu.wheelLift,
+        SafeFloat(snap.wheelLift[0], 0.0f, 1.0f, 0.5f),
+        SafeFloat(snap.wheelLift[1], 0.0f, 1.0f, 0.5f),
+        SafeFloat(snap.wheelLift[2], 0.0f, 1.0f, 0.5f),
+        SafeFloat(snap.wheelLift[3], 0.0f, 2.0f, 0.35f));
+    SetFloat4(runtime, g_cu.wheelGamma,
+        SafeFloat(snap.wheelGamma[0], 0.0f, 1.0f, 0.5f),
+        SafeFloat(snap.wheelGamma[1], 0.0f, 1.0f, 0.5f),
+        SafeFloat(snap.wheelGamma[2], 0.0f, 1.0f, 0.5f),
+        SafeFloat(snap.wheelGamma[3], -2.0f, 2.0f, 0.0f));
+    SetFloat4(runtime, g_cu.wheelGain,
+        SafeFloat(snap.wheelGain[0], 0.0f, 1.0f, 0.5f),
+        SafeFloat(snap.wheelGain[1], 0.0f, 1.0f, 0.5f),
+        SafeFloat(snap.wheelGain[2], 0.0f, 1.0f, 0.5f),
+        SafeFloat(snap.wheelGain[3], -2.0f, 2.0f, 0.0f));
+
+    SetInt4  (runtime, g_cu.finishInt, SafeInt(snap.enableUserHSL, 0, 1), SafeInt(snap.tonemapMode, 0, 4), 0, 0);
+    SetFloat4(runtime, g_cu.finish0,   SafeFloat(snap.tonemapBlend, 0.0f, 1.0f, 1.0f), SafeFloat(snap.softLightOpacity, 0.0f, 1.0f, 0.0f), 0.0f, 0.0f);
+    SetFloat4Sanitized(runtime, g_cu.finish1, snap.softLightCfg, 0.0f, 2.0f, 0.0f);
+
+    // Object / Subject Masking (zero-ABI-break packed in pad0, softLightCfg[3], and userHSL[0..4][3])
+    const float rawMaskFlags = SafeFloat(snap._pad0, 0.0f, 30.0f, 0.0f);
+    const float maskOverlay  = (rawMaskFlags >= 9.5f) ? 1.0f : 0.0f;
+    const float maskMode     = (maskOverlay > 0.5f) ? (rawMaskFlags - 10.0f) : rawMaskFlags;
+    const float maskDepthM   = SafeFloat(snap.softLightCfg[3], 0.1f, 500.0f, 3.0f);
+    const float maskZoneM    = SafeFloat(snap.userHSL[0][3], 0.15f, 20.0f, 1.20f);
+    const float maskFeatherM = SafeFloat(snap.userHSL[1][3], 0.02f, 6.0f, 0.35f);
+    const float maskBgSat    = SafeFloat(snap.userHSL[2][3], -1.0f, 0.5f, 0.0f);
+    const float maskBgExpEV  = SafeFloat(snap.userHSL[3][3], -3.0f, 1.5f, 0.0f);
+    const float maskFarM     = SafeFloat(snap.userHSL[4][3], 10.0f, 1000.0f, 120.0f);
+    SetFloat4(runtime, g_cu.mask0, SafeFloat(maskMode, 0.0f, 2.0f, 0.0f), maskDepthM, maskZoneM, maskFeatherM);
+    SetFloat4(runtime, g_cu.mask1, maskBgSat, maskBgExpEV, maskOverlay, maskFarM);
+
+    // Stage 6: Solaris-Class 6-Mip HDR Bloom & Spectral Chromatic Aberration
+    SetFloat4(runtime, g_cu.bloom0,
+        SafeFloat(snap.bloom0[0],  0.0f, 2.5f, 0.0f),
+        SafeFloat(snap.bloom0[1],  0.0f, 1.5f, 0.35f),
+        SafeFloat(snap.bloom0[2], -2.0f, 3.0f, 0.0f),
+        SafeFloat(snap.bloom0[3],  0.1f, 2.0f, 1.0f));
+    SetFloat4(runtime, g_cu.bloom1,
+        SafeFloat(snap.bloom1[0], 0.0f, 2.0f, 1.15f),
+        SafeFloat(snap.bloom1[1], 0.0f, 1.0f, 0.65f),
+        SafeFloat(snap.bloom1[2], 0.0f, 1.0f, 0.0f),
+        SafeFloat(snap.bloom1[3], 0.0f, 1.0f, 0.0f));
+    SetFloat4(runtime, g_cu.bloom2,
+        SafeFloat(snap.bloom2[0], 0.0f, 2.0f, 1.0f),
+        SafeFloat(snap.bloom2[1], 0.0f, 2.0f, 1.0f),
+        SafeFloat(snap.bloom2[2], 0.0f, 2.0f, 1.0f),
+        SafeFloat(snap.bloom2[3], 0.0f, 2.0f, 1.0f));
+    SetFloat4(runtime, g_cu.ca0,
+        SafeFloat(snap.ca0[0], -1.0f, 1.0f, 0.0f),
+        SafeFloat(snap.ca0[1],  0.0f, 2.0f, 0.0f),
+        SafeFloat(snap.ca0[2],  0.0f, 1.0f, 0.35f),
+        SafeFloat(snap.ca0[3],  0.5f, 2.0f, 1.0f));
+
+    if (g_cu.userHSL.handle != 0)
+    {
+        for (int i = 0; i < HC_CALIB_BANDS; ++i)
+        {
+            const float band[4] = {
+                SafeFloat(snap.userHSL[i][0], -1.0f, 1.0f, 0.0f),
+                SafeFloat(snap.userHSL[i][1], -1.0f, 1.0f, 0.0f),
+                SafeFloat(snap.userHSL[i][2], -1.0f, 1.0f, 0.0f),
+                0.0f,
+            };
+            runtime->set_uniform_value_float(g_cu.userHSL, band, 4, static_cast<size_t>(i));
+        }
+    }
+
+    // Stage 5: 65-Step Spline Curve LUT (uploaded lazily only when curveSequence changes or after reload)
+    if (g_cu.curveLUT.handle != 0 && (g_cCurveDirty || snap.curveSequence != g_cLastCurveSeq))
+    {
+        for (int i = 0; i < HC_CURVE_SAMPLES; ++i)
+        {
+            const float fallback = static_cast<float>(i) / 64.0f;
+            const float lutEntry[4] = {
+                SafeFloat(snap.curveLUT[i][0], 0.0f, 1.0f, fallback),
+                SafeFloat(snap.curveLUT[i][1], 0.0f, 1.0f, fallback),
+                SafeFloat(snap.curveLUT[i][2], 0.0f, 1.0f, fallback),
+                SafeFloat(snap.curveLUT[i][3], 0.0f, 1.0f, fallback),
+            };
+            runtime->set_uniform_value_float(g_cu.curveLUT, lutEntry, 4, static_cast<size_t>(i));
+        }
+        g_cLastCurveSeq = snap.curveSequence;
+        g_cCurveDirty = false;
+    }
+}
+
+// ============================================================================
+//  PER-FRAME UPDATE: CHANNEL 3 (OPTICS DOF)
+// ============================================================================
+static void UpdateOpticsChannel(effect_runtime *runtime, uint32_t frameTick)
+{
+    if (!g_ou.resolved || (g_ou.active.handle == 0 && (frameTick % 60u) == 30u))
+        ResolveOpticsUniforms(runtime);
+
+    if (g_ou.active.handle == 0)
+        return;
+
+    if (g_oShmView == nullptr)
+    {
+        if ((frameTick % 30u) == 21u)
+            TryOpenOpticsSharedMemory();
+
+        if (g_oShmView == nullptr)
+        {
+            SetInt1(runtime, g_ou.active, 0);
+            return;
+        }
+    }
+
+    HOBridgeDataV1 snap;
+    if (TryReadSeqlock(g_oShmView, snap))
+    {
+        g_lastOpticsSnap = snap;
+        g_hasLastOpticsSnap = true;
+    }
+    else if (g_hasLastOpticsSnap)
+    {
+        snap = g_lastOpticsSnap;
+    }
+    else
+    {
+        SetInt1(runtime, g_ou.active, 0);
+        return;
+    }
+
+    if (snap.magic != HO_IPC_MAGIC || snap.version != HO_IPC_VERSION)
+    {
+        SetInt1(runtime, g_ou.active, 0);
+        return;
+    }
+
+    if (snap.sequence != g_oLastSeq)
+    {
+        g_oLastSeq = snap.sequence;
+        g_oStaleFrames = 0;
+    }
+    else if (g_oStaleFrames < 1000)
+    {
+        ++g_oStaleFrames;
+    }
+
+    const int32_t dofState = (g_oStaleFrames < 90) ? SafeInt(static_cast<int32_t>(snap.active), 0, 1) : 0;
+    SetInt1(runtime, g_ou.active, dofState);
+
+    if (dofState != 1)
+        return;
+
+    SetFloat4(runtime, g_ou.lens0,
+        SafeFloat(snap.lens0[0], 8.0f, 300.0f, 50.0f),
+        SafeFloat(snap.lens0[1], 0.5f, 32.0f, 2.0f),
+        SafeFloat(snap.lens0[2], 8.0f, 80.0f, 36.0f),
+        SafeFloat(snap.lens0[3], 1.0f, 1000.0f, 120.0f));
+    SetFloat4(runtime, g_ou.lens1,
+        SafeFloat(snap.lens1[0], 0.0f, 4.0f, 0.48f),
+        SafeFloat(snap.lens1[1], 0.0f, 96.0f, 36.0f),
+        SafeFloat(snap.lens1[2], 0.05f, 500.0f, 3.0f),
+        SafeFloat(snap.lens1[3], 0.1f, 60.0f, 7.0f));
+    SetFloat4(runtime, g_ou.focus0,
+        SafeFloat(snap.focus0[0], 0.0f, 1.0f, 0.5f),
+        SafeFloat(snap.focus0[1], 0.0f, 1.0f, 0.45f),
+        SafeFloat(snap.focus0[2], 0.001f, 0.25f, 0.01f),
+        SafeFloat(snap.focus0[3], 0.0f, 1.0f, 0.0f));
+    SetInt4  (runtime, g_ou.focusInt,
+        SafeInt(snap.focusInt[0], 0, 1),
+        SafeInt(snap.focusInt[1], 0, 2),
+        SafeInt(snap.focusInt[2], 0, 4),
+        SafeInt(snap.focusInt[3], 16, 192));
+    SetFloat4(runtime, g_ou.bokeh0,
+        SafeFloat(snap.bokeh0[0], -360.0f, 360.0f, 0.0f),
+        SafeFloat(snap.bokeh0[1], 0.0f, 1.0f, 0.35f),
+        SafeFloat(snap.bokeh0[2], 0.4f, 3.0f, 1.0f),
+        SafeFloat(snap.bokeh0[3], 0.0f, 30.0f, 7.5f));
+    SetFloat4(runtime, g_ou.bokeh1,
+        SafeFloat(snap.bokeh1[0], 0.01f, 1.0f, 0.55f),
+        SafeFloat(snap.bokeh1[1], 0.0f, 1.0f, 0.14f),
+        SafeFloat(snap.bokeh1[2], 0.0f, 1.0f, 0.22f),
+        SafeFloat(snap.bokeh1[3], 0.0f, 1.0f, 0.08f));
+    SetInt4  (runtime, g_ou.bokehInt,
+        SafeInt(snap.bokehInt[0], 0, 12),
+        SafeInt(snap.bokehInt[1], 0, 1),
+        SafeInt(snap.bokehInt[2], 0, 1),
+        snap.bokehInt[3]);
+
+    // Portrait Auto-Blur (zero-ABI-break packed in focus0[3] + _pad0)
+    const float subjZoneM  = SafeFloat(snap.focus0[3], 0.0f, 10.0f, 0.0f);
+    const uint32_t pFlags  = snap._pad0;
+    const uint32_t fallMm  = pFlags & 0xFFFFu;
+    const float bgFalloffM = (fallMm >= 50u && fallMm <= 10000u) ? (static_cast<float>(fallMm) * 0.001f) : 0.65f;
+    const float blurFg     = ((pFlags & (1u << 16)) != 0u) ? 1.0f : 0.0f;
+    const float applyStack = ((pFlags & (1u << 17)) != 0u) ? 1.0f : 0.0f;
+    SetFloat4(runtime, g_ou.portrait0, subjZoneM, bgFalloffM, blurFg, applyStack);
+}

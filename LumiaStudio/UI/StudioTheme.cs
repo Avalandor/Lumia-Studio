@@ -14,6 +14,7 @@ public static class StudioTheme
     public static readonly Vector4 AccentLighting = new(1.00f, 0.78f, 0.30f, 1f); // Warm Luminous Amber
     public static readonly Vector4 AccentColor    = new(0.28f, 0.92f, 0.64f, 1f); // Luminous Studio Mint
     public static readonly Vector4 AccentSettings = new(0.40f, 0.86f, 1.00f, 1f); // Frosted Sky Cyan
+    public static readonly Vector4 AccentStage    = new(0.72f, 0.54f, 1.00f, 1f); // Luminous Studio Violet
 
     // Semantic Status Accents
     public static readonly Vector4 StatusGreen = new(0.26f, 0.94f, 0.58f, 1f);
@@ -27,6 +28,7 @@ public static class StudioTheme
         1 => AccentLighting,
         2 => AccentColor,
         3 => AccentSettings,
+        4 => AccentStage,
         _ => AccentHub,
     };
 
@@ -203,16 +205,25 @@ public static class StudioTheme
     /// Native ImGui SliderFloat enhanced with a Glass / Soft Accent fill wash, luminous bottom progress rail,
     /// and soft-glow position tick — preserving 100% of Ctrl+Click text input, Undo activation, and tooltips.
     /// </summary>
-    public static bool SliderFloatGlass(string label, ref float val, float min, float max, string fmt, Vector4? accentOverride = null)
+    public static bool SliderFloatGlass(string label, ref float val, float min, float max, string fmt, Vector4? accentOverride = null, ImGuiSliderFlags flags = ImGuiSliderFlags.None)
     {
         Vector4 acc = accentOverride ?? ActiveAccent;
         ImGui.PushStyleColor(ImGuiCol.SliderGrab, new Vector4(0f, 0f, 0f, 0f));
         ImGui.PushStyleColor(ImGuiCol.SliderGrabActive, new Vector4(0f, 0f, 0f, 0f));
-        bool changed = ImGui.SliderFloat(label, ref val, min, max, fmt);
+        bool changed = ImGui.SliderFloat(label, ref val, min, max, fmt, flags);
         ImGui.PopStyleColor(2);
 
         float denom = max - min;
-        float norm = MathF.Abs(denom) > 1e-6f ? Math.Clamp((val - min) / denom, 0f, 1f) : 0f;
+        float norm;
+        if ((flags & ImGuiSliderFlags.Logarithmic) != 0 && min > 0f && max > min)
+        {
+            float clamped = Math.Clamp(val, min, max);
+            norm = Math.Clamp(MathF.Log(clamped / min) / MathF.Log(max / min), 0f, 1f);
+        }
+        else
+        {
+            norm = MathF.Abs(denom) > 1e-6f ? Math.Clamp((val - min) / denom, 0f, 1f) : 0f;
+        }
         DrawGlassSliderAccent(label, norm, acc);
         return changed;
     }

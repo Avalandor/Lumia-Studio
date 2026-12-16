@@ -11,7 +11,7 @@ cl.exe /nologo /LD /O2 /MT /EHsc /std:c++17 /W4 /guard:cf ^
   "%~dp0LumiaStudioBridge.cpp" ^
   /Fe:"%~dp0out\LumiaStudioBridge.addon64" ^
   /Fo:"%~dp0out\LumiaStudioBridge.obj" ^
-  /link /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA /GUARD:CF kernel32.lib user32.lib /IMPLIB:"%~dp0out\LumiaStudioBridge.lib"
+  /link /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA /GUARD:CF kernel32.lib user32.lib ole32.lib windowscodecs.lib /IMPLIB:"%~dp0out\LumiaStudioBridge.lib"
 if errorlevel 1 exit /b 1
 
 echo.

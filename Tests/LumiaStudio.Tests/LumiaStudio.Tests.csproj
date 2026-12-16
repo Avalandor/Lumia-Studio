@@ -1,0 +1,58 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+
+  <!-- Offline-friendly Newtonsoft.Json resolution: local lib/ DLL if present, NuGet in CI -->
+  <ItemGroup Condition="Exists('..\..\LumiaStudio\lib\Newtonsoft.Json.dll')">
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>..\..\LumiaStudio\lib\Newtonsoft.Json.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+  <ItemGroup Condition="!Exists('..\..\LumiaStudio\lib\Newtonsoft.Json.dll')">
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+  </ItemGroup>
+
+  <!-- Pure-logic domain, state, math, preset, and IPC sources (zero Dalamud/ImGui dependencies) -->
+  <ItemGroup>
+    <Compile Include="..\..\LumiaStudio\StudioState.cs" Link="Src\StudioState.cs" />
+    <Compile Include="..\..\LumiaStudio\BridgeIpc.cs" Link="Src\BridgeIpc.cs" />
+
+    <Compile Include="..\..\LumiaStudio\Color\ColorState.cs" Link="Src\Color\ColorState.cs" />
+    <Compile Include="..\..\LumiaStudio\Color\OpticsState.cs" Link="Src\Color\OpticsState.cs" />
+    <Compile Include="..\..\LumiaStudio\Color\SplineMath.cs" Link="Src\Color\SplineMath.cs" />
+    <Compile Include="..\..\LumiaStudio\Color\CameraCatalog.cs" Link="Src\Color\CameraCatalog.cs" />
+    <Compile Include="..\..\LumiaStudio\Color\StarterLooks.cs" Link="Src\Color\StarterLooks.cs" />
+    <Compile Include="..\..\LumiaStudio\Color\ColorBridgeIpc.cs" Link="Src\Color\ColorBridgeIpc.cs" />
+    <Compile Include="..\..\LumiaStudio\Color\OpticsBridgeIpc.cs" Link="Src\Color\OpticsBridgeIpc.cs" />
+
+    <Compile Include="..\..\LumiaStudio\Lighting\SsgiState.cs" Link="Src\Lighting\SsgiState.cs" />
+    <Compile Include="..\..\LumiaStudio\Lighting\GodRaysState.cs" Link="Src\Lighting\GodRaysState.cs" />
+    <Compile Include="..\..\LumiaStudio\Lighting\LightingHistory.cs" Link="Src\Lighting\LightingHistory.cs" />
+    <Compile Include="..\..\LumiaStudio\Lighting\SsgiBridgeIpc.cs" Link="Src\Lighting\SsgiBridgeIpc.cs" />
+    <Compile Include="..\..\LumiaStudio\Lighting\GodRaysBridgeIpc.cs" Link="Src\Lighting\GodRaysBridgeIpc.cs" />
+
+    <Compile Include="..\..\LumiaStudio\Optics\ApertureSampler.cs" Link="Src\Optics\ApertureSampler.cs" />
+
+    <Compile Include="..\..\LumiaStudio\Core\SafeShellHelper.cs" Link="Src\Core\SafeShellHelper.cs" />
+    <Compile Include="..\..\LumiaStudio\Core\SupportReportBuilder.cs" Link="Src\Core\SupportReportBuilder.cs" />
+    <Compile Include="..\..\LumiaStudio\Core\IesProfileManager.cs" Link="Src\Core\IesProfileManager.cs" />
+    <Compile Include="..\..\LumiaStudio\Core\FullScenePreset.cs" Link="Src\Core\FullScenePreset.cs" />
+    <Compile Include="..\..\LumiaStudio\Core\StageDepthState.cs" Link="Src\Core\StageDepthState.cs" />
+    <Compile Include="..\..\LumiaStudio\Core\ParticlesState.cs" Link="Src\Core\ParticlesState.cs" />
+    <Compile Include="..\..\LumiaStudio\Core\BridgeAbiContract.cs" Link="Src\Core\BridgeAbiContract.cs" />
+    <Compile Include="..\..\LumiaStudio\Core\BridgeChannelBase.cs" Link="Src\Core\BridgeChannelBase.cs" />
+    <Compile Include="..\..\LumiaStudio\Core\EngineV2BridgeIpc.cs" Link="Src\Core\EngineV2BridgeIpc.cs" />
+    <Compile Include="..\..\LumiaStudio\Core\VerticalPreviewBridgeIpc.cs" Link="Src\Core\VerticalPreviewBridgeIpc.cs" />
+    <Compile Include="..\..\LumiaStudio\Core\StageDepthBridgeIpc.cs" Link="Src\Core\StageDepthBridgeIpc.cs" />
+    <Compile Include="..\..\LumiaStudio\Core\ParticlesBridgeIpc.cs" Link="Src\Core\ParticlesBridgeIpc.cs" />
+  </ItemGroup>
+</Project>

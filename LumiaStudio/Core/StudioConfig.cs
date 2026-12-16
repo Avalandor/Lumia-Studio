@@ -81,6 +81,45 @@ public sealed class StudioConfig : IPluginConfiguration
     public bool HdrUsePostVfxCapture { get; set; } = false; // false = Scene HDR w/ Depth, true = Last Scene-Res Float RT
     public bool AutoRestackOnUpscale { get; set; } = false; // Auto-triggers 4K/8K Optical Stack when XIVWindowResizer upscales in GPose
 
+    // --- 7. Camera Viewfinder Overlay & Screenshot Stamper ---
+    public bool ViewfinderEnabled { get; set; } = false;
+    public bool ViewfinderGposeOnly { get; set; } = true;
+    public int ViewfinderStyle { get; set; } = 0; // 0=Mirrorless, 1=Rangefinder, 2=Cinema, 3=Retro 35mm, 4=iPhone Camera, 5=Android Pro
+    public float ViewfinderOpacity { get; set; } = 0.88f; // 0.20 .. 1.00
+    public float ViewfinderScale { get; set; } = 1.00f;   // 0.65 .. 1.50
+    public bool ViewfinderShowGrid { get; set; } = true;
+    public bool ViewfinderShowFocusBox { get; set; } = false;
+    public bool ViewfinderShowHorizon { get; set; } = true;
+    public bool ViewfinderShowTelemetry { get; set; } = true;
+    public bool ViewfinderShowDateStamp { get; set; } = false;
+    public bool ViewfinderCinemaMatte { get; set; } = false;
+    public bool ViewfinderStampToScreenshot { get; set; } = true;
+    public bool ViewfinderStampOverwrite { get; set; } = false;
+    public bool ViewfinderAutoHideLiveOnScreenshot { get; set; } = true;
+    public string ViewfinderScreenshotDir { get; set; } = string.Empty;
+    public string ViewfinderCustomCameraLabel { get; set; } = string.Empty;
+
+    // Legacy single-overlay fields kept for automatic one-time migration to StickerLayers
+    public bool ViewfinderCustomPngEnabled { get; set; } = false;
+    public string ViewfinderCustomPngFile { get; set; } = string.Empty;
+    public float ViewfinderCustomPngPosX { get; set; } = 0.50f;
+    public float ViewfinderCustomPngPosY { get; set; } = 0.50f;
+    public float ViewfinderCustomPngScale { get; set; } = 0.25f;
+    public float ViewfinderCustomPngOpacity { get; set; } = 1.00f;
+
+    // --- 7B. Standalone Multi-Layer Stickers Module ---
+    public bool StickersEnabled { get; set; } = false;
+    public bool StickersGposeOnly { get; set; } = true;
+    public bool StickersAboveViewfinder { get; set; } = true;
+    public bool StickersStampToScreenshot { get; set; } = true;
+    public List<StickerLayerConfig> StickerLayers { get; set; } = [];
+
+    // --- 8. QoL Preferences (Favorites, Compact Mini Bar & First-Run Welcome) ---
+    public bool CompactBarMode { get; set; } = false;
+    public bool HasSeenWelcomePopup { get; set; } = false;
+    public List<string> FavoriteCameraProfiles { get; set; } = [];
+    public List<string> FavoriteStarterLooks { get; set; } = [];
+
     public void ResetToDefaults()
     {
         AutoOpenInGpose = false;
@@ -129,5 +168,57 @@ public sealed class StudioConfig : IPluginConfiguration
         EnableNativePreUi = false;
         EnableGBufferCapture = false;
         GBufferUseSecondaryMrt = false;
+
+        ViewfinderEnabled = false;
+        ViewfinderGposeOnly = true;
+        ViewfinderStyle = 0;
+        ViewfinderOpacity = 0.88f;
+        ViewfinderScale = 1.00f;
+        ViewfinderShowGrid = true;
+        ViewfinderShowFocusBox = false;
+        ViewfinderShowHorizon = true;
+        ViewfinderShowTelemetry = true;
+        ViewfinderShowDateStamp = false;
+        ViewfinderCinemaMatte = false;
+        ViewfinderStampToScreenshot = true;
+        ViewfinderStampOverwrite = false;
+        ViewfinderAutoHideLiveOnScreenshot = true;
+        ViewfinderScreenshotDir = string.Empty;
+        ViewfinderCustomCameraLabel = string.Empty;
+        ViewfinderCustomPngEnabled = false;
+        ViewfinderCustomPngFile = string.Empty;
+        ViewfinderCustomPngPosX = 0.50f;
+        ViewfinderCustomPngPosY = 0.50f;
+        ViewfinderCustomPngScale = 0.25f;
+        ViewfinderCustomPngOpacity = 1.00f;
+
+        StickersEnabled = false;
+        StickersGposeOnly = true;
+        StickersAboveViewfinder = true;
+        StickersStampToScreenshot = true;
+        StickerLayers = [];
     }
+}
+
+[Serializable]
+public sealed class StickerLayerConfig
+{
+    public bool Enabled { get; set; } = true;
+    public string FileName { get; set; } = string.Empty;
+    public float PosX { get; set; } = 0.50f;       // 0.0 .. 1.0
+    public float PosY { get; set; } = 0.50f;       // 0.0 .. 1.0
+    public float Scale { get; set; } = 0.28f;      // 0.04 .. 2.00 (fraction of frame height)
+    public float Opacity { get; set; } = 1.00f;    // 0.05 .. 1.00
+    public float RotationDeg { get; set; } = 0.0f; // -180 .. +180 (clockwise)
+
+    public StickerLayerConfig Clone() => new()
+    {
+        Enabled = Enabled,
+        FileName = FileName,
+        PosX = PosX,
+        PosY = PosY,
+        Scale = Scale,
+        Opacity = Opacity,
+        RotationDeg = RotationDeg,
+    };
 }

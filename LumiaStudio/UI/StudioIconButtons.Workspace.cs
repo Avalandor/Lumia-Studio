@@ -1,0 +1,771 @@
+using System.Numerics;
+using Dalamud.Bindings.ImGui;
+
+namespace LumiaStudio.UI;
+
+public static partial class StudioIconButtons
+{
+    public static bool DrawToolUndoButton(string id, bool enabled, Vector2 size, string tooltip)
+    {
+        bool clicked = DrawToolButtonBase(id, size, false, enabled, false, Vector4.One, tooltip, out var c, out uint col, out _);
+        var dl = ImGui.GetWindowDrawList();
+
+        // Curved U-turn arrow pointing left (Undo)
+        Vector2 tip   = new(c.X - 6.0f, c.Y - 2.2f);
+        Vector2 topR  = new(c.X + 1.5f, c.Y - 2.2f);
+        Vector2 arcC  = new(c.X + 1.5f, c.Y + 1.6f);
+        float arcR    = 3.8f;
+
+        // Top horizontal stem
+        dl.AddLine(tip + new Vector2(1.0f, 0f), topR, col, 1.6f);
+
+        // Right semicircle curve
+        const int segs = 10;
+        Vector2 prev = topR;
+        for (int i = 1; i <= segs; i++)
+        {
+            float a = -MathF.PI * 0.5f + (i / (float)segs) * MathF.PI;
+            Vector2 pt = arcC + new Vector2(MathF.Cos(a), MathF.Sin(a)) * arcR;
+            dl.AddLine(prev, pt, col, 1.6f);
+            prev = pt;
+        }
+        // Bottom short tail
+        dl.AddLine(prev, new Vector2(c.X - 3.2f, arcC.Y + arcR), col, 1.6f);
+
+        // Crisp arrowhead pointing left
+        dl.AddLine(tip, tip + new Vector2(3.4f, -3.0f), col, 1.6f);
+        dl.AddLine(tip, tip + new Vector2(3.4f,  3.0f), col, 1.6f);
+
+        return clicked;
+    }
+
+    public static bool DrawToolRedoButton(string id, bool enabled, Vector2 size, string tooltip)
+    {
+        bool clicked = DrawToolButtonBase(id, size, false, enabled, false, Vector4.One, tooltip, out var c, out uint col, out _);
+        var dl = ImGui.GetWindowDrawList();
+
+        // Curved U-turn arrow pointing right (Redo)
+        Vector2 tip   = new(c.X + 6.0f, c.Y - 2.2f);
+        Vector2 topL  = new(c.X - 1.5f, c.Y - 2.2f);
+        Vector2 arcC  = new(c.X - 1.5f, c.Y + 1.6f);
+        float arcR    = 3.8f;
+
+        dl.AddLine(topL, tip - new Vector2(1.0f, 0f), col, 1.6f);
+
+        const int segs = 10;
+        Vector2 prev = topL;
+        for (int i = 1; i <= segs; i++)
+        {
+            float a = -MathF.PI * 0.5f - (i / (float)segs) * MathF.PI;
+            Vector2 pt = arcC + new Vector2(MathF.Cos(a), MathF.Sin(a)) * arcR;
+            dl.AddLine(prev, pt, col, 1.6f);
+            prev = pt;
+        }
+        dl.AddLine(prev, new Vector2(c.X + 3.2f, arcC.Y + arcR), col, 1.6f);
+
+        // Crisp arrowhead pointing right
+        dl.AddLine(tip, tip + new Vector2(-3.4f, -3.0f), col, 1.6f);
+        dl.AddLine(tip, tip + new Vector2(-3.4f,  3.0f), col, 1.6f);
+
+        return clicked;
+    }
+
+    public static bool DrawToolStoreBButton(string id, bool hasSnapshotB, Vector2 size, string tooltip)
+    {
+        var accent = new Vector4(0.32f, 0.85f, 0.98f, 1f);
+        bool clicked = DrawToolButtonBase(id, size, false, true, false, accent, tooltip, out var c, out uint col, out _);
+        var dl = ImGui.GetWindowDrawList();
+
+        // Snapshot frame with centered '+' (Capture Snapshot B)
+        float hw = 6.2f, hh = 5.2f;
+        dl.AddRect(c - new Vector2(hw, hh), c + new Vector2(hw, hh), col, 2.0f, ImDrawFlags.None, 1.45f);
+
+        // '+' inside frame
+        dl.AddLine(new Vector2(c.X - 3.0f, c.Y), new Vector2(c.X + 3.0f, c.Y), col, 1.5f);
+        dl.AddLine(new Vector2(c.X, c.Y - 3.0f), new Vector2(c.X, c.Y + 3.0f), col, 1.5f);
+
+        // Glowing indicator dot in top-right when Slot B holds a snapshot
+        if (hasSnapshotB)
+        {
+            Vector2 dot = new(c.X + hw + 2.2f, c.Y - hh - 1.5f);
+            dl.AddCircleFilled(dot, 3.2f, U32(0.28f, 0.92f, 0.65f, 0.30f), 12);
+            dl.AddCircleFilled(dot, 2.0f, U32(0.28f, 0.95f, 0.68f, 1.00f), 12);
+        }
+
+        return clicked;
+    }
+
+    public static bool DrawToolCompareABButton(string id, bool viewingB, bool hasSnapshotB, Vector2 size, string tooltip)
+    {
+        var goldAccent = new Vector4(1.00f, 0.76f, 0.26f, 1f);
+        bool clicked = DrawToolButtonBase(id, size, viewingB, true, false, goldAccent, tooltip, out var c, out uint col, out _);
+        var dl = ImGui.GetWindowDrawList();
+
+        float hw = 7.0f, hh = 5.4f;
+        Vector2 bMin = c - new Vector2(hw, hh);
+        Vector2 bMax = c + new Vector2(hw, hh);
+
+        // Active half fill (left = A, right = B)
+        uint fillActive = viewingB
+            ? U32(1.00f, 0.78f, 0.28f, 0.62f)
+            : U32(0.76f, 0.80f, 0.88f, hasSnapshotB ? 0.34f : 0.16f);
+
+        if (viewingB)
+            dl.AddRectFilled(new Vector2(c.X, bMin.Y), bMax, fillActive, 1.5f);
+        else
+            dl.AddRectFilled(bMin, new Vector2(c.X, bMax.Y), fillActive, 1.5f);
+
+        // Outer frame + center A|B divider
+        dl.AddRect(bMin, bMax, col, 2.0f, ImDrawFlags.None, 1.45f);
+        dl.AddLine(new Vector2(c.X, bMin.Y - 1.4f), new Vector2(c.X, bMax.Y + 1.4f), col, 1.5f);
+
+        // Tiny crisp indicator dot inside active half
+        float dotX = viewingB ? (c.X + hw * 0.5f) : (c.X - hw * 0.5f);
+        dl.AddCircleFilled(new Vector2(dotX, c.Y), 1.65f, col, 10);
+
+        return clicked;
+    }
+
+    /// <summary>
+    /// Hold-to-Compare Original FFXIV icon button (28x28). Returns true while mouse button is held down.
+    /// </summary>
+    public static bool DrawToolHoldOriginalButton(string id, bool isHeld, Vector2 size, string tooltip)
+    {
+        var goldAccent = new Vector4(1.00f, 0.78f, 0.28f, 1f);
+        DrawToolButtonBase(id, size, isHeld, true, false, goldAccent, tooltip, out var c, out uint col, out _);
+        bool heldNow = ImGui.IsItemActive();
+        var dl = ImGui.GetWindowDrawList();
+
+        // Crisp eye outline (upper & lower almond curves)
+        dl.AddBezierCubic(
+            c + new Vector2(-7.2f, 0f),
+            c + new Vector2(-3.2f, -5.6f),
+            c + new Vector2( 3.2f, -5.6f),
+            c + new Vector2( 7.2f, 0f),
+            col, 1.5f, 14);
+        dl.AddBezierCubic(
+            c + new Vector2(-7.2f, 0f),
+            c + new Vector2(-3.2f, 5.6f),
+            c + new Vector2( 3.2f, 5.6f),
+            c + new Vector2( 7.2f, 0f),
+            col, 1.5f, 14);
+
+        // Iris + pupil
+        dl.AddCircle(c, 2.5f, col, 16, 1.35f);
+        dl.AddCircleFilled(c, 1.15f, col, 10);
+
+        // Diagonal slash when actively bypassing shaders (previewing original)
+        if (heldNow || isHeld)
+            dl.AddLine(c + new Vector2(-6.0f, 5.4f), c + new Vector2(6.0f, -5.4f), col, 1.6f);
+
+        return heldNow;
+    }
+
+    public static bool DrawToolSplitWipeButton(string id, int splitMode, Vector2 size, string tooltip, out bool resetToOff)
+    {
+        var cyanAccent = new Vector4(0.28f, 0.88f, 1.00f, 1f);
+        bool active = splitMode > 0;
+        bool clicked = DrawToolButtonBase(id, size, active, true, false, cyanAccent, tooltip, out var c, out uint col, out resetToOff);
+        var dl = ImGui.GetWindowDrawList();
+
+        float hw = 7.2f, hh = 5.2f;
+        Vector2 bMin = c - new Vector2(hw, hh);
+        Vector2 bMax = c + new Vector2(hw, hh);
+        uint shade = active ? U32(0.28f, 0.88f, 1.00f, 0.34f) : U32(0.65f, 0.68f, 0.75f, 0.14f);
+
+        if (splitMode == 1) // Vertical wipe
+        {
+            dl.AddRectFilled(bMin, new Vector2(c.X, bMax.Y), shade, 1.5f);
+            dl.AddRect(bMin, bMax, col, 2.0f, ImDrawFlags.None, 1.4f);
+            dl.AddLine(new Vector2(c.X, bMin.Y - 2.0f), new Vector2(c.X, bMax.Y + 2.0f), col, 1.8f);
+        }
+        else if (splitMode == 2) // Horizontal wipe
+        {
+            dl.AddRectFilled(bMin, new Vector2(bMax.X, c.Y), shade, 1.5f);
+            dl.AddRect(bMin, bMax, col, 2.0f, ImDrawFlags.None, 1.4f);
+            dl.AddLine(new Vector2(bMin.X - 2.0f, c.Y), new Vector2(bMax.X + 2.0f, c.Y), col, 1.8f);
+        }
+        else if (splitMode == 3) // Diagonal wipe
+        {
+            dl.AddTriangleFilled(bMin, new Vector2(bMax.X, bMin.Y), new Vector2(bMin.X, bMax.Y), shade);
+            dl.AddRect(bMin, bMax, col, 2.0f, ImDrawFlags.None, 1.4f);
+            dl.AddLine(new Vector2(bMin.X - 1.2f, bMax.Y + 1.2f), new Vector2(bMax.X + 1.2f, bMin.Y - 1.2f), col, 1.8f);
+        }
+        else // Off
+        {
+            dl.AddRect(bMin, bMax, col, 2.0f, ImDrawFlags.None, 1.35f);
+            // Subtle dotted/split preview
+            dl.AddLine(new Vector2(c.X, bMin.Y + 1.5f), new Vector2(c.X, c.Y - 1.0f), col, 1.2f);
+            dl.AddLine(new Vector2(c.X, c.Y + 1.0f), new Vector2(c.X, bMax.Y - 1.5f), col, 1.2f);
+        }
+
+        return clicked;
+    }
+
+    public static bool DrawToolClipWarningButton(string id, bool showClipping, Vector2 size, string tooltip)
+    {
+        var warnAccent = new Vector4(1.00f, 0.38f, 0.30f, 1f);
+        bool clicked = DrawToolButtonBase(id, size, showClipping, true, false, warnAccent, tooltip, out var c, out uint col, out _);
+        var dl = ImGui.GetWindowDrawList();
+
+        // Lightroom-style Clipping Warning Triangle with '!'
+        Vector2 pTop = new(c.X, c.Y - 6.0f);
+        Vector2 pBL  = new(c.X - 6.8f, c.Y + 5.2f);
+        Vector2 pBR  = new(c.X + 6.8f, c.Y + 5.2f);
+
+        if (showClipping)
+            dl.AddTriangleFilled(pTop, pBR, pBL, U32(1.00f, 0.34f, 0.26f, 0.26f));
+
+        dl.AddTriangle(pTop, pBR, pBL, col, 1.5f);
+
+        // Exclamation mark inside triangle
+        dl.AddLine(new Vector2(c.X, c.Y - 2.2f), new Vector2(c.X, c.Y + 1.6f), col, 1.6f);
+        dl.AddCircleFilled(new Vector2(c.X, c.Y + 3.5f), 1.0f, col, 8);
+
+        return clicked;
+    }
+
+    public static bool DrawToolResetButton(string id, Vector2 size, string tooltip)
+    {
+        var redAccent = new Vector4(0.98f, 0.38f, 0.40f, 1f);
+        bool clicked = DrawToolButtonBase(id, size, false, true, true, redAccent, tooltip, out var c, out uint col, out _);
+        var dl = ImGui.GetWindowDrawList();
+
+        // Circular counter-clockwise Reset arrow (280 deg arc + crisp tip)
+        float r = 5.4f;
+        const int segs = 16;
+        float startA = -MathF.PI * 0.72f;
+        float endA   =  MathF.PI * 0.90f;
+
+        Vector2 prev = c + new Vector2(MathF.Cos(startA), MathF.Sin(startA)) * r;
+        Vector2 tip  = prev;
+        for (int i = 1; i <= segs; i++)
+        {
+            float a = startA + (i / (float)segs) * (endA - startA);
+            Vector2 pt = c + new Vector2(MathF.Cos(a), MathF.Sin(a)) * r;
+            dl.AddLine(prev, pt, col, 1.6f);
+            prev = pt;
+        }
+
+        // Arrowhead at startA pointing counter-clockwise
+        dl.AddLine(tip, tip + new Vector2(0.0f, -3.5f), col, 1.6f);
+        dl.AddLine(tip, tip + new Vector2(3.6f,  0.4f), col, 1.6f);
+
+        return clicked;
+    }
+
+    public static bool DrawToolPopoutButton(string id, bool isPoppedOut, Vector2 size, string tooltip)
+    {
+        var accent = isPoppedOut ? new Vector4(0.32f, 0.92f, 0.64f, 1f) : new Vector4(0.38f, 0.84f, 1.00f, 1f);
+        bool clicked = DrawToolButtonBase(id, size, isPoppedOut, true, false, accent, tooltip, out var c, out uint col, out _);
+        var dl = ImGui.GetWindowDrawList();
+
+        // Outer window frame
+        Vector2 bMin = c + new Vector2(-5.8f, -4.8f);
+        Vector2 bMax = c + new Vector2( 4.6f,  5.2f);
+        dl.AddRect(bMin, bMax, col, 1.5f, ImDrawFlags.None, 1.35f);
+
+        if (!isPoppedOut)
+        {
+            // Pop-Out arrow (up-right)
+            Vector2 a0 = c + new Vector2(-0.8f,  0.8f);
+            Vector2 a1 = c + new Vector2( 6.0f, -6.0f);
+            dl.AddLine(a0, a1, col, 1.65f);
+            dl.AddLine(a1, a1 + new Vector2(-4.0f, 0.0f), col, 1.65f);
+            dl.AddLine(a1, a1 + new Vector2( 0.0f, 4.0f), col, 1.65f);
+        }
+        else
+        {
+            // Dock-Back arrow (down-left into window)
+            Vector2 a0 = c + new Vector2( 6.0f, -6.0f);
+            Vector2 a1 = c + new Vector2(-0.8f,  0.8f);
+            dl.AddLine(a0, a1, col, 1.65f);
+            dl.AddLine(a1, a1 + new Vector2( 4.0f,  0.0f), col, 1.65f);
+            dl.AddLine(a1, a1 + new Vector2( 0.0f, -4.0f), col, 1.65f);
+        }
+
+        return clicked;
+    }
+
+    public static bool DrawToolVerticalPreviewButton(string id, bool active, Vector2 size, string tooltip, out bool rightClicked)
+    {
+        var accent = new Vector4(0.32f, 0.92f, 0.68f, 1f);
+        bool clicked = DrawToolButtonBase(id, size, active, true, false, accent, tooltip, out var c, out uint col, out bool hovered);
+        rightClicked = hovered && ImGui.IsMouseClicked(ImGuiMouseButton.Right);
+        var dl = ImGui.GetWindowDrawList();
+
+        // Crisp 9:16 portrait frame with subtle rule-of-thirds grid
+        float fw = 9.0f;
+        float fh = 14.0f;
+        Vector2 bMin = new(c.X - fw * 0.5f, c.Y - fh * 0.5f);
+        Vector2 bMax = new(c.X + fw * 0.5f, c.Y + fh * 0.5f);
+
+        if (active)
+            dl.AddRectFilled(bMin, bMax, U32(accent.X, accent.Y, accent.Z, 0.24f), 1.5f);
+
+        dl.AddRect(bMin, bMax, col, 1.5f, ImDrawFlags.None, 1.45f);
+
+        // Subtle inner thirds tick lines
+        uint gridCol = active ? U32(accent.X, accent.Y, accent.Z, 0.70f) : U32(0.85f, 0.88f, 0.94f, 0.42f);
+        dl.AddLine(new Vector2(bMin.X + fw / 3f, bMin.Y + 1.5f), new Vector2(bMin.X + fw / 3f, bMax.Y - 1.5f), gridCol, 0.9f);
+        dl.AddLine(new Vector2(bMin.X + fw * 2f / 3f, bMin.Y + 1.5f), new Vector2(bMin.X + fw * 2f / 3f, bMax.Y - 1.5f), gridCol, 0.9f);
+        dl.AddLine(new Vector2(bMin.X + 1.5f, bMin.Y + fh / 3f), new Vector2(bMax.X - 1.5f, bMin.Y + fh / 3f), gridCol, 0.9f);
+        dl.AddLine(new Vector2(bMin.X + 1.5f, bMin.Y + fh * 2f / 3f), new Vector2(bMax.X - 1.5f, bMin.Y + fh * 2f / 3f), gridCol, 0.9f);
+
+        return clicked;
+    }
+
+    public static bool DrawToolViewfinderButton(string id, bool active, Vector2 size, string tooltip, out bool rightClicked)
+    {
+        var accent = new Vector4(0.38f, 0.88f, 1.00f, 1f);
+        bool clicked = DrawToolButtonBase(id, size, active, true, false, accent, tooltip, out var c, out uint col, out bool hovered);
+        rightClicked = hovered && ImGui.IsMouseClicked(ImGuiMouseButton.Right);
+        var dl = ImGui.GetWindowDrawList();
+
+        float hw = 7.2f;
+        float hh = 5.4f;
+        float arm = 3.4f;
+        float thick = 1.45f;
+
+        dl.AddLine(new Vector2(c.X - hw, c.Y - hh), new Vector2(c.X - hw + arm, c.Y - hh), col, thick);
+        dl.AddLine(new Vector2(c.X - hw, c.Y - hh), new Vector2(c.X - hw, c.Y - hh + arm), col, thick);
+        dl.AddLine(new Vector2(c.X + hw - arm, c.Y - hh), new Vector2(c.X + hw, c.Y - hh), col, thick);
+        dl.AddLine(new Vector2(c.X + hw, c.Y - hh), new Vector2(c.X + hw, c.Y - hh + arm), col, thick);
+        dl.AddLine(new Vector2(c.X - hw, c.Y + hh), new Vector2(c.X - hw + arm, c.Y + hh), col, thick);
+        dl.AddLine(new Vector2(c.X - hw, c.Y + hh - arm), new Vector2(c.X - hw, c.Y + hh), col, thick);
+        dl.AddLine(new Vector2(c.X + hw - arm, c.Y + hh), new Vector2(c.X + hw, c.Y + hh), col, thick);
+        dl.AddLine(new Vector2(c.X + hw, c.Y + hh - arm), new Vector2(c.X + hw, c.Y + hh), col, thick);
+
+        uint innerCol = active ? U32(accent.X, accent.Y, accent.Z, 0.95f) : col;
+        dl.AddCircle(c, 2.2f, innerCol, 16, 1.25f);
+        if (active)
+            dl.AddCircleFilled(new Vector2(c.X + hw - 1.2f, c.Y - hh + 1.2f), 1.6f, U32(0.95f, 0.28f, 0.28f, 1f), 10);
+
+        return clicked;
+    }
+
+    // ========================================================================
+    //  STUDIO v2.0 — PERSISTENT WORKSPACE SWITCHER (HUB | LIGHTING | COLOR | STAGE | SETTINGS)
+    // ========================================================================
+    public static int DrawWorkspaceSwitcher(int activeMode, bool lightingLive, bool colorLive, bool stageLive = false)
+    {
+        float availW = ImGui.GetContentRegionAvail().X;
+        const float gap = 4f;
+        const float h = 28f;
+        float hubW = 32f;  // Icon-only Home button (symmetric with Settings Gear!)
+        float gearW = 32f;
+        float remW = MathF.Max(220f, availW - hubW - gearW - gap * 4f);
+
+        const string lightLabel = "Lighting & GI";
+        const string colorLabel = "Camera & Color";
+        const string stageLabel = "Stage & Framing";
+
+        float wLightRaw = ImGui.CalcTextSize(lightLabel).X + 28f + (lightingLive ? 9f : 0f);
+        float wColorRaw = ImGui.CalcTextSize(colorLabel).X + 28f + (colorLive    ? 9f : 0f);
+        float wStageRaw = ImGui.CalcTextSize(stageLabel).X + 28f + (stageLive    ? 9f : 0f);
+        float sumRaw = MathF.Max(1f, wLightRaw + wColorRaw + wStageRaw);
+
+        float wLight = MathF.Floor(remW * (wLightRaw / sumRaw));
+        float wColor = MathF.Floor(remW * (wColorRaw / sumRaw));
+        float wStage = MathF.Max(74f, remW - wLight - wColor);
+
+        var dl = ImGui.GetWindowDrawList();
+
+        // 0: Hub (Icon-only Home button)
+        if (DrawSwitcherHomeButton("##ws_hub", new Vector2(hubW, h), activeMode == 0,
+            new Vector4(0.72f, 0.78f, 0.96f, 1f), dl))
+            activeMode = 0;
+
+        ImGui.SameLine(0, gap);
+        // 1: Lighting & GI
+        if (DrawSwitcherPill("##ws_light", lightLabel, new Vector2(wLight, h), activeMode == 1,
+            new Vector4(1.00f, 0.78f, 0.28f, 1f), lightingLive, 1, dl))
+            activeMode = 1;
+
+        ImGui.SameLine(0, gap);
+        // 2: Camera & Color
+        if (DrawSwitcherPill("##ws_color", colorLabel, new Vector2(wColor, h), activeMode == 2,
+            new Vector4(0.28f, 0.92f, 0.62f, 1f), colorLive, 2, dl))
+            activeMode = 2;
+
+        ImGui.SameLine(0, gap);
+        // 4: Stage & Framing (Stage Depth + Particles + Viewfinder + Vertical)
+        if (DrawSwitcherPill("##ws_stage", stageLabel, new Vector2(wStage, h), activeMode == 4,
+            StudioTheme.AccentStage, stageLive, 3, dl))
+            activeMode = 4;
+
+        ImGui.SameLine(0, gap);
+        // 3: Settings (Gear icon)
+        if (DrawSwitcherGearButton("##ws_settings", new Vector2(gearW, h), activeMode == 3,
+            new Vector4(0.45f, 0.85f, 1.00f, 1f), dl))
+            activeMode = 3;
+
+        return activeMode;
+    }
+
+    private static bool DrawSwitcherHomeButton(
+        string id, Vector2 size, bool active, Vector4 accent, ImDrawListPtr dl)
+    {
+        size = new Vector2(MathF.Max(28f, size.X), MathF.Max(22f, size.Y));
+        Vector2 origin = ImGui.GetCursorScreenPos();
+        Vector2 maxPos = origin + size;
+
+        bool clicked = ImGui.InvisibleButton(id, size);
+        bool hov = ImGui.IsItemHovered();
+        bool held = ImGui.IsItemActive();
+
+        StudioTheme.DrawGlassCardBackground(dl, origin, maxPos, accent, 6f, active, hov, held);
+
+        if (active)
+        {
+            dl.AddRectFilled(
+                new Vector2(origin.X + 3f, maxPos.Y - 3.4f),
+                new Vector2(maxPos.X - 3f, maxPos.Y),
+                ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.28f)), 2f);
+            dl.AddRectFilled(
+                new Vector2(origin.X + 4f, maxPos.Y - 2.4f),
+                new Vector2(maxPos.X - 4f, maxPos.Y),
+                ImGui.ColorConvertFloat4ToU32(accent), 1.5f);
+        }
+
+        Vector4 fg = active ? accent : (hov ? new Vector4(0.92f, 0.94f, 0.98f, 1f) : new Vector4(0.72f, 0.75f, 0.82f, 0.94f));
+        uint uFg = ImGui.ColorConvertFloat4ToU32(fg);
+
+        Vector2 ic = new(origin.X + size.X * 0.5f, origin.Y + size.Y * 0.5f - (active ? 0.5f : 0f));
+        // Clean centered vector House icon
+        dl.AddLine(new Vector2(ic.X - 6.0f, ic.Y - 0.2f), new Vector2(ic.X, ic.Y - 5.8f), uFg, 1.6f);
+        dl.AddLine(new Vector2(ic.X, ic.Y - 5.8f), new Vector2(ic.X + 6.0f, ic.Y - 0.2f), uFg, 1.6f);
+        dl.AddRect(new Vector2(ic.X - 4.4f, ic.Y - 0.4f), new Vector2(ic.X + 4.4f, ic.Y + 5.2f), uFg, 1f, ImDrawFlags.None, 1.45f);
+
+        if (hov)
+            ImGui.SetTooltip("Studio Hub\nQuick Module Launcher, Full Scene Presets, User Guide & Patch Notes.");
+
+        return clicked;
+    }
+
+    private static bool DrawSwitcherGearButton(
+        string id, Vector2 size, bool active, Vector4 accent, ImDrawListPtr dl)
+    {
+        size = new Vector2(MathF.Max(28f, size.X), MathF.Max(22f, size.Y));
+        Vector2 origin = ImGui.GetCursorScreenPos();
+        Vector2 maxPos = origin + size;
+
+        bool clicked = ImGui.InvisibleButton(id, size);
+        bool hov = ImGui.IsItemHovered();
+        bool held = ImGui.IsItemActive();
+
+        StudioTheme.DrawGlassCardBackground(dl, origin, maxPos, accent, 6f, active, hov, held);
+
+        if (active)
+        {
+            dl.AddRectFilled(
+                new Vector2(origin.X + 3f, maxPos.Y - 3.4f),
+                new Vector2(maxPos.X - 3f, maxPos.Y),
+                ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.28f)), 2f);
+            dl.AddRectFilled(
+                new Vector2(origin.X + 4f, maxPos.Y - 2.4f),
+                new Vector2(maxPos.X - 4f, maxPos.Y),
+                ImGui.ColorConvertFloat4ToU32(accent), 1.5f);
+        }
+
+        Vector4 fg = active ? accent : (hov ? new Vector4(0.92f, 0.94f, 0.98f, 1f) : new Vector4(0.72f, 0.75f, 0.82f, 0.94f));
+        uint uFg = ImGui.ColorConvertFloat4ToU32(fg);
+
+        Vector2 c = new(origin.X + size.X * 0.5f, origin.Y + size.Y * 0.5f - (active ? 0.5f : 0f));
+        // Clean 8-tooth vector gear
+        dl.AddCircle(c, 4.4f, uFg, 18, 1.6f);
+        dl.AddCircleFilled(c, 1.8f, uFg, 12);
+        for (int k = 0; k < 8; k++)
+        {
+            float a = (k / 8f) * MathF.PI * 2f;
+            Vector2 dir = new(MathF.Cos(a), MathF.Sin(a));
+            dl.AddLine(c + dir * 4.7f, c + dir * 6.8f, uFg, 1.8f);
+        }
+
+        if (hov)
+            ImGui.SetTooltip("Studio Settings\nAutomation, Window Opacity, 3D Gizmo Scale, Defaults & Bridge Diagnostics.");
+
+        return clicked;
+    }
+
+    private static bool DrawSwitcherPill(
+        string id, string label, Vector2 size, bool active, Vector4 accent, bool liveDot, int iconKind, ImDrawListPtr dl)
+    {
+        size = new Vector2(MathF.Max(40f, size.X), MathF.Max(22f, size.Y));
+        Vector2 origin = ImGui.GetCursorScreenPos();
+        Vector2 maxPos = origin + size;
+
+        bool clicked = ImGui.InvisibleButton(id, size);
+        bool hov = ImGui.IsItemHovered();
+        bool held = ImGui.IsItemActive();
+
+        StudioTheme.DrawGlassCardBackground(dl, origin, maxPos, accent, 6f, active, hov, held);
+
+        if (active)
+        {
+            dl.AddRectFilled(
+                new Vector2(origin.X + 4f, maxPos.Y - 3.4f),
+                new Vector2(maxPos.X - 4f, maxPos.Y),
+                ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.28f)), 2f);
+            dl.AddRectFilled(
+                new Vector2(origin.X + 5f, maxPos.Y - 2.4f),
+                new Vector2(maxPos.X - 5f, maxPos.Y),
+                ImGui.ColorConvertFloat4ToU32(accent), 1.5f);
+        }
+
+        Vector4 fg = active ? accent : (hov ? new Vector4(0.92f, 0.94f, 0.98f, 1f) : new Vector4(0.72f, 0.75f, 0.82f, 0.94f));
+        uint uFg = ImGui.ColorConvertFloat4ToU32(fg);
+
+        Vector2 textSize = ImGui.CalcTextSize(label);
+        float iconW = 13f;
+        float iconGap = 5f;
+        float contentW = iconW + iconGap + textSize.X + (liveDot ? 9f : 0f);
+        float startX = origin.X + MathF.Max(5f, (size.X - contentW) * 0.5f);
+        float cy = origin.Y + size.Y * 0.5f - (active ? 0.5f : 0f);
+        Vector2 ic = new(startX + 6.0f, cy);
+
+        dl.PushClipRect(origin + new Vector2(2f, 0f), maxPos - new Vector2(2f, 0f), true);
+
+        if (iconKind == 0) // House icon (Hub)
+        {
+            dl.AddLine(new Vector2(ic.X - 5.2f, ic.Y - 0.5f), new Vector2(ic.X, ic.Y - 5.2f), uFg, 1.45f);
+            dl.AddLine(new Vector2(ic.X, ic.Y - 5.2f), new Vector2(ic.X + 5.2f, ic.Y - 0.5f), uFg, 1.45f);
+            dl.AddRect(new Vector2(ic.X - 3.8f, ic.Y - 0.5f), new Vector2(ic.X + 3.8f, ic.Y + 4.8f), uFg, 1f, ImDrawFlags.None, 1.3f);
+        }
+        else if (iconKind == 1) // Sun / Light icon (Lighting & GI)
+        {
+            dl.AddCircleFilled(ic, 2.8f, uFg, 12);
+            for (int k = 0; k < 6; k++)
+            {
+                float a = (k / 6f) * MathF.PI * 2f;
+                Vector2 dir = new(MathF.Cos(a), MathF.Sin(a));
+                dl.AddLine(ic + dir * 4.2f, ic + dir * 6.0f, uFg, 1.25f);
+            }
+        }
+        else if (iconKind == 3) // Mini Stage Backdrop Frame + Sparkle (Stage & Framing)
+        {
+            uint uBack = active ? U32(0.76f, 0.58f, 1.00f, 0.65f) : uFg;
+            uint uSpark = active ? U32(0.38f, 0.88f, 1.00f, 0.96f) : uFg;
+            dl.AddRect(ic + new Vector2(-3.2f, -4.6f), ic + new Vector2(4.6f, 2.2f), uBack, 1.2f, ImDrawFlags.None, 1.1f);
+            dl.AddRectFilled(ic + new Vector2(-4.8f, -2.4f), ic + new Vector2(3.0f, 4.4f), U32(0.11f, 0.11f, 0.16f, 0.92f), 1.2f);
+            dl.AddRect(ic + new Vector2(-4.8f, -2.4f), ic + new Vector2(3.0f, 4.4f), uFg, 1.2f, ImDrawFlags.None, 1.3f);
+            dl.AddCircleFilled(ic + new Vector2(4.4f, -4.2f), 1.4f, uSpark, 10);
+        }
+        else // Mini RGB triangle discs (Camera & Color)
+        {
+            dl.AddCircleFilled(ic + new Vector2(0f, -2.5f), 2.4f, active ? U32(1f, 0.30f, 0.34f, 0.92f) : uFg, 12);
+            dl.AddCircleFilled(ic + new Vector2(-2.3f, 2.0f), 2.4f, active ? U32(0.22f, 0.92f, 0.45f, 0.90f) : uFg, 12);
+            dl.AddCircleFilled(ic + new Vector2(2.3f, 2.0f), 2.4f, active ? U32(0.28f, 0.62f, 1f, 0.90f) : uFg, 12);
+        }
+
+        dl.AddText(new Vector2(startX + iconW + iconGap, cy - textSize.Y * 0.5f), uFg, label);
+
+        if (liveDot)
+        {
+            Vector2 dot = new(startX + iconW + iconGap + textSize.X + 5.5f, cy);
+            dl.AddCircleFilled(dot, 3.4f, U32(0.25f, 0.95f, 0.55f, 0.28f), 12);
+            dl.AddCircleFilled(dot, 2.1f, U32(0.25f, 0.95f, 0.55f, 1.00f), 12);
+        }
+
+        dl.PopClipRect();
+
+        return clicked;
+    }
+
+    // ========================================================================
+    //  STUDIO v2.0 — HUB LAUNCHER HERO CARDS
+    // ========================================================================
+    public static bool DrawHubModuleCard(
+        string id,
+        Vector2 size,
+        int emblemKind, // 0 = Lighting & GI, 1 = Camera & Color, 2 = Stage & Framing
+        string title,
+        string subtitle,
+        string line1,
+        string line2,
+        bool anyLive,
+        Vector4 accent)
+    {
+        size = new Vector2(MathF.Max(120f, size.X), MathF.Max(148f, size.Y));
+        Vector2 origin = ImGui.GetCursorScreenPos();
+        Vector2 maxPos = origin + size;
+
+        bool clicked = ImGui.InvisibleButton(id, size);
+        bool hov = ImGui.IsItemHovered();
+        bool held = ImGui.IsItemActive();
+
+        var dl = ImGui.GetWindowDrawList();
+
+        StudioTheme.DrawGlassCardBackground(dl, origin, maxPos, accent, 9f, anyLive || hov, hov, held);
+
+        // Top glowing accent strip + soft outer aura
+        dl.AddRectFilled(
+            new Vector2(origin.X + 12f, origin.Y + 0.5f),
+            new Vector2(maxPos.X - 12f, origin.Y + 3.2f),
+            ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, hov ? 1.0f : (anyLive ? 0.82f : 0.52f))), 2f);
+
+        // Top-right LIVE badge dot
+        if (anyLive)
+        {
+            Vector2 dPos = new(maxPos.X - 14f, origin.Y + 14f);
+            dl.AddCircleFilled(dPos, 5.5f, U32(0.25f, 0.95f, 0.55f, 0.24f), 16);
+            dl.AddCircleFilled(dPos, 3.0f, U32(0.25f, 0.95f, 0.55f, 1.00f), 16);
+        }
+
+        // Hero Vector Emblem centered in upper portion with soft radial glass halo
+        Vector2 ec = new(origin.X + size.X * 0.5f, origin.Y + 48f);
+        dl.AddCircleFilled(ec, 34f, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, hov ? 0.09f : 0.045f)), 32);
+        dl.AddCircleFilled(ec, 25f, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, hov ? 0.16f : 0.09f)), 32);
+
+        if (emblemKind == 0) // Studio Softbox + GI Bounce Rays
+        {
+            uint gold = U32(1.00f, 0.80f, 0.28f, hov ? 1.0f : 0.90f);
+            uint goldSoft = U32(1.00f, 0.80f, 0.28f, 0.24f);
+            Vector2 bMin = ec - new Vector2(14f, 11f);
+            Vector2 bMax = ec + new Vector2(14f, 11f);
+            dl.AddRectFilled(bMin, bMax, goldSoft, 3.5f);
+            dl.AddRect(bMin, bMax, gold, 3.5f, ImDrawFlags.None, 1.8f);
+            dl.AddCircleFilled(ec, 4.5f, gold, 16);
+            for (int k = 0; k < 8; k++)
+            {
+                float a = (k / 8f) * MathF.PI * 2f;
+                Vector2 dir = new(MathF.Cos(a), MathF.Sin(a));
+                dl.AddLine(ec + dir * 18f, ec + dir * 23f, gold, 1.6f);
+            }
+        }
+        else if (emblemKind == 1) // RGB Prism Discs + Camera Aperture Ring
+        {
+            float spread = 7.5f, cr = 8.5f;
+            Vector2 pR = ec + new Vector2(0f, -spread * 0.95f);
+            Vector2 pG = ec + new Vector2(-spread * 0.95f, spread * 0.72f);
+            Vector2 pB = ec + new Vector2(spread * 0.95f, spread * 0.72f);
+            dl.AddCircleFilled(pR, cr, U32(1.00f, 0.26f, 0.32f, 0.75f), 24);
+            dl.AddCircleFilled(pG, cr, U32(0.18f, 0.92f, 0.44f, 0.72f), 24);
+            dl.AddCircleFilled(pB, cr, U32(0.24f, 0.58f, 1.00f, 0.75f), 24);
+            dl.AddCircle(pR, cr, U32(1.00f, 0.65f, 0.68f, 0.95f), 24, 1.3f);
+            dl.AddCircle(pG, cr, U32(0.65f, 1.00f, 0.76f, 0.95f), 24, 1.3f);
+            dl.AddCircle(pB, cr, U32(0.68f, 0.85f, 1.00f, 0.95f), 24, 1.3f);
+            dl.AddCircleFilled(ec + new Vector2(0f, 1.2f), 3.2f, U32(1f, 1f, 1f, 0.72f), 16);
+        }
+        else if (emblemKind == 2) // Stage Backdrop Frame + Floating 3D Sparkles
+        {
+            uint vio = U32(0.76f, 0.58f, 1.00f, hov ? 1.0f : 0.92f);
+            uint vioSoft = U32(0.72f, 0.54f, 1.00f, 0.22f);
+            uint cyan = U32(0.38f, 0.88f, 1.00f, hov ? 1.0f : 0.88f);
+            // Layered depth stage cards
+            Vector2 backMin = ec + new Vector2(-12f, -12f);
+            Vector2 backMax = ec + new Vector2( 16f,   8f);
+            dl.AddRectFilled(backMin, backMax, vioSoft, 3.5f);
+            dl.AddRect(backMin, backMax, U32(0.72f, 0.54f, 1.00f, 0.55f), 3.5f, ImDrawFlags.None, 1.3f);
+
+            Vector2 frontMin = ec + new Vector2(-16f, -7f);
+            Vector2 frontMax = ec + new Vector2( 11f, 12f);
+            dl.AddRectFilled(frontMin, frontMax, U32(0.14f, 0.12f, 0.24f, 0.88f), 3.5f);
+            dl.AddRect(frontMin, frontMax, vio, 3.5f, ImDrawFlags.None, 1.7f);
+
+            // Subtle horizon silhouette inside front frame
+            dl.AddTriangleFilled(
+                new Vector2(frontMin.X + 3f, frontMax.Y - 2f),
+                new Vector2(frontMin.X + 11f, frontMin.Y + 8f),
+                new Vector2(frontMin.X + 19f, frontMax.Y - 2f),
+                U32(0.74f, 0.56f, 1.00f, 0.45f));
+
+            // 4-point floating sparkle stars (Particles)
+            Vector2 s1 = ec + new Vector2(12f, -13f);
+            dl.AddLine(s1 + new Vector2(-4f, 0f), s1 + new Vector2(4f, 0f), cyan, 1.6f);
+            dl.AddLine(s1 + new Vector2(0f, -4f), s1 + new Vector2(0f, 4f), cyan, 1.6f);
+            dl.AddCircleFilled(ec + new Vector2(-13f, -13f), 2.1f, cyan, 12);
+            dl.AddCircleFilled(ec + new Vector2(16f, 12f), 1.8f, vio, 12);
+        }
+
+        // Centered typography
+        uint titleCol = ImGui.ColorConvertFloat4ToU32(hov ? accent : new Vector4(0.95f, 0.96f, 0.99f, 1f));
+        uint subCol   = U32(0.76f, 0.79f, 0.86f, 0.92f);
+        uint dimCol   = U32(0.58f, 0.61f, 0.68f, 0.90f);
+
+        void DrawCenteredText(float y, uint col, string text)
+        {
+            float tw = ImGui.CalcTextSize(text).X;
+            dl.AddText(new Vector2(origin.X + MathF.Max(8f, (size.X - tw) * 0.5f), y), col, text);
+        }
+
+        bool hasDetails = !string.IsNullOrEmpty(line1) || !string.IsNullOrEmpty(line2);
+        DrawCenteredText(origin.Y + (hasDetails ? 86f : 88f), titleCol, title);
+        DrawCenteredText(origin.Y + (hasDetails ? 106f : 109f), subCol, subtitle);
+        if (!string.IsNullOrEmpty(line1))
+            DrawCenteredText(origin.Y + 128f, dimCol, line1);
+        if (!string.IsNullOrEmpty(line2))
+            DrawCenteredText(origin.Y + 144f, dimCol, line2);
+
+        // Footer CTA pill
+        string cta = hov ? "Open Workspace  ->" : "Click to Open";
+        float ctaW = ImGui.CalcTextSize(cta).X + 20f;
+        Vector2 cMin = new(origin.X + (size.X - ctaW) * 0.5f, maxPos.Y - 30f);
+        Vector2 cMax = new(cMin.X + ctaW, maxPos.Y - 10f);
+        dl.AddRectFilled(cMin, cMax, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, hov ? 0.28f : 0.14f)), 4f);
+        dl.AddRect(cMin, cMax, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, hov ? 0.90f : 0.45f)), 4f);
+        DrawCenteredText(cMin.Y + 3f, ImGui.ColorConvertFloat4ToU32(accent), cta);
+
+        return clicked;
+    }
+
+    // ========================================================================
+    //  STUDIO HUB SUB-TABS (Full Scenes | User Guide | Patch Notes)
+    // ========================================================================
+    public static int DrawHubSubTabs(int activeSubTab)
+    {
+        string[] labels = ["Full Scene Presets", "User Guide", "Patch Notes"];
+        Vector4 hubAccent = new(0.72f, 0.78f, 0.96f, 1f); // Uniform Studio Hub Lavender
+        Vector4[] accents =
+        [
+            hubAccent,
+            hubAccent,
+            hubAccent,
+        ];
+
+        float availW = ImGui.GetContentRegionAvail().X;
+        const float gap = 5f;
+        float tabW = MathF.Max(80f, MathF.Floor((availW - gap * 2f) / 3f));
+        const float tabH = 26f;
+        var dl = ImGui.GetWindowDrawList();
+
+        for (int i = 0; i < 3; i++)
+        {
+            if (i > 0) ImGui.SameLine(0, gap);
+            Vector2 origin = ImGui.GetCursorScreenPos();
+            Vector2 size   = new(tabW, tabH);
+            Vector2 maxPos = origin + size;
+
+            if (ImGui.InvisibleButton($"##hub_subtab_{i}", size))
+                activeSubTab = i;
+
+            bool isAct = activeSubTab == i;
+            bool hov   = ImGui.IsItemHovered();
+
+            Vector4 bg = isAct
+                ? new Vector4(0.19f, 0.20f, 0.25f, 1f)
+                : (hov ? new Vector4(0.15f, 0.16f, 0.20f, 1f) : new Vector4(0.11f, 0.11f, 0.14f, 0.94f));
+            Vector4 border = isAct
+                ? new Vector4(accents[i].X, accents[i].Y, accents[i].Z, 0.70f)
+                : new Vector4(0.28f, 0.29f, 0.34f, hov ? 0.80f : 0.45f);
+
+            dl.AddRectFilled(origin, maxPos, ImGui.ColorConvertFloat4ToU32(bg), 4.5f);
+            dl.AddRect(origin, maxPos, ImGui.ColorConvertFloat4ToU32(border), 4.5f);
+
+            if (isAct)
+            {
+                dl.AddRectFilled(
+                    new Vector2(origin.X + 5f, maxPos.Y - 2.2f),
+                    new Vector2(maxPos.X - 5f, maxPos.Y),
+                    ImGui.ColorConvertFloat4ToU32(accents[i]), 1.2f);
+            }
+
+            Vector4 fg = isAct ? accents[i] : (hov ? new Vector4(0.92f, 0.94f, 0.98f, 1f) : new Vector4(0.70f, 0.73f, 0.80f, 0.92f));
+            Vector2 ts = ImGui.CalcTextSize(labels[i]);
+            dl.AddText(new Vector2(origin.X + (tabW - ts.X) * 0.5f, origin.Y + (tabH - ts.Y) * 0.5f - (isAct ? 0.5f : 0f)),
+                ImGui.ColorConvertFloat4ToU32(fg), labels[i]);
+        }
+
+        return activeSubTab;
+    }
+}

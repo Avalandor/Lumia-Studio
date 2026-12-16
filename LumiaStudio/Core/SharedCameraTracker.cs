@@ -37,9 +37,10 @@ public sealed unsafe class SharedCameraTracker
     private Vector3 _prevCamFwd;
     private float _prevFovRad;
 
-    // 3D Target Face/Eye-AF tracking for OpticsDOF
+    // 3D Target Face/Eye-AF tracking for OpticsDOF & Camera Viewfinder
     public bool HasTargetTrack { get; private set; }
     public bool TrackedUsingHeadBone { get; private set; }
+    public bool TrackedUsingEyeBone { get; private set; }
     public Vector2 TrackedScreenUV { get; private set; } = new(0.5f, 0.45f);
     public string TrackedSubjectName { get; private set; } = string.Empty;
     public float TrackedDistanceMeters { get; private set; } = 3.0f;
@@ -230,7 +231,7 @@ public sealed unsafe class SharedCameraTracker
 
     private static bool TryGetVisualChestPos(IGameObject actor, out Vector3 chestPos)
     {
-        if (TryGetLiveHeadBoneWorldPos(actor, out Vector3 headPos))
+        if (TryGetLiveEyeOrHeadWorldPos(actor, Vector3.Zero, out Vector3 headPos, out _))
         {
             chestPos = headPos - new Vector3(0f, 0.28f, 0f);
             return true;
@@ -302,14 +303,16 @@ public sealed unsafe class SharedCameraTracker
     private void UpdateTargetEyeAf(ITargetManager targetManager, IObjectTable objectTable, Matrix4x4 vp, float headOffsetY)
     {
         TrackedUsingHeadBone = false;
+        TrackedUsingEyeBone = false;
         var actor = targetManager.GPoseTarget ?? targetManager.Target ?? objectTable.LocalPlayer;
         if (actor == null) return;
 
         Vector3 headWorld;
-        if (TryGetLiveHeadBoneWorldPos(actor, out Vector3 boneWorld))
+        if (TryGetLiveEyeOrHeadWorldPos(actor, CamPos, out Vector3 boneWorld, out bool usedEyeBone))
         {
             headWorld = boneWorld;
             TrackedUsingHeadBone = true;
+            TrackedUsingEyeBone = usedEyeBone;
         }
         else if (TryGetDrawObjectWorldPos(actor, out Vector3 drawPos))
         {
@@ -353,13 +356,14 @@ public sealed unsafe class SharedCameraTracker
     }
 
     /// <summary>
-    /// Reads the live posed 3D Head/Face bone (j_kao, fallback j_kubi) straight from FFXIV's
-    /// Havok Skeleton ModelPose and transforms it into World Space. Works accurately across
-    /// all races, emotes, sitting/lying poses, and Ktisis/Brio custom bone posing!
+    /// Reads the live posed 3D Eye bones (j_f_eye_l / j_f_eye_r — picking the eye nearest to the camera,
+    /// just like Sony/Canon Real-Time Eye-AF!) straight from FFXIV's Havok Skeleton ModelPose.
+    /// Automatically falls back to Head/Face (j_kao) and Neck (j_kubi) for non-humanoid NPCs/objects.
     /// </summary>
-    private static bool TryGetLiveHeadBoneWorldPos(IGameObject actor, out Vector3 worldHead)
+    private static bool TryGetLiveEyeOrHeadWorldPos(IGameObject actor, Vector3 camPos, out Vector3 worldTarget, out bool usedEyeBone)
     {
-        worldHead = Vector3.Zero;
+        worldTarget = Vector3.Zero;
+        usedEyeBone = false;
         if (!actor.IsValid() || actor.Address == nint.Zero) return false;
 
         try
@@ -384,8 +388,11 @@ public sealed unsafe class SharedCameraTracker
             if (!IsFiniteVec3(basePos) || !IsFiniteQuat(baseRot) || !IsFiniteVec3(baseScale))
                 return false;
 
-            int partialCount = Math.Min((int)skel->PartialSkeletonCount, 4);
-            bool foundNeck = false;
+            int partialCount = Math.Min((int)skel->PartialSkeletonCount, 6);
+            bool foundEyeL = false, foundEyeR = false, foundHead = false, foundNeck = false;
+            Vector3 eyeLWorld = Vector3.Zero;
+            Vector3 eyeRWorld = Vector3.Zero;
+            Vector3 headWorld = Vector3.Zero;
             Vector3 neckLocal = Vector3.Zero;
 
             for (int p = 0; p < partialCount; p++)
@@ -418,36 +425,75 @@ public sealed unsafe class SharedCameraTracker
                     string? boneName = namePtr.String;
                     if (string.IsNullOrEmpty(boneName)) continue;
 
-                    if (string.Equals(boneName, "j_kao", StringComparison.Ordinal))
+                    if (!foundEyeL && string.Equals(boneName, "j_f_eye_l", StringComparison.Ordinal))
                     {
                         var t = pose->ModelPose[b].Translation;
-                        if (!float.IsFinite(t.X) || !float.IsFinite(t.Y) || !float.IsFinite(t.Z))
-                            continue;
-                        Vector3 localPos = new(t.X, t.Y + 0.05f, t.Z); // Center of face/eyes
-                        Vector3 world = basePos + Vector3.Transform(localPos * baseScale, baseRot);
-                        if (IsFiniteVec3(world))
+                        if (float.IsFinite(t.X) && float.IsFinite(t.Y) && float.IsFinite(t.Z))
                         {
-                            worldHead = world;
-                            return true;
+                            Vector3 world = basePos + Vector3.Transform(new Vector3(t.X, t.Y, t.Z) * baseScale, baseRot);
+                            if (IsFiniteVec3(world)) { eyeLWorld = world; foundEyeL = true; }
+                        }
+                    }
+                    else if (!foundEyeR && string.Equals(boneName, "j_f_eye_r", StringComparison.Ordinal))
+                    {
+                        var t = pose->ModelPose[b].Translation;
+                        if (float.IsFinite(t.X) && float.IsFinite(t.Y) && float.IsFinite(t.Z))
+                        {
+                            Vector3 world = basePos + Vector3.Transform(new Vector3(t.X, t.Y, t.Z) * baseScale, baseRot);
+                            if (IsFiniteVec3(world)) { eyeRWorld = world; foundEyeR = true; }
+                        }
+                    }
+                    else if (!foundHead && string.Equals(boneName, "j_kao", StringComparison.Ordinal))
+                    {
+                        var t = pose->ModelPose[b].Translation;
+                        if (float.IsFinite(t.X) && float.IsFinite(t.Y) && float.IsFinite(t.Z))
+                        {
+                            Vector3 localPos = new(t.X, t.Y + 0.01f, t.Z); // Face/eye level without overshooting top of head
+                            Vector3 world = basePos + Vector3.Transform(localPos * baseScale, baseRot);
+                            if (IsFiniteVec3(world)) { headWorld = world; foundHead = true; }
                         }
                     }
                     else if (!foundNeck && string.Equals(boneName, "j_kubi", StringComparison.Ordinal))
                     {
                         var t = pose->ModelPose[b].Translation;
-                        if (!float.IsFinite(t.X) || !float.IsFinite(t.Y) || !float.IsFinite(t.Z))
-                            continue;
-                        neckLocal = new Vector3(t.X, t.Y + 0.12f, t.Z);
-                        foundNeck = true;
+                        if (float.IsFinite(t.X) && float.IsFinite(t.Y) && float.IsFinite(t.Z))
+                        {
+                            neckLocal = new Vector3(t.X, t.Y + 0.12f, t.Z);
+                            foundNeck = true;
+                        }
                     }
                 }
+
+                if (foundEyeL && foundEyeR)
+                    break;
             }
 
+            // Priority 1: True Eye-AF (nearest eye to camera)
+            if (foundEyeL && foundEyeR)
+            {
+                float distL = Vector3.DistanceSquared(camPos, eyeLWorld);
+                float distR = Vector3.DistanceSquared(camPos, eyeRWorld);
+                worldTarget = distL <= distR ? eyeLWorld : eyeRWorld;
+                usedEyeBone = true;
+                return true;
+            }
+            if (foundEyeL) { worldTarget = eyeLWorld; usedEyeBone = true; return true; }
+            if (foundEyeR) { worldTarget = eyeRWorld; usedEyeBone = true; return true; }
+
+            // Priority 2: Head/Face bone fallback (j_kao)
+            if (foundHead)
+            {
+                worldTarget = headWorld;
+                return true;
+            }
+
+            // Priority 3: Neck bone fallback (j_kubi)
             if (foundNeck)
             {
                 Vector3 world = basePos + Vector3.Transform(neckLocal * baseScale, baseRot);
                 if (IsFiniteVec3(world))
                 {
-                    worldHead = world;
+                    worldTarget = world;
                     return true;
                 }
             }

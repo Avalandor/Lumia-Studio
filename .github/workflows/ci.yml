@@ -1,0 +1,74 @@
+name: Lumia Studio CI
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'Bridge/**'
+      - 'LumiaStudio/**'
+      - 'Shaders/**'
+      - 'Presets/**'
+      - 'Tests/**'
+      - 'Tools/**'
+      - '.github/workflows/ci.yml'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-shaders:
+    name: Shader & Bundle Verification
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run shader, FXC safety, and preset sync verifier
+        shell: pwsh
+        run: ./Tools/verify_shaders.ps1
+
+  unit-and-abi-tests:
+    name: C# Unit & ABI Contract Tests (.NET 10)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build and run LumiaStudio.Tests
+        shell: pwsh
+        run: |
+          dotnet build Tests/LumiaStudio.Tests/LumiaStudio.Tests.csproj -c Release
+          ./Tests/LumiaStudio.Tests/bin/Release/LumiaStudio.Tests.exe
+
+  build-bridge:
+    name: Native C++ ReShade 6 Bridge (/W4 + ABI static_assert)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compile LumiaStudioBridge.addon64
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSINSTALL=%%i"
+          if not defined VSINSTALL (
+            echo Visual Studio C++ Build Tools not found.
+            exit /b 1
+          )
+          call "%VSINSTALL%\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          if not exist Bridge\out mkdir Bridge\out
+          cl /nologo /O2 /MT /std:c++17 /EHsc /LD /W4 /guard:cf ^
+            /external:IBridge\third_party\reshade\include /external:W0 ^
+            /IBridge\third_party\reshade\include ^
+            Bridge\LumiaStudioBridge.cpp ^
+            /Fe:Bridge\out\LumiaStudioBridge.addon64 ^
+            /Fo:Bridge\out\LumiaStudioBridge.obj ^
+            /link /DLL /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA /GUARD:CF kernel32.lib user32.lib ole32.lib windowscodecs.lib

@@ -40,12 +40,13 @@ public sealed class ShaderInstaller
         "Lumia_SSGI_Studio.fx",
         "Lumia_GodRays.fx",
         "Lumia_VerticalPreview.fx",
+        "Lumia_StageDepth.fx",
+        "Lumia_Particles.fx",
     ];
 
     public static readonly string[] CorePresetFiles =
     [
-        "Lumia_Studio_Master_GPose.ini",
-        "Lumia_Studio_Master_Gameplay.ini",
+        "LumiaStudio_Master.ini",
     ];
 
     private static readonly Dictionary<string, string[]> KnownOfficialBaselineHashes = new(StringComparer.OrdinalIgnoreCase)
@@ -70,14 +71,6 @@ public sealed class ShaderInstaller
         [
             "0354C27D96B4B7455166EB80CA8D33C0B5CCDC1A9B37F4EE4EFB481C7CD9AA9C", // Official standalone Lumia_GodRays.fx
             "01D8442736DECE7B28D25975B82F93A85FF5B2698F291720832D057D4F5A1140", // Pre-@version official v1.2.0 (Directional)
-        ],
-        ["Lumia_Studio_Master_GPose.ini"] =
-        [
-            "E535CC36AD2ED73253CFF58030B32EBB9E82A425909128B82F865BFF423B8D9E", // Official v1.0 base preset
-        ],
-        ["Lumia_Studio_Master_Gameplay.ini"] =
-        [
-            "ACA2964379627BCC968F680C4E7484C59B72236B6A91FE49681ECF75757E828C", // Official v1.0 base preset
         ],
     };
 
@@ -381,8 +374,8 @@ public sealed class ShaderInstaller
             forceOverwriteModified,
             trackShaderBits: false,
             () => RefreshPresetStatuses(presetDir),
-            "Base Presets",
-            "Select Lumia_Studio_Master_GPose.ini in ReShade/GShade — all 6 core shaders are pre-sorted!",
+            "Master Preset",
+            "Select LumiaStudio_Master.ini in ReShade. All 8 core shaders are pre-sorted!",
             out int installed,
             out int updated,
             out int skippedMod,

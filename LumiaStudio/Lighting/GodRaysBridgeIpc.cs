@@ -1,4 +1,3 @@
-using System.IO.MemoryMappedFiles;
 using System.Numerics;
 using System.Runtime.InteropServices;
 
@@ -35,7 +34,7 @@ public struct HGRBridgeStatusV1
     public uint ReloadCompletedCount;
 }
 
-public sealed unsafe class GodRaysBridgeIpc : IDisposable
+public sealed unsafe class GodRaysBridgeIpc : BridgeChannelBase<HGRBridgeDataV1, HGRBridgeStatusV1>
 {
     public const uint IpcMagic = 0x48475231u;     // 'HGR1'
     public const uint IpcVersion = 1u;
@@ -45,104 +44,27 @@ public sealed unsafe class GodRaysBridgeIpc : IDisposable
     public const uint StatusVersion = 1u;
     public static string StatusName { get; } = $@"Local\LumiaGodRaysStatus_v1_{Environment.ProcessId}";
 
-    private MemoryMappedFile? _mmf;
-    private MemoryMappedViewAccessor? _accessor;
-    private uint _sequence;
-
-    private MemoryMappedFile? _statusMmf;
-    private MemoryMappedViewAccessor? _statusAccessor;
-    private uint _lastHeartbeat;
-    private int _stalePolls = 999;
-    private int _statusRetryCooldown;
-
-    public uint BridgeVersion { get; private set; }
     public bool HasUniforms { get; private set; }
     public uint ReloadCompletedCount { get; private set; }
-    public bool IsReady => _accessor != null;
 
     public GodRaysBridgeIpc()
+        : base(
+            IpcName, IpcMagic, IpcVersion, BridgeAbiContract.HGRBridgeDataV1Size,
+            StatusName, StatusMagic, StatusVersion, BridgeAbiContract.HGRBridgeStatusV1Size)
     {
-        try
-        {
-            int size = Marshal.SizeOf<HGRBridgeDataV1>();
-            _mmf = MemoryMappedFile.CreateOrOpen(IpcName, size, MemoryMappedFileAccess.ReadWrite);
-            _accessor = _mmf.CreateViewAccessor(0, size, MemoryMappedFileAccess.Write);
-        }
-        catch
-        {
-            Dispose();
-        }
     }
 
     public ShaderConnectionStatus PollStatus()
     {
-        if (_statusAccessor == null)
+        if (!TryPollStatus(out var st))
         {
-            if (_statusRetryCooldown > 0)
-            {
-                _statusRetryCooldown--;
-                return ShaderConnectionStatus.BridgeNotInstalled;
-            }
-            _statusRetryCooldown = 60;
-
-            try
-            {
-                _statusMmf = MemoryMappedFile.OpenExisting(StatusName, MemoryMappedFileRights.Read);
-                _statusAccessor = _statusMmf.CreateViewAccessor(0, Marshal.SizeOf<HGRBridgeStatusV1>(), MemoryMappedFileAccess.Read);
-            }
-            catch
-            {
-                CloseStatus();
-                BridgeVersion = 0;
-                HasUniforms = false;
-                return ShaderConnectionStatus.BridgeNotInstalled;
-            }
-        }
-
-        try
-        {
-            _statusAccessor.Read(0, out HGRBridgeStatusV1 st);
-            if (st.Magic != StatusMagic || st.Version != StatusVersion)
-            {
-                HasUniforms = false;
-                return ShaderConnectionStatus.BridgeNotInstalled;
-            }
-
-            if (st.BridgeHeartbeat != _lastHeartbeat)
-            {
-                _lastHeartbeat = st.BridgeHeartbeat;
-                _stalePolls = 0;
-            }
-            else if (_stalePolls < 1000)
-            {
-                _stalePolls++;
-            }
-
-            if (_stalePolls > 90)
-            {
-                HasUniforms = false;
-                return ShaderConnectionStatus.BridgeNotInstalled;
-            }
-
-            BridgeVersion = st.BridgeVersion;
-            HasUniforms = st.HasUniforms != 0;
-            ReloadCompletedCount = st.ReloadCompletedCount;
-            if (st.EffectsEnabled == 0)
-                return ShaderConnectionStatus.ReshadeEffectsOff;
-
-            return st.ShaderState switch
-            {
-                2 => ShaderConnectionStatus.ShaderEnabled,
-                1 => ShaderConnectionStatus.ShaderDisabled,
-                _ => ShaderConnectionStatus.ShaderNotInstalled,
-            };
-        }
-        catch
-        {
-            CloseStatus();
             HasUniforms = false;
             return ShaderConnectionStatus.BridgeNotInstalled;
         }
+
+        HasUniforms = st.HasUniforms != 0;
+        ReloadCompletedCount = st.ReloadCompletedCount;
+        return MapShaderStatus(ref st);
     }
 
     public void Publish(
@@ -155,7 +77,7 @@ public sealed unsafe class GodRaysBridgeIpc : IDisposable
         uint reloadReqSeq = 0,
         float lightDepth = 0f)
     {
-        if (_accessor == null) return;
+        if (!IsReady) return;
 
         var s = state.Settings;
         int flagsBitmask =
@@ -166,14 +88,7 @@ public sealed unsafe class GodRaysBridgeIpc : IDisposable
             (s.UseDepth        ? 16 : 0) |
             (directionalMode   ? 32 : 0);
 
-        uint oddSeq = _sequence + 1u;
-        uint evenSeq = _sequence + 2u;
-        _sequence = evenSeq;
-
         HGRBridgeDataV1 data = default;
-        data.Magic = IpcMagic;
-        data.Version = IpcVersion;
-        data.Sequence = oddSeq;
         data.Active = active ? 1u : 2u; // 1 = Active, 2 = Standby/OFF passthrough
         data.RequestEnableSeq = enableReqSeq;
         data.RequestReloadSeq = reloadReqSeq;
@@ -208,54 +123,6 @@ public sealed unsafe class GodRaysBridgeIpc : IDisposable
         data.FlagsInt[2] = flagsBitmask;
         data.FlagsInt[3] = 0;
 
-        try
-        {
-            _accessor.Write(8, oddSeq);
-            Thread.MemoryBarrier();
-            _accessor.Write(0, ref data);
-            Thread.MemoryBarrier();
-            _accessor.Write(8, evenSeq);
-        }
-        catch { }
-    }
-
-    private void CloseStatus()
-    {
-        try { _statusAccessor?.Dispose(); } catch { }
-        try { _statusMmf?.Dispose(); } catch { }
-        _statusAccessor = null;
-        _statusMmf = null;
-    }
-
-    public void Dispose()
-    {
-        if (_accessor != null)
-        {
-            try
-            {
-                uint oddSeq = _sequence + 1u;
-                uint evenSeq = _sequence + 2u;
-                _sequence = evenSeq;
-
-                // Write Active = 0 so shader seamlessly reverts to Standalone UI mode on unload
-                HGRBridgeDataV1 off = default;
-                off.Magic = IpcMagic;
-                off.Version = IpcVersion;
-                off.Sequence = oddSeq;
-                off.Active = 0;
-                _accessor.Write(8, oddSeq);
-                Thread.MemoryBarrier();
-                _accessor.Write(0, ref off);
-                Thread.MemoryBarrier();
-                _accessor.Write(8, evenSeq);
-            }
-            catch { }
-        }
-
-        CloseStatus();
-        try { _accessor?.Dispose(); } catch { }
-        try { _mmf?.Dispose(); } catch { }
-        _accessor = null;
-        _mmf = null;
+        WriteSeqlock(ref data);
     }
 }

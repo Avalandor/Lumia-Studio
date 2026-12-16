@@ -1,7 +1,7 @@
 #pragma once
 
 // ============================================================================
-//  CHANNEL 1 â€” LUMIA STUDIO LIGHT (IPC v6 PID-SCOPED + STATUS v2)
+//  CHANNEL 1 — LUMIA STUDIO LIGHT (IPC v6 PID-SCOPED + STATUS v2)
 // ============================================================================
 static constexpr uint32_t HS_IPC_MAGIC      = 0x48534C36u; // 'HSL6'
 static constexpr uint32_t HS_IPC_VERSION    = 6u;
@@ -33,7 +33,7 @@ static constexpr uint32_t HC_STATUS_VERSION  = 2u;
 static constexpr const wchar_t *HC_STATUS_PREFIX = L"Local\\LumiaColorStatus_v2";
 
 // ============================================================================
-//  CHANNEL 3 â€” LUMIA OPTICS DOF (IPC v2 PID-SCOPED + STATUS v2)
+//  CHANNEL 3 — LUMIA OPTICS DOF (IPC v2 PID-SCOPED + STATUS v2)
 // ============================================================================
 static constexpr uint32_t HO_IPC_MAGIC       = 0x484F4432u; // 'HOD2'
 static constexpr uint32_t HO_IPC_VERSION     = 2u;
@@ -44,7 +44,7 @@ static constexpr uint32_t HO_STATUS_VERSION  = 2u;
 static constexpr const wchar_t *HO_STATUS_PREFIX = L"Local\\LumiaOpticsStatus_v2";
 
 // ============================================================================
-//  CHANNEL 4 â€” LUMIA SSGI STUDIO (IPC v2 PID-SCOPED + STATUS v2)
+//  CHANNEL 4 — LUMIA SSGI STUDIO (IPC v2 PID-SCOPED + STATUS v2)
 // ============================================================================
 static constexpr uint32_t HG_IPC_MAGIC       = 0x48534732u; // 'HSG2'
 static constexpr uint32_t HG_IPC_VERSION     = 2u;
@@ -55,7 +55,7 @@ static constexpr uint32_t HG_STATUS_VERSION  = 2u;
 static constexpr const wchar_t *HG_STATUS_PREFIX = L"Local\\LumiaSsgiStatus_v2";
 
 // ============================================================================
-//  CHANNEL 5 â€” LUMIA GODRAYS (IPC v1 PID-SCOPED + STATUS v1)
+//  CHANNEL 5 — LUMIA GODRAYS (IPC v1 PID-SCOPED + STATUS v1)
 // ============================================================================
 static constexpr uint32_t HGR_IPC_MAGIC       = 0x48475231u; // 'HGR1'
 static constexpr uint32_t HGR_IPC_VERSION     = 1u;
@@ -66,7 +66,7 @@ static constexpr uint32_t HGR_STATUS_VERSION  = 1u;
 static constexpr const wchar_t *HGR_STATUS_PREFIX = L"Local\\LumiaGodRaysStatus_v1";
 
 // ============================================================================
-//  CHANNEL 6 â€” LUMIA VERTICAL PREVIEWER (IPC v1 PID-SCOPED + STATUS v1)
+//  CHANNEL 6 — LUMIA VERTICAL PREVIEWER (IPC v1 PID-SCOPED + STATUS v1)
 // ============================================================================
 static constexpr uint32_t HVP_IPC_MAGIC       = 0x48565031u; // 'HVP1'
 static constexpr uint32_t HVP_IPC_VERSION     = 1u;
@@ -75,6 +75,28 @@ static constexpr const wchar_t *HVP_IPC_PREFIX    = L"Local\\LumiaVertPrevIPC_v1
 static constexpr uint32_t HVP_STATUS_MAGIC    = 0x48565331u; // 'HVS1'
 static constexpr uint32_t HVP_STATUS_VERSION  = 1u;
 static constexpr const wchar_t *HVP_STATUS_PREFIX = L"Local\\LumiaVertPrevStatus_v1";
+
+// ============================================================================
+//  CHANNEL 7 — LUMIA STAGE DEPTH (IPC v1 PID-SCOPED + STATUS v1)
+// ============================================================================
+static constexpr uint32_t HSD_IPC_MAGIC       = 0x48534431u; // 'HSD1'
+static constexpr uint32_t HSD_IPC_VERSION     = 1u;
+static constexpr const wchar_t *HSD_IPC_PREFIX    = L"Local\\LumiaStageDepthIPC_v1";
+
+static constexpr uint32_t HSD_STATUS_MAGIC    = 0x48535331u; // 'HSS1'
+static constexpr uint32_t HSD_STATUS_VERSION  = 1u;
+static constexpr const wchar_t *HSD_STATUS_PREFIX = L"Local\\LumiaStageDepthStatus_v1";
+
+// ============================================================================
+//  CHANNEL 9 — LUMIA 3D PARTICLES (IPC v1 PID-SCOPED + STATUS v1)
+// ============================================================================
+static constexpr uint32_t HPB_IPC_MAGIC       = 0x48504231u; // 'HPB1'
+static constexpr uint32_t HPB_IPC_VERSION     = 1u;
+static constexpr const wchar_t *HPB_IPC_PREFIX    = L"Local\\LumiaParticlesIPC_v1";
+
+static constexpr uint32_t HPB_STATUS_MAGIC    = 0x48505331u; // 'HPS1'
+static constexpr uint32_t HPB_STATUS_VERSION  = 1u;
+static constexpr const wchar_t *HPB_STATUS_PREFIX = L"Local\\LumiaParticlesStatus_v1";
 
 #pragma pack(push, 4)
 
@@ -210,7 +232,7 @@ struct HCBridgeDataV1
     float    clipHighlight;     // e.g. 0.005
     int32_t  enableDither;      // 0/1
 
-    // Stage 1 â€” Data-Driven Universal Camera ISP Engine (240 bytes)
+    // Stage 1 — Data-Driven Universal Camera ISP Engine (240 bytes)
     float    camMat0[4];        // r0, r1, r2, profileStrength
     float    camMat1[4];        // g0, g1, g2, skinProtect
     float    camMat2[4];        // b0, b1, b2, colorDensity (Helmholtz-Kohlrausch)
@@ -222,12 +244,12 @@ struct HCBridgeDataV1
     float    camTint[4];        // highlightTintR, highlightTintG, highlightTintB, camSatScale
     float    camCalib[HC_CALIB_BANDS][4]; // 6 bands: (hueShift, satScale, density/luma, 0)
 
-    // Stage 2 â€” Primary Grading & Clarity (48 bytes)
+    // Stage 2 — Primary Grading & Clarity (48 bytes)
     float    prim0[4];          // temp, tint, exposure, contrast
     float    prim1[4];          // contrastPivot, highlights, shadows, whites
     float    prim2[4];          // blacks, clarity, clarityRadius, clarityEdgeProtect
 
-    // Stage 3 & 4 â€” 3-Way Wheels, Vibrance/Sat, User HSL, Filmic & Soft Light (176 bytes)
+    // Stage 3 & 4 — 3-Way Wheels, Vibrance/Sat, User HSL, Filmic & Soft Light (176 bytes)
     float    wheelLift[4];      // r, g, b, wheelsStrength
     float    wheelGamma[4];     // r, g, b, vibrance
     float    wheelGain[4];      // r, g, b, saturation
@@ -383,7 +405,80 @@ struct HVPBridgeStatusV1
     uint32_t pad;
 };
 
+// --- Channel 7 Structs (Lumia Stage Depth IPC v1) ---
+struct HSDBridgeDataV1
+{
+    uint32_t magic;             // 'HSD1'
+    uint32_t version;           // 1
+    uint32_t sequence;
+    uint32_t active;            // 0 = Off/Passthrough, 1 = Active
+    uint32_t requestEnableSeq;  // 1-Click Auto-Enable Lumia_StageDepth
+    uint32_t imageSeq;          // Increments whenever imagePathW changes
+
+    float    depth0[4];         // depthPlane, feather, opacity, exposure
+    float    transform0[4];     // scale, offsetX, offsetY, rotRad
+    float    color0[4];         // solidR, solidG, solidB, gradientStrength
+    float    color1[4];         // reserved, blurRadius, vignette, reserved
+    int32_t  modesInt[4];       // backdropMode, fitMode, blendMode, flags (bit0=invert, bit1=debugMask)
+    wchar_t  imagePathW[260];   // Null-terminated UTF-16 path to PNG/JPG/BMP
+};
+
+struct HSDBridgeStatusV1
+{
+    uint32_t magic;             // 'HSS1'
+    uint32_t version;           // 1
+    uint32_t bridgeHeartbeat;
+    uint32_t shaderState;       // 0 = Not Loaded, 1 = Loaded Disabled, 2 = Loaded & Enabled
+    uint32_t effectsEnabled;
+    uint32_t bridgeVersion;
+    uint32_t hasUniforms;
+    uint32_t texWidth;
+    uint32_t texHeight;
+    uint32_t loadedImageSeq;
+};
+
+// --- Channel 9 Structs (Lumia 3D Particles IPC v1) ---
+struct HPBBridgeDataV1
+{
+    uint32_t magic;             // 'HPB1'
+    uint32_t version;           // 1
+    uint32_t sequence;
+    uint32_t active;            // 0 = Off/Passthrough, 1 = Active
+    uint32_t requestEnableSeq;  // 1-Click Auto-Enable Lumia_Particles
+    uint32_t imageSeq;          // Increments whenever imagePathW changes
+
+    float    params0[4];        // density, size, speed, windX
+    float    params1[4];        // opacity, glow, timeSec, seedOffset
+    float    depth0[4];         // depthNear, depthFar, depthSoftness, fgBokeh
+    float    color0[4];         // tintR, tintG, tintB, colorVariation
+    float    optics0[4];        // focusDepth [0..1], dofCocScale [0..3], bgBokeh [0..1], reserved
+    int32_t  modesInt[4];       // particleType (0..5), flags (bit0=Additive, bit1=DepthOcclude, bit2=UsePngSprite, bit3=SyncDof), rotMode (0,1,2), 0
+    wchar_t  imagePathW[260];   // Null-terminated UTF-16 path to transparent PNG sprite
+};
+
+struct HPBBridgeStatusV1
+{
+    uint32_t magic;             // 'HPS1'
+    uint32_t version;           // 1
+    uint32_t bridgeHeartbeat;
+    uint32_t shaderState;       // 0 = Not Loaded, 1 = Loaded Disabled, 2 = Loaded & Enabled
+    uint32_t effectsEnabled;
+    uint32_t bridgeVersion;
+    uint32_t hasUniforms;
+    uint32_t pad;
+};
+
 #pragma pack(pop)
+
+static_assert(sizeof(HSBridgeStatusV1) == 32, "HSBridgeStatusV1 size mismatch");
+static_assert(sizeof(HCBridgeStatusV1) == 32, "HCBridgeStatusV1 size mismatch");
+static_assert(sizeof(HVPBridgeDataV1) == 72, "HVPBridgeDataV1 size mismatch");
+static_assert(sizeof(HVPBridgeStatusV1) == 32, "HVPBridgeStatusV1 size mismatch");
+
+static_assert(sizeof(HSDBridgeDataV1) == 624, "HSDBridgeDataV1 size mismatch");
+static_assert(sizeof(HSDBridgeStatusV1) == 40, "HSDBridgeStatusV1 size mismatch");
+static_assert(sizeof(HPBBridgeDataV1) == 640, "HPBBridgeDataV1 size mismatch");
+static_assert(sizeof(HPBBridgeStatusV1) == 32, "HPBBridgeStatusV1 size mismatch");
 
 static_assert(sizeof(HOBridgeDataV1) == 136, "HOBridgeDataV1 size mismatch");
 static_assert(sizeof(HOBridgeStatusV1) == 32, "HOBridgeStatusV1 size mismatch");

@@ -1,4 +1,3 @@
-using System.IO.MemoryMappedFiles;
 using System.Runtime.InteropServices;
 
 namespace LumiaStudio;
@@ -166,7 +165,7 @@ public enum ShaderConnectionStatus
     ShaderEnabled = 4,
 }
 
-public sealed class BridgeIpc : IDisposable
+public sealed class BridgeIpc : BridgeChannelBase<HSBridgeDataV4, HSBridgeStatusV1>
 {
     public const uint MagicValue = 0x48534C36u; // 'HSL6'
     public const uint VersionValue = 6u;
@@ -178,123 +177,20 @@ public sealed class BridgeIpc : IDisposable
     public const uint StatusVersionValue = 2u;
     public static string StatusMapName { get; } = $@"Local\LumiaStudioStatus_v2_{Environment.ProcessId}";
 
-    private readonly MemoryMappedFile? _mmf;
-    private readonly MemoryMappedViewAccessor? _view;
-    private readonly MemoryMappedFile? _statusMmf;
-    private readonly MemoryMappedViewAccessor? _statusView;
-    private uint _sequence; // Always even when idle; odd during seqlock write
-    private uint _lastBridgeHeartbeat;
-    private int _bridgeStaleTicks = 999;
-    public uint BridgeVersion { get; private set; }
-    public bool IsReady => _view != null;
-
     public BridgeIpc()
+        : base(
+            MapName, MagicValue, VersionValue, BridgeAbiContract.HSBridgeDataV4Size,
+            StatusMapName, StatusMagicValue, StatusVersionValue, BridgeAbiContract.HSBridgeStatusV1Size,
+            createStatusMap: true)
     {
-        var size = Marshal.SizeOf<HSBridgeDataV4>();
-        const int expectedSize = 160 + MaxLights * 96; // 2080 bytes
-        if (size != expectedSize)
-            throw new InvalidOperationException($"HSBridgeDataV4 size mismatch: expected {expectedSize}, got {size}");
-
-        var statusSize = Marshal.SizeOf<HSBridgeStatusV1>();
-        if (statusSize != 32)
-            throw new InvalidOperationException($"HSBridgeStatusV1 size mismatch: expected 32, got {statusSize}");
-
-        try
-        {
-            _mmf = MemoryMappedFile.CreateOrOpen(MapName, size, MemoryMappedFileAccess.ReadWrite);
-            _view = _mmf.CreateViewAccessor(0, size, MemoryMappedFileAccess.Write);
-        }
-        catch
-        {
-            try { _view?.Dispose(); } catch { }
-            try { _mmf?.Dispose(); } catch { }
-            _view = null;
-            _mmf = null;
-        }
-
-        try
-        {
-            _statusMmf = MemoryMappedFile.CreateOrOpen(StatusMapName, statusSize, MemoryMappedFileAccess.ReadWrite);
-            _statusView = _statusMmf.CreateViewAccessor(0, statusSize, MemoryMappedFileAccess.Read);
-        }
-        catch
-        {
-            try { _statusView?.Dispose(); } catch { }
-            try { _statusMmf?.Dispose(); } catch { }
-            _statusView = null;
-            _statusMmf = null;
-        }
     }
 
     public ShaderConnectionStatus PollStatus()
     {
-        if (_statusView == null)
+        if (!TryPollStatus(out var st, requireNonZeroHeartbeat: true))
             return ShaderConnectionStatus.BridgeNotInstalled;
 
-        HSBridgeStatusV1 st;
-        try
-        {
-            _statusView.Read(0, out st);
-        }
-        catch
-        {
-            BridgeVersion = 0;
-            return ShaderConnectionStatus.BridgeNotInstalled;
-        }
-
-        if (st.Magic != StatusMagicValue || st.Version != StatusVersionValue)
-            return ShaderConnectionStatus.BridgeNotInstalled;
-
-        if (st.BridgeHeartbeat != _lastBridgeHeartbeat)
-        {
-            _lastBridgeHeartbeat = st.BridgeHeartbeat;
-            _bridgeStaleTicks = 0;
-        }
-        else if (_bridgeStaleTicks < 1000)
-        {
-            _bridgeStaleTicks++;
-        }
-
-        if (_lastBridgeHeartbeat == 0 || _bridgeStaleTicks >= 90)
-        {
-            BridgeVersion = 0;
-            return ShaderConnectionStatus.BridgeNotInstalled;
-        }
-
-        BridgeVersion = st.BridgeVersion;
-
-        if (st.ShaderState == 0)
-            return ShaderConnectionStatus.ShaderNotInstalled;
-
-        if (st.EffectsEnabled == 0)
-            return ShaderConnectionStatus.ReshadeEffectsOff;
-
-        if (st.ShaderState == 1)
-            return ShaderConnectionStatus.ShaderDisabled;
-
-        return ShaderConnectionStatus.ShaderEnabled;
-    }
-
-    private void WriteSeqlock(ref HSBridgeDataV4 data)
-    {
-        if (_view == null) return;
-        uint oddSeq = _sequence + 1u;
-        uint evenSeq = _sequence + 2u;
-        _sequence = evenSeq;
-
-        data.Magic = MagicValue;
-        data.Version = VersionValue;
-        data.Sequence = oddSeq;
-
-        try
-        {
-            _view.Write(8, oddSeq);
-            Thread.MemoryBarrier();
-            _view.Write(0, ref data);
-            Thread.MemoryBarrier();
-            _view.Write(8, evenSeq);
-        }
-        catch { }
+        return MapShaderStatus(ref st, checkShaderBeforeEffects: true);
     }
 
     public void Publish(ref HSBridgeDataV4 data)
@@ -304,7 +200,7 @@ public sealed class BridgeIpc : IDisposable
 
     public void PublishStandby(uint requestEnableSeq = 0)
     {
-        if (_view == null) return;
+        if (!IsReady) return;
         var standby = new HSBridgeDataV4
         {
             Active = 2,
@@ -317,7 +213,7 @@ public sealed class BridgeIpc : IDisposable
 
     public void PublishInactive()
     {
-        if (_view == null) return;
+        if (!IsReady) return;
         var empty = new HSBridgeDataV4
         {
             Active = 0,
@@ -327,12 +223,9 @@ public sealed class BridgeIpc : IDisposable
         WriteSeqlock(ref empty);
     }
 
-    public void Dispose()
+    protected override void OnPrepareShutdownPayload(ref HSBridgeDataV4 off)
     {
-        try { PublishInactive(); } catch { /* ignore on shutdown */ }
-        try { _statusView?.Dispose(); } catch { }
-        try { _statusMmf?.Dispose(); } catch { }
-        try { _view?.Dispose(); } catch { }
-        try { _mmf?.Dispose(); } catch { }
+        off.SelectedLightIdx = -1;
+        off.LightCount = 0;
     }
 }

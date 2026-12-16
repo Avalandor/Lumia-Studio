@@ -1,7 +1,7 @@
 #pragma once
 
 // ============================================================================
-//  GLOBAL STATE â€” CHANNEL 1 (STUDIO LIGHT)
+//  GLOBAL STATE — CHANNEL 1 (STUDIO LIGHT)
 // ============================================================================
 static HANDLE g_shmHandle = nullptr;
 static const HSBridgeDataV4 *g_shmView = nullptr;
@@ -59,7 +59,7 @@ static const HSIesDataV1 *g_iesShmView = nullptr;
 static uint32_t g_iesLastSeq = 0;
 
 // ============================================================================
-//  GLOBAL STATE â€” CHANNEL 2 (COLOR STUDIO)
+//  GLOBAL STATE — CHANNEL 2 (COLOR STUDIO)
 // ============================================================================
 static HANDLE g_cShmHandle = nullptr;
 static const HCBridgeDataV1 *g_cShmView = nullptr;
@@ -121,7 +121,7 @@ struct ColorUniforms
 static ColorUniforms g_cu;
 
 // ============================================================================
-//  GLOBAL STATE â€” CHANNEL 3 (OPTICS DOF)
+//  GLOBAL STATE — CHANNEL 3 (OPTICS DOF)
 // ============================================================================
 static HANDLE g_oShmHandle = nullptr;
 static const HOBridgeDataV1 *g_oShmView = nullptr;
@@ -153,7 +153,7 @@ struct OpticsUniforms
 static OpticsUniforms g_ou;
 
 // ============================================================================
-//  GLOBAL STATE â€” CHANNEL 4 (SSGI STUDIO)
+//  GLOBAL STATE — CHANNEL 4 (SSGI STUDIO)
 // ============================================================================
 static HANDLE g_gShmHandle = nullptr;
 static const HGBridgeDataV1 *g_gShmView = nullptr;
@@ -187,7 +187,7 @@ struct SsgiUniforms
 static SsgiUniforms g_gu;
 
 // ============================================================================
-//  GLOBAL STATE â€” CHANNEL 5 (GODRAYS)
+//  GLOBAL STATE — CHANNEL 5 (GODRAYS)
 // ============================================================================
 static HANDLE g_rShmHandle = nullptr;
 static const HGRBridgeDataV1 *g_rShmView = nullptr;
@@ -219,7 +219,7 @@ struct GodRaysUniforms
 static GodRaysUniforms g_ru;
 
 // ============================================================================
-//  GLOBAL STATE â€” CHANNEL 6 (VERTICAL PREVIEWER)
+//  GLOBAL STATE — CHANNEL 6 (VERTICAL PREVIEWER)
 // ============================================================================
 static HANDLE g_vShmHandle = nullptr;
 static const HVPBridgeDataV1 *g_vShmView = nullptr;
@@ -247,7 +247,68 @@ static HVPBridgeDataV1 g_lastVertPrevSnap = {};
 static bool            g_hasLastVertPrevSnap = false;
 
 // ============================================================================
-//  SHARED MEMORY HELPERS â€” CHANNEL 1 (STUDIO LIGHT)
+//  GLOBAL STATE — CHANNEL 7 (STAGE DEPTH)
+// ============================================================================
+static HANDLE g_sdShmHandle = nullptr;
+static const HSDBridgeDataV1 *g_sdShmView = nullptr;
+static uint32_t g_sdLastSeq = 0;
+static uint32_t g_sdStaleFrames = 999;
+
+static HANDLE g_sdStatusHandle = nullptr;
+static HSDBridgeStatusV1 *g_sdStatusView = nullptr;
+static uint32_t g_sdStatusHeartbeat = 0;
+static uint32_t g_sdLastEnableReqSeq = 0;
+static bool     g_sdHasInitEnableReq = false;
+
+struct StageDepthUniforms
+{
+    effect_technique technique = { 0 };
+    effect_uniform_variable active     = { 0 };
+    effect_uniform_variable depth0     = { 0 };
+    effect_uniform_variable transform0 = { 0 };
+    effect_uniform_variable color0     = { 0 };
+    effect_uniform_variable color1     = { 0 };
+    effect_uniform_variable modesInt   = { 0 };
+    bool resolved = false;
+};
+
+static StageDepthUniforms g_sdu;
+static HSDBridgeDataV1 g_lastStageDepthSnap = {};
+static bool            g_hasLastStageDepthSnap = false;
+
+// ============================================================================
+//  GLOBAL STATE — CHANNEL 9 (3D PARTICLES)
+// ============================================================================
+static HANDLE g_pShmHandle = nullptr;
+static const HPBBridgeDataV1 *g_pShmView = nullptr;
+static uint32_t g_pLastSeq = 0;
+static uint32_t g_pStaleFrames = 999;
+
+static HANDLE g_pStatusHandle = nullptr;
+static HPBBridgeStatusV1 *g_pStatusView = nullptr;
+static uint32_t g_pStatusHeartbeat = 0;
+static uint32_t g_pLastEnableReqSeq = 0;
+static bool     g_pHasInitEnableReq = false;
+
+struct ParticlesUniforms
+{
+    effect_technique technique = { 0 };
+    effect_uniform_variable active   = { 0 };
+    effect_uniform_variable params0  = { 0 };
+    effect_uniform_variable params1  = { 0 };
+    effect_uniform_variable depth0   = { 0 };
+    effect_uniform_variable color0   = { 0 };
+    effect_uniform_variable optics0  = { 0 };
+    effect_uniform_variable modesInt = { 0 };
+    bool resolved = false;
+};
+
+static ParticlesUniforms g_pu;
+static HPBBridgeDataV1 g_lastParticlesSnap = {};
+static bool            g_hasLastParticlesSnap = false;
+
+// ============================================================================
+//  SHARED MEMORY HELPERS — CHANNEL 1 (STUDIO LIGHT)
 // ============================================================================
 static bool TryOpenSharedMemory()
 {
@@ -348,7 +409,7 @@ static void CloseIesSharedMemory()
 }
 
 // ============================================================================
-//  SHARED MEMORY HELPERS â€” CHANNEL 2 (COLOR STUDIO)
+//  SHARED MEMORY HELPERS — CHANNEL 2 (COLOR STUDIO)
 // ============================================================================
 static bool TryOpenColorSharedMemory()
 {
@@ -421,7 +482,7 @@ static void CloseColorStatusMemory()
 }
 
 // ============================================================================
-//  SHARED MEMORY HELPERS â€” CHANNEL 3 (OPTICS DOF)
+//  SHARED MEMORY HELPERS — CHANNEL 3 (OPTICS DOF)
 // ============================================================================
 static bool TryOpenOpticsSharedMemory()
 {
@@ -493,7 +554,7 @@ static void CloseOpticsStatusMemory()
 }
 
 // ============================================================================
-//  SHARED MEMORY HELPERS â€” CHANNEL 4 (SSGI STUDIO)
+//  SHARED MEMORY HELPERS — CHANNEL 4 (SSGI STUDIO)
 // ============================================================================
 static bool TryOpenSsgiSharedMemory()
 {
@@ -565,7 +626,7 @@ static void CloseSsgiStatusMemory()
 }
 
 // ============================================================================
-//  SHARED MEMORY HELPERS â€” CHANNEL 5 (GODRAYS)
+//  SHARED MEMORY HELPERS — CHANNEL 5 (GODRAYS)
 // ============================================================================
 static bool TryOpenGodRaysSharedMemory()
 {
@@ -637,7 +698,7 @@ static void CloseGodRaysStatusMemory()
 }
 
 // ============================================================================
-//  SHARED MEMORY HELPERS â€” CHANNEL 6 (VERTICAL PREVIEWER)
+//  SHARED MEMORY HELPERS — CHANNEL 6 (VERTICAL PREVIEWER)
 // ============================================================================
 static bool TryOpenVertPrevSharedMemory()
 {
@@ -706,5 +767,149 @@ static void CloseVertPrevStatusMemory()
         g_vStatusView = nullptr;
     }
     if (g_vStatusHandle != nullptr) { CloseHandle(g_vStatusHandle); g_vStatusHandle = nullptr; }
+}
+
+// ============================================================================
+//  SHARED MEMORY HELPERS — CHANNEL 7 (STAGE DEPTH)
+// ============================================================================
+static bool TryOpenStageDepthSharedMemory()
+{
+    if (g_sdShmView != nullptr)
+        return true;
+
+    wchar_t mapName[96];
+    MakePidMapName(mapName, HSD_IPC_PREFIX);
+    g_sdShmHandle = OpenFileMappingW(FILE_MAP_READ, FALSE, mapName);
+    if (g_sdShmHandle == nullptr)
+        return false;
+
+    g_sdShmView = static_cast<const HSDBridgeDataV1 *>(
+        MapViewOfFile(g_sdShmHandle, FILE_MAP_READ, 0, 0, sizeof(HSDBridgeDataV1)));
+
+    if (g_sdShmView == nullptr)
+    {
+        CloseHandle(g_sdShmHandle);
+        g_sdShmHandle = nullptr;
+        return false;
+    }
+
+    reshade::log_message(reshade::log_level::info,
+        "LumiaUnifiedBridge: Connected to Channel 7 (LumiaStageDepth IPC v1).");
+    return true;
+}
+
+static void CloseStageDepthSharedMemory()
+{
+    if (g_sdShmView != nullptr) { UnmapViewOfFile(g_sdShmView); g_sdShmView = nullptr; }
+    if (g_sdShmHandle != nullptr) { CloseHandle(g_sdShmHandle); g_sdShmHandle = nullptr; }
+}
+
+static bool TryOpenStageDepthStatusMemory()
+{
+    if (g_sdStatusView != nullptr)
+        return true;
+
+    wchar_t mapName[96];
+    MakePidMapName(mapName, HSD_STATUS_PREFIX);
+    g_sdStatusHandle = CreateFileMappingW(
+        INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(HSDBridgeStatusV1), mapName);
+    if (g_sdStatusHandle == nullptr)
+        return false;
+
+    g_sdStatusView = static_cast<HSDBridgeStatusV1 *>(
+        MapViewOfFile(g_sdStatusHandle, FILE_MAP_WRITE, 0, 0, sizeof(HSDBridgeStatusV1)));
+
+    if (g_sdStatusView == nullptr)
+    {
+        CloseHandle(g_sdStatusHandle);
+        g_sdStatusHandle = nullptr;
+        return false;
+    }
+
+    std::memset(g_sdStatusView, 0, sizeof(HSDBridgeStatusV1));
+    return true;
+}
+
+static void CloseStageDepthStatusMemory()
+{
+    if (g_sdStatusView != nullptr)
+    {
+        std::memset(g_sdStatusView, 0, sizeof(HSDBridgeStatusV1));
+        UnmapViewOfFile(g_sdStatusView);
+        g_sdStatusView = nullptr;
+    }
+    if (g_sdStatusHandle != nullptr) { CloseHandle(g_sdStatusHandle); g_sdStatusHandle = nullptr; }
+}
+
+// ============================================================================
+//  SHARED MEMORY HELPERS — CHANNEL 9 (3D PARTICLES)
+// ============================================================================
+static bool TryOpenParticlesSharedMemory()
+{
+    if (g_pShmView != nullptr)
+        return true;
+
+    wchar_t mapName[96];
+    MakePidMapName(mapName, HPB_IPC_PREFIX);
+    g_pShmHandle = OpenFileMappingW(FILE_MAP_READ, FALSE, mapName);
+    if (g_pShmHandle == nullptr)
+        return false;
+
+    g_pShmView = static_cast<const HPBBridgeDataV1 *>(
+        MapViewOfFile(g_pShmHandle, FILE_MAP_READ, 0, 0, sizeof(HPBBridgeDataV1)));
+
+    if (g_pShmView == nullptr)
+    {
+        CloseHandle(g_pShmHandle);
+        g_pShmHandle = nullptr;
+        return false;
+    }
+
+    reshade::log_message(reshade::log_level::info,
+        "LumiaUnifiedBridge: Connected to Channel 9 (LumiaParticles IPC v1).");
+    return true;
+}
+
+static void CloseParticlesSharedMemory()
+{
+    if (g_pShmView != nullptr) { UnmapViewOfFile(g_pShmView); g_pShmView = nullptr; }
+    if (g_pShmHandle != nullptr) { CloseHandle(g_pShmHandle); g_pShmHandle = nullptr; }
+}
+
+static bool TryOpenParticlesStatusMemory()
+{
+    if (g_pStatusView != nullptr)
+        return true;
+
+    wchar_t mapName[96];
+    MakePidMapName(mapName, HPB_STATUS_PREFIX);
+    g_pStatusHandle = CreateFileMappingW(
+        INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(HPBBridgeStatusV1), mapName);
+    if (g_pStatusHandle == nullptr)
+        return false;
+
+    g_pStatusView = static_cast<HPBBridgeStatusV1 *>(
+        MapViewOfFile(g_pStatusHandle, FILE_MAP_WRITE, 0, 0, sizeof(HPBBridgeStatusV1)));
+
+    if (g_pStatusView == nullptr)
+    {
+        CloseHandle(g_pStatusHandle);
+        g_pStatusHandle = nullptr;
+        return false;
+    }
+
+    std::memset(g_pStatusView, 0, sizeof(HPBBridgeStatusV1));
+    return true;
+}
+
+static void CloseParticlesStatusMemory()
+{
+    if (g_pStatusView != nullptr)
+    {
+        std::memset(g_pStatusView, 0, sizeof(HPBBridgeStatusV1));
+        UnmapViewOfFile(g_pStatusView);
+        g_pStatusView = nullptr;
+    }
+    if (g_pStatusHandle != nullptr) { CloseHandle(g_pStatusHandle); g_pStatusHandle = nullptr; }
 }
 

@@ -16,7 +16,7 @@
     <AssemblyTitle>LumiaStudio</AssemblyTitle>
     <Authors>Avalandor</Authors>
     <Product>Lumia Studio</Product>
-    <Version>1.0.0</Version>
+    <Version>$(LumiaVersion)</Version>
   </PropertyGroup>
 
   <ItemGroup>
@@ -74,12 +74,8 @@
       <Link>BundledShaders\Lumia_VerticalPreview.fx</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
-    <None Include="..\Presets\Dalamud_Master_Base\Lumia_Studio_Master_GPose.ini" Condition="Exists('..\Presets\Dalamud_Master_Base\Lumia_Studio_Master_GPose.ini')">
-      <Link>BundledPresets\Lumia_Studio_Master_GPose.ini</Link>
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
-    <None Include="..\Presets\Dalamud_Master_Base\Lumia_Studio_Master_Gameplay.ini" Condition="Exists('..\Presets\Dalamud_Master_Base\Lumia_Studio_Master_Gameplay.ini')">
-      <Link>BundledPresets\Lumia_Studio_Master_Gameplay.ini</Link>
+    <None Include="..\Presets\Dalamud_Master_Base\LumiaStudio_Master.ini" Condition="Exists('..\Presets\Dalamud_Master_Base\LumiaStudio_Master.ini')">
+      <Link>BundledPresets\LumiaStudio_Master.ini</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
     <None Include="..\Shaders\Lumia_ColorStudio.fx" Condition="Exists('..\Shaders\Lumia_ColorStudio.fx')">
@@ -88,6 +84,26 @@
     </None>
     <None Include="..\Shaders\Lumia_OpticsDOF.fx" Condition="Exists('..\Shaders\Lumia_OpticsDOF.fx')">
       <Link>BundledShaders\Lumia_OpticsDOF.fx</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="..\Shaders\Lumia_StageDepth.fx" Condition="Exists('..\Shaders\Lumia_StageDepth.fx')">
+      <Link>BundledShaders\Lumia_StageDepth.fx</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="..\Shaders\Lumia_Particles.fx" Condition="Exists('..\Shaders\Lumia_Particles.fx')">
+      <Link>BundledShaders\Lumia_Particles.fx</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="..\StageBackdrops\*.png" Condition="Exists('..\StageBackdrops')">
+      <Link>BundledBackdrops\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="..\ParticleSprites\*.png" Condition="Exists('..\ParticleSprites')">
+      <Link>BundledParticleSprites\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="..\ViewfinderOverlays\*.png" Condition="Exists('..\ViewfinderOverlays')">
+      <Link>BundledViewfinderOverlays\%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
   </ItemGroup>

@@ -1,25 +1,33 @@
 // ============================================================================
-//  LumiaStudioBridge.cpp  (v1.6.5 — Modular 7-Channel Bridge + Engine v2.0)
+//  LumiaStudioBridge.cpp  (Unified 9-Channel Bridge + Engine v2.0)
 //  ReShade 6.0+ (API v10+) Add-on Bridge for Lumia Studio:
-//    - Channel 1: LumiaStudio  (GPose 20-Light Studio Lighting IPC v6)
-//    - Channel 2: LumiaColor   (Camera ISP & Color Grading Studio IPC v2)
+//    - Channel 1: LumiaStudio  (GPose 20-Light Studio Lighting IPC v6 + IES LUT)
+//    - Channel 2: LumiaColor   (Camera ISP & Color Grading Studio IPC v3)
 //    - Channel 3: LumiaOptics  (Camera Optics & 3D Target-AF DoF IPC v2)
 //    - Channel 4: LumiaSSGI    (Live-FOV & Motion-Aware SSGI/AO IPC v2)
 //    - Channel 5: LumiaGodRays (3D-Tracked Screen-Space GodRays IPC v1)
 //    - Channel 6: LumiaVertPrev(Live 90 deg Upright Vertical Previewer IPC v1)
-//    - Channel 8: LumiaEngineV2(Phase 0 Telemetry & 1-Frame Render Pass Logger)
+//    - Channel 7: LumiaStage   (Depth-Keyed Virtual Stage Backdrop IPC v1)
+//    - Channel 8: LumiaEngineV2(Native Pre-UI, G-Buffer, HDR & Pass Logger)
+//    - Channel 9: LumiaParticles(Depth-Occluded 3D Studio Particles IPC v1)
 //
 //  Modular Layout (Single-TU Unity Build via build_bridge.bat):
-//    - Core/BridgeCommon.hpp       : Lifecycle guards, PID MMF naming, Seqlock, clamping
-//    - Channels/IpcStructs.hpp     : Channel 1-6 packed ABI structs + static_asserts
-//    - Channels/ShmChannels.hpp    : Channel 1-6 shared memory state & Open/Close helpers
-//    - Channels/UniformUpdates.hpp : Uniform resolution, setters & per-frame updates
-//    - Channels/PresentStatus.hpp  : OnPresent status reporting & 1-click auto-enable
-//    - Engine/EngineV2Types.hpp    : Channel 8 Engine v2.0 ABI structs + static_asserts
-//    - Engine/FramePassLogger.hpp  : Zero-overhead 1-frame FFXIV render pass logger
+//    - Core/BridgeVersion.hpp              : Single source of truth version constants
+//    - Core/BridgeCommon.hpp               : Lifecycle guards, PID MMF naming, Seqlock, clamping
+//    - Channels/IpcStructs.hpp             : Channel 1-9 packed ABI structs + static_asserts
+//    - Channels/ShmChannels.hpp            : Channel 1-9 shared memory state & Open/Close helpers
+//    - Channels/UniformUpdates.hpp         : Uniform resolution, setters & domain includes
+//    - Channels/UniformUpdatesLighting.hpp : Per-frame updates (StudioLight, SSGI, GodRays)
+//    - Channels/UniformUpdatesColorOptics.hpp : Per-frame updates (ColorStudio, OpticsDOF)
+//    - Channels/UniformUpdatesStage.hpp    : Per-frame updates (VertPrev, StageDepth, Particles)
+//    - Channels/PresentStatus.hpp          : OnPresent status reporting & 1-click auto-enable
+//    - Engine/EngineV2Types.hpp            : Channel 8 Engine v2.0 ABI structs + static_asserts
+//    - Engine/FramePassLogger.hpp          : Zero-overhead 1-frame FFXIV render pass logger
 // ============================================================================
 
 #include "Core/BridgeCommon.hpp"
+#include "Engine/StageTextureLoader.hpp"
+#include "Engine/ParticleTextureLoader.hpp"
 #include "Channels/IpcStructs.hpp"
 #include "Channels/ShmChannels.hpp"
 #include "Channels/UniformUpdates.hpp"
@@ -38,12 +46,16 @@ static void OnBridgeReloadedEffects(effect_runtime *runtime)
     OnReloadedEffects(runtime);
     MarkGBufferBindingsDirtyForReload();
     MarkHdrBindingsDirtyForReload();
+    MarkStageTextureBindingsDirtyForReload();
+    MarkParticleTextureBindingsDirtyForReload();
 }
 
 static void OnBridgeDestroyEffectRuntime(effect_runtime *runtime)
 {
     OnGBufferDestroyRuntimeOrSwapchain(runtime, runtime != nullptr ? runtime->get_device() : nullptr);
     OnHdrDestroyRuntimeOrSwapchain(runtime, runtime != nullptr ? runtime->get_device() : nullptr);
+    OnStageTextureDestroyRuntimeOrSwapchain(runtime, runtime != nullptr ? runtime->get_device() : nullptr);
+    OnParticleTextureDestroyRuntimeOrSwapchain(runtime, runtime != nullptr ? runtime->get_device() : nullptr);
     OnPreUiDestroyEffectRuntime(runtime);
 }
 
@@ -51,6 +63,8 @@ static void OnBridgeDestroySwapchain(swapchain *swp)
 {
     OnGBufferDestroyRuntimeOrSwapchain(nullptr, swp != nullptr ? swp->get_device() : nullptr);
     OnHdrDestroyRuntimeOrSwapchain(nullptr, swp != nullptr ? swp->get_device() : nullptr);
+    OnStageTextureDestroyRuntimeOrSwapchain(nullptr, swp != nullptr ? swp->get_device() : nullptr);
+    OnParticleTextureDestroyRuntimeOrSwapchain(nullptr, swp != nullptr ? swp->get_device() : nullptr);
     OnPreUiDestroySwapchain(swp);
 }
 
@@ -64,6 +78,8 @@ static void OnBeginEffects(effect_runtime *runtime, command_list *, resource_vie
         ResetUniformCachesForRuntime(runtime);
         MarkGBufferBindingsDirtyForReload();
         MarkHdrBindingsDirtyForReload();
+        MarkStageTextureBindingsDirtyForReload();
+        MarkParticleTextureBindingsDirtyForReload();
     }
 
     static uint32_t frameTick = 0;
@@ -119,6 +135,8 @@ static void OnBeginEffects(effect_runtime *runtime, command_list *, resource_vie
 
     UpdateGodRaysChannel(runtime, frameTick);
     UpdateVertPrevChannel(runtime, frameTick);
+    UpdateStageDepthChannel(runtime, frameTick);
+    UpdateParticlesChannel(runtime, frameTick);
 }
 
 static void OnPresent(effect_runtime *runtime)
@@ -198,6 +216,10 @@ static int32_t InitBridgeInternal(HMODULE addonMod, HMODULE reshadeMod)
     TryOpenGodRaysSharedMemory();
     TryOpenVertPrevStatusMemory();
     TryOpenVertPrevSharedMemory();
+    TryOpenStageDepthStatusMemory();
+    TryOpenStageDepthSharedMemory();
+    TryOpenParticlesStatusMemory();
+    TryOpenParticlesSharedMemory();
     TryOpenEngineV2StatusMemory();
     TryOpenEngineV2ConfigMemory();
 
@@ -263,6 +285,8 @@ static void ShutdownBridgeInternal()
         if (g_cu.hdrInspector.handle != 0) resetRt->set_uniform_value_int(g_cu.hdrInspector, &zero, 1);
         if (g_ou.hasHdrScene.handle  != 0) resetRt->set_uniform_value_int(g_ou.hasHdrScene,  &zero, 1);
     }
+    ShutdownParticleTextureLoader();
+    ShutdownStageTextureLoader();
     ShutdownHdrCapture();
     ShutdownGBufferCapture();
     ShutdownPreUiInjector();
@@ -277,12 +301,16 @@ static void ShutdownBridgeInternal()
     g_hasLastSsgiSnap = false;
     g_hasLastGodRaysSnap = false;
     g_hasLastVertPrevSnap = false;
+    g_hasLastStageDepthSnap = false;
+    g_hasLastParticlesSnap = false;
     g_hasInitEnableReq = false;
     g_cHasInitEnableReq = false;
     g_oHasInitEnableReq = false;
     g_gHasInitEnableReq = false;
     g_rHasInitEnableReq = false;
     g_vHasInitEnableReq = false;
+    g_sdHasInitEnableReq = false;
+    g_pHasInitEnableReq = false;
     g_hasInitReloadReq = false;
 
     CloseSharedMemory();
@@ -298,6 +326,10 @@ static void ShutdownBridgeInternal()
     CloseGodRaysStatusMemory();
     CloseVertPrevSharedMemory();
     CloseVertPrevStatusMemory();
+    CloseStageDepthSharedMemory();
+    CloseStageDepthStatusMemory();
+    CloseParticlesSharedMemory();
+    CloseParticlesStatusMemory();
     CloseEngineV2ConfigMemory();
     CloseEngineV2StatusMemory();
 }

@@ -88,6 +88,7 @@ public sealed class ScreenshotAutoCropper : IDisposable
     public bool LastStatusIsError { get; private set; }
     public string LastOutputDir { get; private set; } = string.Empty;
     public int ProcessedCount { get; private set; }
+    public Action<string>? OnFileProcessed { get; set; }
 
     public ScreenshotAutoCropper(string reshadeBasePath)
     {
@@ -478,6 +479,7 @@ public sealed class ScreenshotAutoCropper : IDisposable
             LastStatusIsError = false;
             string rotTag = rotMode == 1 ? "+90°" : (rotMode == 2 ? "-90°" : "Crop");
             LastStatus = $"Saved {rotTag} {cropW}x{cropH} -> {(overwrite ? Path.GetFileName(finalPath) : $"Cropped\\{Path.GetFileName(finalPath)}")}";
+            try { OnFileProcessed?.Invoke(finalPath); } catch { }
         }
         catch (Exception ex)
         {

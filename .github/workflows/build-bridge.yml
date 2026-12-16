@@ -38,7 +38,7 @@ jobs:
             Bridge\LumiaStudioBridge.cpp ^
             /Fe:Bridge\out\LumiaStudioBridge.addon64 ^
             /Fo:Bridge\out\LumiaStudioBridge.obj ^
-            /link /DLL /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA /GUARD:CF kernel32.lib user32.lib
+            /link /DLL /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA /GUARD:CF kernel32.lib user32.lib ole32.lib windowscodecs.lib
 
       - name: Print SHA-256 checksum
         shell: pwsh

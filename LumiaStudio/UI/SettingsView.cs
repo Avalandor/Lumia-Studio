@@ -63,7 +63,13 @@ public sealed class SettingsView
         string scenePresetDir,
         string lightPresetDir,
         string colorPresetDir,
-        EngineV2BridgeIpc? engineV2Ipc = null)
+        EngineV2BridgeIpc? engineV2Ipc = null,
+        CameraViewfinderOverlay? cameraViewfinder = null,
+        bool inGpose = false,
+        ShaderConnectionStatus stageDepthStatus = ShaderConnectionStatus.BridgeNotInstalled,
+        ShaderConnectionStatus particlesStatus = ShaderConnectionStatus.BridgeNotInstalled,
+        Func<string, string>? buildSupportReport = null,
+        Action? openWelcomePopup = null)
     {
         if (!_shaderTargetInit)
         {
@@ -363,14 +369,14 @@ public sealed class SettingsView
                 ImGui.Spacing();
                 bool isForbiddenPresetGShade = ShaderInstaller.IsManagedGShadePath(_presetTargetDir);
                 ImGui.BeginDisabled(isForbiddenPresetGShade);
-                if (ImGui.Button("Install / Update Base Presets"))
+                if (ImGui.Button("Install / Update Master Preset"))
                 {
                     var res = shaderInstaller.InstallOrUpdatePresets(_presetTargetDir, _forceOverwriteModified);
                     _toast = res.Message;
                 }
                 ImGui.EndDisabled();
                 if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip("Copies Lumia_Studio_Master_GPose.ini & Gameplay.ini with all 6 core shaders pre-arranged in the optimal ReShade pipeline order.");
+                    ImGui.SetTooltip("Copies LumiaStudio_Master.ini with all 8 core shaders pre-arranged in the optimal ReShade pipeline order for both GPose & Gameplay.");
                 ImGui.SameLine(0, 6);
                 if (ImGui.Button("Open Preset Folder"))
                     OpenFolder(_presetTargetDir, createIfMissing: false);
@@ -399,6 +405,22 @@ public sealed class SettingsView
                 enableVertPrevShader,
                 () => { },
                 compact: false);
+            ImGui.Unindent(6f);
+            ImGui.Spacing();
+        }
+
+        // ====================================================================
+        //  0.6. CAMERA VIEWFINDER OVERLAY & SCREENSHOT BURN-IN
+        // ====================================================================
+        if (cameraViewfinder != null && StudioTheme.GlassCollapsingHeader("Camera Viewfinder Overlay & Screenshot Burn-In", hdrCyan, ImGuiTreeNodeFlags.None))
+        {
+            ImGui.Indent(6f);
+            cameraViewfinder.DrawControls(
+                cfg,
+                saveConfig,
+                inGpose,
+                bridgeLoader.ReShadeBasePath,
+                compactPopup: false);
             ImGui.Unindent(6f);
             ImGui.Spacing();
         }
@@ -600,7 +622,7 @@ public sealed class SettingsView
         {
             ImGui.Indent(6f);
 
-            ImGui.TextColored(hdrCyan, "Live 5-Channel Telemetry:");
+            ImGui.TextColored(hdrCyan, "Live 8-Channel Telemetry:");
             Vector4 colGreen = new(0.25f, 0.95f, 0.55f, 1f);
             Vector4 colAmber = new(1.00f, 0.78f, 0.22f, 1f);
             Vector4 colRed   = new(1.00f, 0.42f, 0.35f, 1f);
@@ -638,6 +660,19 @@ public sealed class SettingsView
                 DrawColoredStatus("Outdated FX (Update & Reload ReShade)", colAmber);
             else
                 DrawColoredStatus(FormatLightStatus(godRaysStatus), GetLightStatusColor(godRaysStatus, colGreen, colAmber, colRed));
+            ImGui.SameLine(0, 10); ImGui.TextDisabled("|"); ImGui.SameLine(0, 10);
+            ImGui.TextUnformatted("Ch 6 VertPreview:");
+            ImGui.SameLine(0, 5);
+            DrawColoredStatus(FormatLightStatus(vertPrevStatus), GetLightStatusColor(vertPrevStatus, colGreen, colAmber, colRed));
+
+            ImGui.Bullet();
+            ImGui.TextUnformatted("Ch 7 StageDepth:");
+            ImGui.SameLine(0, 5);
+            DrawColoredStatus(FormatLightStatus(stageDepthStatus), GetLightStatusColor(stageDepthStatus, colGreen, colAmber, colRed));
+            ImGui.SameLine(0, 10); ImGui.TextDisabled("|"); ImGui.SameLine(0, 10);
+            ImGui.TextUnformatted("Ch 9 Particles:");
+            ImGui.SameLine(0, 5);
+            DrawColoredStatus(FormatLightStatus(particlesStatus), GetLightStatusColor(particlesStatus, colGreen, colAmber, colRed));
 
             if (cam.HasCamera)
             {
@@ -663,7 +698,26 @@ public sealed class SettingsView
             if (ImGui.Button("1-Click Enable All Lumia Shaders"))
             {
                 enableAllShaders();
-                _toast = "Sent 1-Click Enable signal to all 5 Bridge channels.";
+                _toast = "Sent 1-Click Enable signal to all Bridge channels.";
+            }
+            if (buildSupportReport != null)
+            {
+                ImGui.SameLine(0, 8);
+                if (ImGui.Button("Copy Support Report"))
+                {
+                    ImGui.SetClipboardText(buildSupportReport(_shaderTargetDir));
+                    _toast = "Copied privacy-safe Support Report to clipboard (ready for Discord / GitHub).";
+                }
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("Copies a clean diagnostic summary (versions, 8-channel statuses, Engine v2, & IPC errors)\nwith your Windows username and character names automatically redacted.");
+            }
+            if (openWelcomePopup != null)
+            {
+                ImGui.SameLine(0, 8);
+                if (ImGui.Button("Welcome Popup"))
+                    openWelcomePopup();
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("Open the First-Run Welcome & Quick Setup window (also available via /lumia welcome).");
             }
 
             if (engineV2Ipc != null)

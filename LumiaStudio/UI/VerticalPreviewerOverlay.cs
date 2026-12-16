@@ -89,6 +89,12 @@ public sealed class VerticalPreviewerOverlay : IDisposable
         _autoCropper = new ScreenshotAutoCropper(reshadeBasePath);
     }
 
+    public bool IsAutoCropWatching => _autoCropper.IsWatching;
+    public string AutoCropWatchDir => _autoCropper.ActiveWatchDir;
+
+    public void SetOnAutoCroppedScreenshot(Action<string>? callback)
+        => _autoCropper.OnFileProcessed = callback;
+
     public void SyncAutoCropper(StudioConfig cfg, SharedCameraTracker cam, bool inGpose)
     {
         bool active = cfg.VerticalPreviewEnabled && (!cfg.VerticalPreviewGposeOnly || inGpose);

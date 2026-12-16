@@ -8,7 +8,7 @@
 [![Dalamud API 15](https://img.shields.io/badge/Dalamud-API%2015-brightgreen.svg)](#dalamud-custom-repository)
 [![ReShade 6.0+](https://img.shields.io/badge/ReShade-6.0%2B%20Add--on%20Support-orange.svg)](#dalamud-custom-repository)
 
-**Lumia Studio** is a **100% free, original, zero-dependency** all-in-one virtual photography studio for **Final Fantasy XIV** (GPose & Gameplay). It combines a unified Dalamud plugin (`/lumia`), an auto-loaded native ReShade 6 add-on bridge (`LumiaStudioBridge.addon64`), and **6 core studio shaders** — built to complement **Ktisis** & **Brio** with Native Pre-UI rendering, surface-aware PBR lighting, GPose Stacked Optical DoF, True Pre-Tonemap HDR color grading, 4K/8K hotsampling support, and a Live 90° Vertical Previewer with lossless Auto-Rotate & Auto-Crop.
+**Lumia Studio** is a **100% free, original, zero-dependency** all-in-one virtual photography studio for **Final Fantasy XIV** (GPose & Gameplay). It combines a unified Dalamud plugin (`/lumia`), an auto-loaded native ReShade 6 add-on bridge (`LumiaStudioBridge.addon64`), and **8 core studio shaders** — built to complement **Ktisis** & **Brio** with Native Pre-UI rendering, surface-aware PBR lighting, depth-aware Stage Backdrops & 3D Particles, GPose Stacked Optical DoF, True Pre-Tonemap HDR color grading, 4K/8K hotsampling support, and a Live 90° Vertical Previewer with lossless Auto-Rotate & Auto-Crop.
 
 Every module includes an independent **ON/OFF** toggle and **GPose-Only** guard with **0% GPU overhead** when inactive.
 
@@ -26,6 +26,9 @@ Every module includes an independent **ON/OFF** toggle and **GPose-Only** guard 
   * **GPose Stacked Optical DoF & Portrait Auto-Blur** (`Lumia_OpticsDOF.fx`): Cinema-grade multi-frame physical bokeh with **zero hair halos**, luminous HDR night bokeh, **Portrait Auto-Blur** with fine hair-edge protection, **Auto-Stack on 4K/8K Upscale**, and **True 3D Head-Bone Eye-AF** (`j_kao`) across all races, emotes, and Ktisis/Brio poses.
   * **48 Built-in Starter Looks:** 15 curated GPose mood looks (**5 Dreamy**, **5 Natural**, **5 Gothic**) plus **33 Camera ISP Profiles & Signature Looks** across 7 iconic brands *(Hasselblad, Leica, Sony, Fujifilm, Canon, Nikon, Kodak 35mm)*.
   * **32-Bit HDR Color Studio** (`Lumia_ColorStudio.fx`): True HDR Highlight Recovery & Optical Halation, Live HDR Inspector, Bradford LMS White Balance, Exposure EV, Pivot Contrast, Tone Zones, Half-Res Bilateral Clarity, 2D Lift/Gamma/Gain Color Wheels, Skin-Safe Oklab Vibrance/Saturation, 6-Band Selective HSL, Monotone PCHIP Spline Curves, Filmic Tonemappers *(AgX / ACES / Neutral / Soft Print)*, A/B Compare, and 4-mode Split-Screen Wipe.
+* **Stage Depth Backdrops & 3D Particles:**
+  * **Stage Depth Backdrop** (`Lumia_StageDepth.fx`): Replace or blend depth-keyed studio backdrops behind your subject with 10 bundled studio backdrops, custom PNG/JPG import, soft feathering, vignette, and background blur.
+  * **3D Depth-Occluded Particles** (`Lumia_Particles.fx`): Add depth-occluded sakura petals, feathers, maple leaves, snowflakes, butterflies, or bokeh hearts with 6 bundled PNG sprites, DoF-synced foreground/background bokeh, and freeze-time control.
 * **Unified Hub, Vertical Previewer & Lossless Auto-Crop (`/lumia`):**
   * Glass / Soft Accent UI with quick vector toggles, **Full-Scene Presets** *(Lights + SSGI + GodRays + Lens DoF + Color in one JSON)*, built-in **User Guide & Patch Notes**, and **Live 90° Rotated Vertical Previewer** (`Lumia_VerticalPreview.fx`) with **Lossless Auto-Rotate & Pixel-Exact Auto-Crop** (`9:16`, `4:5`, `1:1`, etc., automatically saved to a non-destructive `Cropped\` folder and always hidden in screenshots).
 
@@ -44,18 +47,20 @@ Every module includes an independent **ON/OFF** toggle and **GPose-Only** guard 
    https://raw.githubusercontent.com/Avalandor/Lumia-Studio/main/pluginmaster.json
    ```
 3. Open **Plugin Installer (`/xlplugins`)**, search for **Lumia Studio**, and click **Install**.
-4. Type **`/lumia`** in-game, open **Settings (Gear icon) → Guided Shader Setup**, verify the destination (`GShade Custom Shaders\Shaders` or `reshade-shaders\Shaders` — never `gshade-shaders`), click **Install / Update Core Shaders** and **Install Base Presets**, then click **Reload ReShade**.
+4. Type **`/lumia`** in-game, open **Settings (Gear icon) → Guided Shader Setup**, verify the destination (`GShade Custom Shaders\Shaders` or `reshade-shaders\Shaders` — never `gshade-shaders`), click **Install / Update Core Shaders** and **Install / Update Master Preset** (`LumiaStudio_Master.ini`), then click **Reload ReShade**.
 5. Verify your Depth Buffer is configured in the ReShade **Add-ons → Depth** tab.
 
 ---
 
-## Core Shader Suite (6 Bundled Shaders — Zero External Textures)
+## Core Shader Suite (8 Bundled Shaders)
 Located in [`Shaders/`](Shaders/):
 * `Lumia_SSGI_Studio.fx` — Live-FOV & Motion-Aware SSGI/AO
 * `Lumia_StudioLight.fx` — 20 World-Space PBR Studio Lights, Visible 3D Neon & IES Photometric
 * `Lumia_GodRays.fx` — 3D-Tracked Volumetric GodRays
+* `Lumia_StageDepth.fx` — Depth-Keyed Virtual Studio Backdrops *(10 Bundled Backdrops + Custom PNG/JPG)*
+* `Lumia_Particles.fx` — Depth-Occluded 3D Studio Particles *(6 Bundled PNG Sprites + DoF Sync)*
 * `Lumia_OpticsDOF.fx` — GPose Stacked Optical DoF, Portrait Auto-Blur & 3D Eye-AF
-* `Lumia_ColorStudio.fx` — 33 Camera ISP Profiles & 32-Bit True HDR Color Grading
+* `Lumia_ColorStudio.fx` — 33 Camera ISP Profiles, 6-Mip HDR Bloom, Spectral CA & 32-Bit True HDR Color Grading
 * `Lumia_VerticalPreview.fx` — Live 90° Upright Vertical Previewer *(Hidden In Screenshots)*
 
 ---
@@ -66,21 +71,24 @@ Located in [`Shaders/`](Shaders/):
 Lumia_SSGI_Studio       (Live-FOV SSGI & AO)
  -> Lumia_StudioLight   (20 World-Space PBR Lights, Neon & IES)
  -> Lumia_GodRays       (Volumetric GodRays)
+ -> Lumia_StageDepth    (Depth-Keyed Studio Backdrops)
+ -> Lumia_Particles     (Depth-Occluded 3D Particles)
  -> Lumia_OpticsDOF     (Stacked Optical DoF & 3D Head-Bone Eye-AF)
  -> Lumia_ColorStudio   (33 Camera ISP & 32-Bit True HDR Grading)
  -> Lumia_VerticalPreview (Optional Live 90° Upright Previewer — Hidden In Screenshots)
 ```
 *(Native Pre-UI renders all effects cleanly underneath FFXIV's menus and HUD automatically.)*
 
-> **Tip — Enhancing Your GPose Further (Mix & Match Friendly):** Lumia Studio's 2 official Master Presets intentionally include only the 6 core shaders to keep your pipeline fast and clutter-free. Feel free to combine Lumia Studio with your favorite third-party ReShade shaders:
+> **Tip — Enhancing Your GPose Further (Mix & Match Friendly):** Lumia Studio's unified `LumiaStudio_Master.ini` preset intentionally includes only the 8 core shaders so you can build unlimited Gameplay & GPose looks inside `/lumia` without ever swapping `.ini` files. Feel free to combine Lumia Studio with your favorite third-party ReShade shaders:
 > * **Bloom / Soft Glow / Halation:** Place *after* `Lumia_OpticsDOF` and *before* `Lumia_ColorStudio`.
 > * **Anti-Aliasing (SMAA / FXAA / TAA), Sharpening (CAS / LumaSharpen), or Film Grain:** Place *after* `Lumia_ColorStudio` and *before* `Lumia_VerticalPreview`.
 
 ---
 
-## Building From Source
+## Building & Verifying From Source
 * **Bridge (`Bridge/`):** Requires Visual Studio Build Tools (MSVC x64, C++17). Run `Bridge\build_bridge.bat` → outputs `Bridge\out\LumiaStudioBridge.addon64` *(static CRT `/MT`, `/W4`, `/guard:cf`)*.
-* **Dalamud Plugin (`LumiaStudio/`):** Requires .NET 10 SDK. Place your local Dalamud assemblies into `LumiaStudio\lib\` (see `lib\README.txt`) and build `LumiaStudio\LumiaStudio.csproj`. The project automatically bundles `Bridge\out\LumiaStudioBridge.addon64`, the 6 core `.fx` shaders, and both official Master Base Presets.
+* **Dalamud Plugin (`LumiaStudio/`):** Requires .NET 10 SDK. Place your local Dalamud assemblies into `LumiaStudio\lib\` (see `lib\README.txt`) and build `LumiaStudio\LumiaStudio.csproj`. The project automatically bundles `Bridge\out\LumiaStudioBridge.addon64`, the 8 core `.fx` shaders, bundled Stage Backdrops & Particle Sprites, and the official `LumiaStudio_Master.ini` preset.
+* **Automated Verification (`Tools/` & `Tests/`):** Run `.\Tools\verify_all.ps1` to execute all 4 verification stages in one command (Shader FXC/bundle/version checks via `Tools\verify_shaders.ps1`, C++ Bridge build, zero-Dalamud .NET 10 unit & 20-struct ABI tests in `Tests\LumiaStudio.Tests\`, and Release plugin build).
 
 ---
 

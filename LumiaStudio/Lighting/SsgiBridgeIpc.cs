@@ -1,4 +1,3 @@
-using System.IO.MemoryMappedFiles;
 using System.Runtime.InteropServices;
 
 namespace LumiaStudio;
@@ -35,7 +34,7 @@ public struct HGBridgeStatusV1
     public uint Pad;
 }
 
-public sealed unsafe class SsgiBridgeIpc : IDisposable
+public sealed unsafe class SsgiBridgeIpc : BridgeChannelBase<HGBridgeDataV1, HGBridgeStatusV1>
 {
     public const uint IpcMagic = 0x48534732u;    // 'HSG2'
     public const uint IpcVersion = 2u;
@@ -45,92 +44,19 @@ public sealed unsafe class SsgiBridgeIpc : IDisposable
     public const uint StatusVersion = 2u;
     public static string StatusName { get; } = $@"Local\LumiaSsgiStatus_v2_{Environment.ProcessId}";
 
-    private MemoryMappedFile? _mmf;
-    private MemoryMappedViewAccessor? _accessor;
-    private uint _sequence; // Always even when idle; odd during seqlock write
-
-    private MemoryMappedFile? _statusMmf;
-    private MemoryMappedViewAccessor? _statusAccessor;
-    private uint _lastHeartbeat;
-    private int _stalePolls = 999;
-    private int _statusRetryCooldown;
-
-    public uint BridgeVersion { get; private set; }
-    public bool IsReady => _accessor != null;
-
     public SsgiBridgeIpc()
+        : base(
+            IpcName, IpcMagic, IpcVersion, BridgeAbiContract.HGBridgeDataV1Size,
+            StatusName, StatusMagic, StatusVersion, BridgeAbiContract.HGBridgeStatusV1Size)
     {
-        try
-        {
-            int size = Marshal.SizeOf<HGBridgeDataV1>();
-            _mmf = MemoryMappedFile.CreateOrOpen(IpcName, size, MemoryMappedFileAccess.ReadWrite);
-            _accessor = _mmf.CreateViewAccessor(0, size, MemoryMappedFileAccess.Write);
-        }
-        catch
-        {
-            Dispose();
-        }
     }
 
     public ShaderConnectionStatus PollStatus()
     {
-        if (_statusAccessor == null)
-        {
-            if (_statusRetryCooldown > 0)
-            {
-                _statusRetryCooldown--;
-                return ShaderConnectionStatus.BridgeNotInstalled;
-            }
-            _statusRetryCooldown = 60;
-
-            try
-            {
-                _statusMmf = MemoryMappedFile.OpenExisting(StatusName, MemoryMappedFileRights.Read);
-                _statusAccessor = _statusMmf.CreateViewAccessor(0, Marshal.SizeOf<HGBridgeStatusV1>(), MemoryMappedFileAccess.Read);
-            }
-            catch
-            {
-                CloseStatus();
-                BridgeVersion = 0;
-                return ShaderConnectionStatus.BridgeNotInstalled;
-            }
-        }
-
-        try
-        {
-            _statusAccessor.Read(0, out HGBridgeStatusV1 st);
-            if (st.Magic != StatusMagic || st.Version != StatusVersion)
-                return ShaderConnectionStatus.BridgeNotInstalled;
-
-            if (st.BridgeHeartbeat != _lastHeartbeat)
-            {
-                _lastHeartbeat = st.BridgeHeartbeat;
-                _stalePolls = 0;
-            }
-            else if (_stalePolls < 1000)
-            {
-                _stalePolls++;
-            }
-
-            if (_stalePolls > 90)
-                return ShaderConnectionStatus.BridgeNotInstalled;
-
-            BridgeVersion = st.BridgeVersion;
-            if (st.EffectsEnabled == 0)
-                return ShaderConnectionStatus.ReshadeEffectsOff;
-
-            return st.ShaderState switch
-            {
-                2 => ShaderConnectionStatus.ShaderEnabled,
-                1 => ShaderConnectionStatus.ShaderDisabled,
-                _ => ShaderConnectionStatus.ShaderNotInstalled,
-            };
-        }
-        catch
-        {
-            CloseStatus();
+        if (!TryPollStatus(out var st))
             return ShaderConnectionStatus.BridgeNotInstalled;
-        }
+
+        return MapShaderStatus(ref st);
     }
 
     public void Publish(
@@ -144,7 +70,7 @@ public sealed unsafe class SsgiBridgeIpc : IDisposable
         uint enableReqSeq,
         float depthScale = 0.1f)
     {
-        if (_accessor == null) return;
+        if (!IsReady) return;
 
         var s = state.Settings;
         int slices = s.SliceCount;
@@ -180,14 +106,7 @@ public sealed unsafe class SsgiBridgeIpc : IDisposable
         float effFov = s.SyncLiveCameraFov ? Math.Clamp(liveFovDeg, 12f, 120f) : Math.Clamp(s.ManualFovDeg, 20f, 120f);
         float effMotion = s.UseCameraMotionRejection ? Math.Clamp(camMotionDelta, 0f, 1f) : 0f;
 
-        uint oddSeq = _sequence + 1u;
-        uint evenSeq = _sequence + 2u;
-        _sequence = evenSeq;
-
         HGBridgeDataV1 data = default;
-        data.Magic = IpcMagic;
-        data.Version = IpcVersion;
-        data.Sequence = oddSeq;
         data.Active = active ? 1u : 0u;
         data.RequestEnableSeq = enableReqSeq;
 
@@ -226,53 +145,6 @@ public sealed unsafe class SsgiBridgeIpc : IDisposable
         data.ModesInt[2] = s.EnableTemporal ? 1 : 0;
         data.ModesInt[3] = state.DebugView;
 
-        try
-        {
-            _accessor.Write(8, oddSeq);
-            Thread.MemoryBarrier();
-            _accessor.Write(0, ref data);
-            Thread.MemoryBarrier();
-            _accessor.Write(8, evenSeq);
-        }
-        catch { }
-    }
-
-    private void CloseStatus()
-    {
-        try { _statusAccessor?.Dispose(); } catch { }
-        try { _statusMmf?.Dispose(); } catch { }
-        _statusAccessor = null;
-        _statusMmf = null;
-    }
-
-    public void Dispose()
-    {
-        if (_accessor != null)
-        {
-            try
-            {
-                uint oddSeq = _sequence + 1u;
-                uint evenSeq = _sequence + 2u;
-                _sequence = evenSeq;
-
-                HGBridgeDataV1 off = default;
-                off.Magic = IpcMagic;
-                off.Version = IpcVersion;
-                off.Sequence = oddSeq;
-                off.Active = 0;
-                _accessor.Write(8, oddSeq);
-                Thread.MemoryBarrier();
-                _accessor.Write(0, ref off);
-                Thread.MemoryBarrier();
-                _accessor.Write(8, evenSeq);
-            }
-            catch { }
-        }
-
-        CloseStatus();
-        try { _accessor?.Dispose(); } catch { }
-        try { _mmf?.Dispose(); } catch { }
-        _accessor = null;
-        _mmf = null;
+        WriteSeqlock(ref data);
     }
 }
