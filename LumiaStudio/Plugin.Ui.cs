@@ -55,7 +55,7 @@ public sealed partial class Plugin
             ImGui.SetNextWindowSizeConstraints(new Vector2(460, 420), new Vector2(1400, 1400));
             ImGui.SetNextWindowSize(new Vector2(580, 790), ImGuiCond.FirstUseEver);
             var winFlags = ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse;
-            bool open = ImGui.Begin("Lumia Studio v1.0.0###LumiaStudio", ref _windowOpen, winFlags);
+            bool open = ImGui.Begin("Lumia Studio v1.1.0###LumiaStudio", ref _windowOpen, winFlags);
             try
             {
                 if (open)
@@ -898,7 +898,7 @@ public sealed partial class Plugin
 
         if (ImGui.BeginChild("HubPatchNotesChild", Vector2.Zero, true))
         {
-            ImGui.TextColored(verCol, "v1.0.0 - Official Launch: All-in-One FFXIV Virtual Photography Studio");
+            ImGui.TextColored(verCol, "v1.1.0 - Stage & Framing, Multi-Layer Stickers & Studio Polish");
             ImGui.Spacing();
 
             ImGui.TextColored(subCol, "Lighting, GI & Atmosphere");
