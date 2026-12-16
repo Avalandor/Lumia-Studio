@@ -391,6 +391,9 @@ public sealed partial class Plugin
             var particlesVis = !_particlesState.Enabled
                 ? StudioIconButtons.ToggleVisualState.Off
                 : ((!_particlesState.GposeOnly || inGpose) ? StudioIconButtons.ToggleVisualState.Active : StudioIconButtons.ToggleVisualState.Standby);
+            var viewfinderVis = !_config.ViewfinderEnabled
+                ? StudioIconButtons.ToggleVisualState.Off
+                : ((!_config.ViewfinderGposeOnly || inGpose) ? StudioIconButtons.ToggleVisualState.Active : StudioIconButtons.ToggleVisualState.Standby);
             var stickersVis = !_config.StickersEnabled
                 ? StudioIconButtons.ToggleVisualState.Off
                 : ((!_config.StickersGposeOnly || inGpose) ? StudioIconButtons.ToggleVisualState.Active : StudioIconButtons.ToggleVisualState.Standby);
@@ -399,9 +402,9 @@ public sealed partial class Plugin
                 : ((!_config.VerticalPreviewGposeOnly || inGpose) ? StudioIconButtons.ToggleVisualState.Active : StudioIconButtons.ToggleVisualState.Standby);
             bool stageAnyLive = stageDepthVis == StudioIconButtons.ToggleVisualState.Active
                              || particlesVis  == StudioIconButtons.ToggleVisualState.Active
+                             || viewfinderVis == StudioIconButtons.ToggleVisualState.Active
                              || stickersVis   == StudioIconButtons.ToggleVisualState.Active
-                             || vertPrevVis   == StudioIconButtons.ToggleVisualState.Active
-                             || (_config.ViewfinderEnabled && (!_config.ViewfinderGposeOnly || inGpose));
+                             || vertPrevVis   == StudioIconButtons.ToggleVisualState.Active;
 
             const float hubIconH = 34f;
 
@@ -523,7 +526,7 @@ public sealed partial class Plugin
             }
 
             ImGui.Spacing();
-            float stageBtnW = MathF.Floor((cardW - 12f) / 4f);
+            float stageBtnW = MathF.Floor((cardW - 12f) / 5f);
             Vector2 stageBtnSize = new(stageBtnW, hubIconH);
 
             string sdTip = stageDepthVis switch
@@ -539,7 +542,7 @@ public sealed partial class Plugin
                     _stageDepthEnableReqSeq++;
             }
 
-            ImGui.SameLine(0, 4);
+            ImGui.SameLine(0, 3);
             string ptTip = particlesVis switch
             {
                 StudioIconButtons.ToggleVisualState.Active  => "3D Particles: ON (LIVE)\nClick to disable.",
@@ -553,7 +556,20 @@ public sealed partial class Plugin
                     _particlesEnableReqSeq++;
             }
 
-            ImGui.SameLine(0, 4);
+            ImGui.SameLine(0, 3);
+            string vfTip = viewfinderVis switch
+            {
+                StudioIconButtons.ToggleVisualState.Active  => "Camera Viewfinder: ON (LIVE)\nClick to disable.",
+                StudioIconButtons.ToggleVisualState.Standby => "Camera Viewfinder: STANDBY (GPose Only)\nEnter /gpose to show Viewfinder.",
+                _                                           => "Camera Viewfinder: OFF\nClick to enable live camera overlay.",
+            };
+            if (StudioIconButtons.DrawViewfinderToggleButton("##hub_tog_viewfinder", viewfinderVis, stageBtnSize, vfTip))
+            {
+                _config.ViewfinderEnabled = !_config.ViewfinderEnabled;
+                SaveConfig();
+            }
+
+            ImGui.SameLine(0, 3);
             string stkTip = stickersVis switch
             {
                 StudioIconButtons.ToggleVisualState.Active  => $"Stickers & Layers: ON ({_config.StickerLayers?.Count ?? 0} layers)\nClick to disable.",
@@ -566,7 +582,7 @@ public sealed partial class Plugin
                 SaveConfig();
             }
 
-            ImGui.SameLine(0, 4);
+            ImGui.SameLine(0, 3);
             string vpTip = vertPrevVis switch
             {
                 StudioIconButtons.ToggleVisualState.Active  => "Vertical Preview: ON (LIVE)\nClick to disable.",
