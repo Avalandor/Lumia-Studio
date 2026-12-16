@@ -2,7 +2,7 @@
   <img src="images/icon.png" alt="Lumia Studio Logo" width="96" height="96">
 </p>
 
-# Lumia Studio (`v1.0.0`)
+# Lumia Studio (`v1.1.0`)
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Dalamud API 15](https://img.shields.io/badge/Dalamud-API%2015-brightgreen.svg)](#dalamud-custom-repository)
@@ -16,7 +16,7 @@ Every module includes an independent **ON/OFF** toggle and **GPose-Only** guard 
 
 ## Feature Summary
 
-* **Zero-Step Native Bridge, Pre-UI & Guided Setup:** Automatically loads the bundled `LumiaStudioBridge.addon64` (`v1.0.0`) straight from the plugin folder with **Native Pre-UI Rendering** (shaders render cleanly underneath FFXIV menus & HUD), **Surface-Aware PBR Lighting** (real skin, hair, fabric, and metal response), **True Pre-Tonemap HDR**, **4K/8K Hotsampling Scaling** with live resolution badge, **GShade safety** (never writes to managed `gshade-shaders`), and **1-Click Smart Fast Reload**.
+* **Zero-Step Native Bridge, Pre-UI & Guided Setup:** Automatically loads the bundled `LumiaStudioBridge.addon64` (`v1.1.0`) straight from the plugin folder with **Native Pre-UI Rendering** (shaders render cleanly underneath FFXIV menus & HUD), **Surface-Aware PBR Lighting** (real skin, hair, fabric, and metal response), **True Pre-Tonemap HDR**, **4K/8K Hotsampling Scaling** with live resolution badge, **GShade safety** (never writes to managed `gshade-shaders`), and **1-Click Smart Fast Reload**.
 * **Studio Lighting, Live-FOV SSGI & Volumetric GodRays (`/llight`):**
   * Up to **20 world-space studio lights** — Softbox, Spotlight (with Gobos), Point, Sun, **Tube**, **Ring**, **3D Curved Spline** *(Arch / S-Curve / Halo Loop)*, **Plane Light**, and **IES Photometric** *(real `.ies` LM-63 import + 6 built-in profiles)* — with optional depth-occluded **Visible 3D Neon** and **8 Dynamic Soft Shadow Slots**.
   * 3D viewport badge selection (`1–20`), **3D Rotation Trackball (X/Y/Z)**, **ImGuizmo** (`Move / Rotate / Scale`), `Shift+Click` group select, `Alt+Drag` instant duplicate, 40-step Undo/Redo, Darkroom backdrop dimming, Skin SSS, and 6 Quick Rigs.
@@ -26,9 +26,11 @@ Every module includes an independent **ON/OFF** toggle and **GPose-Only** guard 
   * **GPose Stacked Optical DoF & Portrait Auto-Blur** (`Lumia_OpticsDOF.fx`): Cinema-grade multi-frame physical bokeh with **zero hair halos**, luminous HDR night bokeh, **Portrait Auto-Blur** with fine hair-edge protection, **Auto-Stack on 4K/8K Upscale**, and **True 3D Head-Bone Eye-AF** (`j_kao`) across all races, emotes, and Ktisis/Brio poses.
   * **48 Built-in Starter Looks:** 15 curated GPose mood looks (**5 Dreamy**, **5 Natural**, **5 Gothic**) plus **33 Camera ISP Profiles & Signature Looks** across 7 iconic brands *(Hasselblad, Leica, Sony, Fujifilm, Canon, Nikon, Kodak 35mm)*.
   * **32-Bit HDR Color Studio** (`Lumia_ColorStudio.fx`): True HDR Highlight Recovery & Optical Halation, Live HDR Inspector, Bradford LMS White Balance, Exposure EV, Pivot Contrast, Tone Zones, Half-Res Bilateral Clarity, 2D Lift/Gamma/Gain Color Wheels, Skin-Safe Oklab Vibrance/Saturation, 6-Band Selective HSL, Monotone PCHIP Spline Curves, Filmic Tonemappers *(AgX / ACES / Neutral / Soft Print)*, A/B Compare, and 4-mode Split-Screen Wipe.
-* **Stage Depth Backdrops & 3D Particles:**
-  * **Stage Depth Backdrop** (`Lumia_StageDepth.fx`): Replace or blend depth-keyed studio backdrops behind your subject with 10 bundled studio backdrops, custom PNG/JPG import, soft feathering, vignette, and background blur.
+* **Stage & Framing (Backdrops, 3D Particles, Viewfinder, Stickers & Vertical):**
+  * **Stage Depth Backdrop** (`Lumia_StageDepth.fx`): Replace or blend depth-keyed studio backdrops behind your subject with 10 bundled studio backdrops, custom PNG/JPG import, camera roll auto-rotation, soft feathering, vignette, and resolution-consistent background blur.
   * **3D Depth-Occluded Particles** (`Lumia_Particles.fx`): Add depth-occluded sakura petals, feathers, maple leaves, snowflakes, butterflies, or bokeh hearts with 6 bundled PNG sprites, DoF-synced foreground/background bokeh, and freeze-time control.
+  * **Camera Viewfinder & Auto-ISO:** 6 authentic camera HUD styles (Mirrorless, Rangefinder, Cinema, Retro 35mm, iPhone, Android Pro) with live focal length, aperture, shutter speed, dynamic Auto-ISO, and optional lossless screenshot stamping.
+  * **Standalone Multi-Layer Stickers:** Stack multiple transparent PNG layers independently above or below the viewfinder with 16 bundled presets (camera AF boxes, Polaroid & Art Deco frames, magazine headers, sparkles, sakura, badges, and watermarks), full position/scale/rotation/opacity controls, and lossless screenshot burn-in.
 * **Unified Hub, Vertical Previewer & Lossless Auto-Crop (`/lumia`):**
   * Glass / Soft Accent UI with quick vector toggles, **Full-Scene Presets** *(Lights + SSGI + GodRays + Lens DoF + Color in one JSON)*, built-in **User Guide & Patch Notes**, and **Live 90° Rotated Vertical Previewer** (`Lumia_VerticalPreview.fx`) with **Lossless Auto-Rotate & Pixel-Exact Auto-Crop** (`9:16`, `4:5`, `1:1`, etc., automatically saved to a non-destructive `Cropped\` folder and always hidden in screenshots).
 
