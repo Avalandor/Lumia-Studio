@@ -7,6 +7,7 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Dalamud API 15](https://img.shields.io/badge/Dalamud-API%2015-brightgreen.svg)](#dalamud-custom-repository)
 [![ReShade 6.0+](https://img.shields.io/badge/ReShade-6.0%2B%20Add--on%20Support-orange.svg)](#dalamud-custom-repository)
+[![Discord](https://img.shields.io/badge/Discord-Join%20Community-5865F2.svg?logo=discord&logoColor=white)](https://discord.gg/KH385eGWm4)
 
 **Lumia Studio** is a **100% free, original, zero-dependency** all-in-one virtual photography studio for **Final Fantasy XIV** (GPose & Gameplay). It combines a unified Dalamud plugin (`/lumia`), an auto-loaded native ReShade 6 add-on bridge (`LumiaStudioBridge.addon64`), and **8 core studio shaders** — built to complement **Ktisis** & **Brio** with Native Pre-UI rendering, surface-aware PBR lighting, depth-aware Stage Backdrops & 3D Particles, GPose Stacked Optical DoF, True Pre-Tonemap HDR color grading, 4K/8K hotsampling support, and a Live 90° Vertical Previewer with lossless Auto-Rotate & Auto-Crop.
 

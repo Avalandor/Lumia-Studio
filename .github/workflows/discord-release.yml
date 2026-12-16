@@ -1,0 +1,128 @@
+name: Discord Release Announcement
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Optional release tag to announce (leave empty for latest release)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  notify-discord:
+    name: Post Release Embed to Discord
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send Discord release embed
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.request
+
+          webhook_url = os.environ.get("DISCORD_WEBHOOK", "").strip()
+          if not webhook_url:
+              print("ERROR: DISCORD_RELEASE_WEBHOOK secret is not configured.", file=sys.stderr)
+              sys.exit(1)
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          event_name = os.environ["GITHUB_EVENT_NAME"]
+          gh_token = os.environ.get("GITHUB_TOKEN", "")
+          input_tag = os.environ.get("INPUT_TAG", "").strip()
+
+          if event_name == "release":
+              with open(os.environ["GITHUB_EVENT_PATH"], "r", encoding="utf-8") as f:
+                  release = json.load(f).get("release", {})
+          else:
+              api_path = (
+                  f"https://api.github.com/repos/{repo}/releases/tags/{input_tag}"
+                  if input_tag
+                  else f"https://api.github.com/repos/{repo}/releases/latest"
+              )
+              req = urllib.request.Request(
+                  api_path,
+                  headers={
+                      "Accept": "application/vnd.github+json",
+                      "Authorization": f"Bearer {gh_token}",
+                      "User-Agent": "LumiaStudio-Release-Notifier/1.0",
+                  },
+              )
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  release = json.loads(resp.read().decode("utf-8"))
+
+          tag = release.get("tag_name") or "New Release"
+          title = release.get("name") or f"Lumia Studio {tag}"
+          if tag not in title:
+              title = f"{title} ({tag})"
+          html_url = release.get("html_url") or f"https://github.com/{repo}/releases"
+          published_at = release.get("published_at")
+          body = (release.get("body") or "New Lumia Studio release is now available!").strip()
+
+          max_desc = 3500
+          if len(body) > max_desc:
+              body = body[: max_desc - 80].rstrip() + f"...\n\n[Read full patch notes on GitHub]({html_url})"
+
+          icon_url = f"https://raw.githubusercontent.com/{repo}/main/images/icon.png"
+          repo_json_url = f"https://raw.githubusercontent.com/{repo}/main/pluginmaster.json"
+
+          embed = {
+              "title": f"✨ {title}",
+              "url": html_url,
+              "description": body,
+              "color": 0x2AA89B,
+              "thumbnail": {"url": icon_url},
+              "fields": [
+                  {
+                      "name": "How to Update",
+                      "value": "Open `/xlplugins` in FFXIV and click **Update** on **Lumia Studio** (or restart Dalamud).",
+                      "inline": False,
+                  },
+                  {
+                      "name": "Links",
+                      "value": f"[GitHub Release]({html_url}) • [Custom Repo JSON]({repo_json_url})",
+                      "inline": False,
+                  },
+              ],
+              "footer": {"text": "Lumia Studio • FFXIV Virtual Photography Studio"},
+          }
+          if published_at:
+              embed["timestamp"] = published_at
+
+          payload = {
+              "username": "Lumia Studio Releases",
+              "avatar_url": icon_url,
+              "embeds": [embed],
+          }
+
+          data = json.dumps(payload).encode("utf-8")
+          post_req = urllib.request.Request(
+              webhook_url,
+              data=data,
+              method="POST",
+              headers={
+                  "Content-Type": "application/json",
+                  "User-Agent": "LumiaStudio-Release-Notifier/1.0",
+              },
+          )
+          try:
+              with urllib.request.urlopen(post_req, timeout=20) as resp:
+                  print(f"Posted release {tag} to Discord (HTTP {resp.status}).")
+          except urllib.error.HTTPError as e:
+              err_body = e.read().decode("utf-8", errors="replace")
+              print(f"ERROR: Discord webhook returned HTTP {e.code}: {err_body}", file=sys.stderr)
+              sys.exit(1)
+          PY
