@@ -13,6 +13,8 @@ namespace LumiaStudio;
 
 public sealed partial class Plugin
 {
+    private float? _stackFrozenParticlesTime;
+
     // ========================================================================
     //  PER-FRAME UNIFIED 5-CHANNEL ENGINE UPDATE
     // ========================================================================
@@ -215,19 +217,51 @@ public sealed partial class Plugin
             _stageDepthIpc.Publish(stageDepthActive, _stageDepthState, rotRad, _stageDepthEnableReqSeq);
         }
 
-        // --- Channel 9: 3D Depth-Aware Particles (Procedural & Custom PNG + Optical DoF Sync) ---
+        // --- Channel 9: 3D Depth-Aware Particles (Procedural & Custom PNG + Optical DoF & Stack Sync) ---
         bool particlesActive = !bypassAll && _particlesState.Enabled && (!_particlesState.GposeOnly || inGpose);
         if (_particlesIpc != null)
         {
             int pRot = _cameraViewfinder.ResolveEffectiveRotationMode(_config, _cam, _verticalPreviewer, inGpose);
             var pOpt = _colorState.ActiveLook.Optics;
-            float focusMeters = (pOpt.FocusMode == 0 && _cam.HasTargetTrack)
-                ? _cam.TrackedDistanceMeters
-                : pOpt.ManualFocusMeters;
+            bool isStackingOrHolding = _stackedDof?.IsStackingOrHolding ?? false;
+            bool isStackSampling = _stackedDof?.Phase is OpticalStackPhase.WarmUp or OpticalStackPhase.Run;
+
+            if (isStackingOrHolding)
+            {
+                if (!_stackFrozenParticlesTime.HasValue)
+                    _stackFrozenParticlesTime = _particlesState.GetEffectiveTimeSec();
+            }
+            else
+            {
+                _stackFrozenParticlesTime = null;
+            }
+
+            float focusMeters = isStackingOrHolding && _stackedDof != null
+                ? _stackedDof.LockedFocusMeters
+                : ((pOpt.FocusMode == 0 && _cam.HasTargetTrack)
+                    ? _cam.TrackedDistanceMeters
+                    : pOpt.ManualFocusMeters);
             float focusDepth = Math.Clamp(focusMeters / 1000f, 0.0002f, 0.95f);
-            // Wide aperture (e.g. f/1.4) -> strong CoC bokeh; stopped down (f/8) -> crisp particles
+
+            // Wide aperture (e.g. f/1.4) or Portrait Auto-Blur -> strong CoC bokeh; stopped down (f/8) -> crisp particles
             float dofCocScale = Math.Clamp(2.2f / MathF.Max(pOpt.FNumber, 0.85f), 0.15f, 2.5f);
-            _particlesIpc.Publish(particlesActive, _particlesState, pRot, focusDepth, dofCocScale, _particlesEnableReqSeq);
+            if (pOpt.PortraitAutoBlur)
+                dofCocScale = MathF.Max(dofCocScale, Math.Clamp(pOpt.MaxBlur / 16f, 0.6f, 2.5f));
+
+            float stackShiftU = isStackSampling && _stackedDof != null ? _stackedDof.CurrentStackShiftU : 0f;
+            float stackShiftV = isStackSampling && _stackedDof != null ? _stackedDof.CurrentStackShiftV : 0f;
+
+            _particlesIpc.Publish(
+                particlesActive,
+                _particlesState,
+                pRot,
+                focusDepth,
+                dofCocScale,
+                _particlesEnableReqSeq,
+                stackShiftU,
+                stackShiftV,
+                isStackSampling,
+                _stackFrozenParticlesTime);
         }
 
         // --- Channel 8: Engine v2.0 Telemetry & 1-Frame Render Pass Logger ---

@@ -366,6 +366,12 @@ public sealed class ScreenshotAutoCropper : IDisposable
             }
 
             // 1. Exact lossless 90-degree rotation matching Lumia_VerticalPreview.fx
+            // Raw FFXIV Vertical GPose screenshots are always landscape (preW > preH).
+            // If a file is already portrait (e.g. manually rotated in Windows Photos/Explorer),
+            // skip it so we never double-rotate or overwrite a good Cropped/Viewfinder output!
+            if (rotMode != 0 && preW <= preH)
+                return;
+
             if (rotMode == 1)
                 GdipImageRotateFlip(srcBmp, Rotate90FlipNone);
             else if (rotMode == 2)

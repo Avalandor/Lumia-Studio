@@ -35,8 +35,8 @@ uniform float4 HPB_Params0  < hidden = true; > = float4(0.65, 1.0, 1.0, 0.25);  
 uniform float4 HPB_Params1  < hidden = true; > = float4(0.85, 0.45, 0.0, 0.0);     // opacity, glow, timeSec, seedOffset
 uniform float4 HPB_Depth0   < hidden = true; > = float4(0.0012, 0.014, 0.00018, 0.75); // depthNear, depthFar, depthSoftness, fgBokeh
 uniform float4 HPB_Color0   < hidden = true; > = float4(1.0, 0.78, 0.86, 0.85);    // tintR, tintG, tintB, colorVariation
-uniform float4 HPB_Optics0  < hidden = true; > = float4(0.003, 1.0, 0.65, 0.0);    // focusDepth, dofCocScale, bgBokeh, reserved
-uniform int4   HPB_ModesInt < hidden = true; > = int4(0, 2, 0, 0);                 // particleType, flags (bit0=Add, bit1=DepthOcc, bit2=UsePng, bit3=SyncDof, bit4=HasGpuTex), rotMode, 0
+uniform float4 HPB_Optics0  < hidden = true; > = float4(0.003, 1.0, 0.65, 0.0);    // focusDepth, dofCocScale, bgBokeh, stackShiftU
+uniform int4   HPB_ModesInt < hidden = true; > = int4(0, 2, 0, 0);                 // particleType, flags (bit0=Add, bit1=DepthOcc, bit2=UsePng, bit3=SyncDof, bit4=HasGpuTex, bit5=IsOpticalStack), rotMode, stackShiftV_1e5
 
 // ============================================================================
 //  PROCEDURAL HASH & ANALYTIC SHAPES (FXC-SAFE)
@@ -185,15 +185,18 @@ float4 PS_LumiaParticles(float4 vpos : SV_Position, float2 texcoord : TEXCOORD) 
     float focusDepth  = clamp(HPB_Optics0.x, 0.0002, 0.95);
     float dofCocScale = clamp(HPB_Optics0.y, 0.0, 3.0);
     float bgBokeh     = saturate(HPB_Optics0.z);
+    float stackShiftU = clamp(HPB_Optics0.w, -0.5, 0.5);
 
     int pType        = clamp(HPB_ModesInt.x, 0, 5);
     int flags        = HPB_ModesInt.y;
     int rotMode      = clamp(HPB_ModesInt.z, 0, 2);
+    float stackShiftV = clamp(float(HPB_ModesInt.w) * 0.00001, -0.5, 0.5);
 
-    bool useAdditive  = (flags & 1) != 0;
-    bool depthOcclude = (flags & 2) != 0;
-    bool usePngSprite = ((flags & 4) != 0) && ((flags & 16) != 0);
-    bool syncDof      = (flags & 8) != 0;
+    bool useAdditive    = (flags & 1) != 0;
+    bool depthOcclude   = (flags & 2) != 0;
+    bool usePngSprite   = ((flags & 4) != 0) && ((flags & 16) != 0);
+    bool syncDof        = (flags & 8) != 0;
+    bool isOpticalStack = (flags & 32) != 0;
 
     if (opacity <= 0.001 || density <= 0.001)
         return orig;
@@ -212,14 +215,7 @@ float4 PS_LumiaParticles(float4 vpos : SV_Position, float2 texcoord : TEXCOORD) 
         dD = ReShade::GetLinearizedDepth(texcoord + float2( 0.0,  px.y));
     }
 
-    float2 uv = texcoord;
-    if (rotMode == 1)
-        uv = float2(1.0 - texcoord.y, texcoord.x);
-    else if (rotMode == 2)
-        uv = float2(texcoord.y, 1.0 - texcoord.x);
-
     float aspect = (rotMode == 0) ? (BUFFER_WIDTH * BUFFER_RCP_HEIGHT) : (BUFFER_HEIGHT * BUFFER_RCP_WIDTH);
-    float2 aspectUV = float2(uv.x * aspect, uv.y);
 
     // 4 3D Depth Parallax Layers (0 = Foreground close to lens, 1 = Focal plane, 2-3 = Background)
     static const float kLayerGrid[4]  = { 5.8, 10.0, 15.5, 22.5 };
@@ -235,6 +231,23 @@ float4 PS_LumiaParticles(float4 vpos : SV_Position, float2 texcoord : TEXCOORD) 
     {
         float layerFrac  = kLayerDepth[L];
         float layerDepth = lerp(depthNear, depthFar, layerFrac);
+
+        float2 layerTc = texcoord;
+        if (isOpticalStack && syncDof)
+        {
+            // Thin-lens aperture parallax shift matching StackedDofController's physical camera offset:
+            // Zero shift at focusDepth (sharp); foreground & background layers accumulate into true bokeh!
+            float parallax = clamp(1.0 - (focusDepth / max(layerDepth, 0.0002)), -2.5, 1.0);
+            float sideGain = (layerDepth < focusDepth) ? lerp(0.25, 1.35, fgBokeh) : lerp(0.25, 1.35, bgBokeh);
+            layerTc = texcoord - float2(stackShiftU, stackShiftV) * (parallax * sideGain);
+        }
+
+        float2 uv = layerTc;
+        if (rotMode == 1)
+            uv = float2(1.0 - layerTc.y, layerTc.x);
+        else if (rotMode == 2)
+            uv = float2(layerTc.y, 1.0 - layerTc.x);
+        float2 aspectUV = float2(uv.x * aspect, uv.y);
 
         float visMask = 1.0;
         if (depthOcclude)
@@ -287,7 +300,12 @@ float4 PS_LumiaParticles(float4 vpos : SV_Position, float2 texcoord : TEXCOORD) 
 
         // Compute realistic per-layer Optical Circle of Confusion (CoC) blur radius!
         float coc = 0.0;
-        if (syncDof)
+        if (isOpticalStack && syncDof)
+        {
+            // Multi-frame Optical Stack accumulates true physical bokeh via per-layer aperture parallax
+            coc = 0.0;
+        }
+        else if (syncDof)
         {
             // Thin-lens CoC proportional to |layerDepth - focusDepth| / layerDepth
             float relDiff = abs(layerDepth - focusDepth) / max(layerDepth + 0.001, 0.002);

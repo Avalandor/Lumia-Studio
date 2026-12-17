@@ -227,7 +227,7 @@ static void UpdateParticlesChannel(effect_runtime *runtime, uint32_t frameTick)
     if (pActive != 1)
         return;
 
-    int32_t flags = SafeInt(snap.modesInt[1], 0, 15);
+    int32_t flags = (snap.modesInt[1] & 47); // bits 0..3 + bit 5 (IsOpticalStack); bit 4 reserved for HasParticleGpuTex
     if (HasParticleGpuTexture())
         flags |= 16; // bit 4 = HasParticleGpuTex
 
@@ -255,10 +255,10 @@ static void UpdateParticlesChannel(effect_runtime *runtime, uint32_t frameTick)
         SafeFloat(snap.optics0[0], 0.0002f, 0.95f, 0.003f),
         SafeFloat(snap.optics0[1], 0.0f, 3.0f, 1.0f),
         SafeFloat(snap.optics0[2], 0.0f, 1.0f, 0.65f),
-        0.0f);
+        SafeFloat(snap.optics0[3], -0.5f, 0.5f, 0.0f));
     SetInt4(runtime, g_pu.modesInt,
         SafeInt(snap.modesInt[0], 0, 5),
         flags,
         SafeInt(snap.modesInt[2], 0, 2),
-        0);
+        SafeInt(snap.modesInt[3], -50000, 50000));
 }

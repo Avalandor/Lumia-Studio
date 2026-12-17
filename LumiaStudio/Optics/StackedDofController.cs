@@ -78,6 +78,12 @@ public sealed unsafe class StackedDofController : IDisposable
     private float _pointAx, _pointAy;
     private nint _pointCam;
     private long _notPerspectiveCount;
+    private volatile float _currentStackShiftU;
+    private volatile float _currentStackShiftV;
+
+    public float CurrentStackShiftU => _currentStackShiftU;
+    public float CurrentStackShiftV => _currentStackShiftV;
+    public bool IsStackingOrHolding => Phase is OpticalStackPhase.WarmUp or OpticalStackPhase.Run or OpticalStackPhase.Tail or OpticalStackPhase.Hold;
 
     // Main-thread state machine
     public OpticalStackPhase Phase { get; private set; } = OpticalStackPhase.Idle;
@@ -123,6 +129,8 @@ public sealed unsafe class StackedDofController : IDisposable
         _takeRequested = false;
         _resizeRestackCountdown = 0;
         _activePlan = null;
+        _currentStackShiftU = 0f;
+        _currentStackShiftV = 0f;
         Phase = OpticalStackPhase.Idle;
         StatusMessage = reason;
     }
@@ -529,6 +537,8 @@ public sealed unsafe class StackedDofController : IDisposable
     private void Unshift(nint cam)
     {
         _havePoint = false;
+        _currentStackShiftU = 0f;
+        _currentStackShiftV = 0f;
         if (!_shiftHeld) return;
         if (cam == _shiftedRc)
         {
@@ -631,6 +641,10 @@ public sealed unsafe class StackedDofController : IDisposable
             ax = _pointAx;
             ay = _pointAy;
         }
+
+        float invF = 1f / MathF.Max(p.FocusMeters, 0.15f);
+        _currentStackShiftU = Math.Clamp(0.5f * ax * proj[0] * invF, -0.5f, 0.5f);
+        _currentStackShiftV = Math.Clamp(-0.5f * ay * proj[5] * invF, -0.5f, 0.5f);
 
         ApertureSampler.ShiftProjection(proj, ax, ay, p.FocusMeters);
         if (ApertureSampler.IsShiftablePerspective(proj2))

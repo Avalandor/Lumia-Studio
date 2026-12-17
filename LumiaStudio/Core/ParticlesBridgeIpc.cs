@@ -71,7 +71,11 @@ public sealed unsafe class ParticlesBridgeIpc : BridgeChannelBase<HPBBridgeDataV
         int rotMode,
         float focusDepth,
         float dofCocScale,
-        uint requestEnableSeq)
+        uint requestEnableSeq,
+        float stackShiftU = 0f,
+        float stackShiftV = 0f,
+        bool isOpticalStack = false,
+        float? timeOverrideSec = null)
     {
         if (!IsReady)
             return;
@@ -88,7 +92,7 @@ public sealed unsafe class ParticlesBridgeIpc : BridgeChannelBase<HPBBridgeDataV
 
         data.Params1[0] = Math.Clamp(s.Opacity, 0f, 1f);
         data.Params1[1] = Math.Clamp(s.Glow, 0f, 2.5f);
-        data.Params1[2] = s.GetEffectiveTimeSec();
+        data.Params1[2] = timeOverrideSec ?? s.GetEffectiveTimeSec();
         data.Params1[3] = Math.Clamp(s.SeedOffset, -100f, 100f);
 
         data.Depth0[0] = Math.Clamp(s.DepthNear, 0.0002f, 0.5f);
@@ -104,16 +108,17 @@ public sealed unsafe class ParticlesBridgeIpc : BridgeChannelBase<HPBBridgeDataV
         data.Optics0[0] = Math.Clamp(focusDepth, 0.0002f, 0.95f);
         data.Optics0[1] = Math.Clamp(dofCocScale, 0f, 3f);
         data.Optics0[2] = Math.Clamp(s.BackgroundBokeh, 0f, 1f);
-        data.Optics0[3] = 0f;
+        data.Optics0[3] = Math.Clamp(stackShiftU, -0.5f, 0.5f);
 
         int flags = (s.AdditiveBlend ? 1 : 0)
                   | (s.DepthOcclude ? 2 : 0)
                   | (s.UsePngSprite ? 4 : 0)
-                  | (s.SyncWithOpticsDof ? 8 : 0);
+                  | (s.SyncWithOpticsDof ? 8 : 0)
+                  | (isOpticalStack ? 32 : 0);
         data.ModesInt[0] = Math.Clamp(s.ParticleType, 0, 5);
         data.ModesInt[1] = flags;
         data.ModesInt[2] = Math.Clamp(rotMode, 0, 2);
-        data.ModesInt[3] = 0;
+        data.ModesInt[3] = Math.Clamp((int)MathF.Round(Math.Clamp(stackShiftV, -0.5f, 0.5f) * 100000f), -50000, 50000);
 
         string path = s.SelectedSpritePath ?? string.Empty;
         int copyLen = Math.Min(path.Length, 259);

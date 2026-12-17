@@ -168,12 +168,12 @@ public static class ViewfinderRenderer
 
             c.DrawText(s.CameraLabel, pad, ty, fs, white, true, 0, 1, true);
             float pillX = pad + MathF.Max(140f, s.CameraLabel.Length * 11.2f) * sc;
-            DrawBadge(c, pillX, ty, 44f * sc, 24f * sc, s.SensorFormat, white, Argb(255, 255, 255, 0.14f * op), 12f * sc, sc);
-            DrawBadge(c, pillX + 52f * sc, ty, 46f * sc, 24f * sc, "RAW", white, Argb(255, 255, 255, 0.14f * op), 12f * sc, sc);
-            DrawBadge(c, pillX + 106f * sc, ty, 52f * sc, 24f * sc, s.FocusModeLabel, green, Argb(72, 232, 136, 0.14f * op), 12f * sc, sc);
+            DrawBadge(c, pillX, ty, 48f * sc, 26f * sc, s.SensorFormat, white, Argb(255, 255, 255, 0.14f * op), 14.5f * sc, sc);
+            DrawBadge(c, pillX + 56f * sc, ty, 50f * sc, 26f * sc, "RAW", white, Argb(255, 255, 255, 0.14f * op), 14.5f * sc, sc);
+            DrawBadge(c, pillX + 114f * sc, ty, 58f * sc, 26f * sc, s.FocusModeLabel, green, Argb(72, 232, 136, 0.14f * op), 14.5f * sc, sc);
 
             DrawBatteryIcon(c, w - pad - 38f * sc, ty, 34f * sc, 16f * sc, 0.92f, white, green, sc);
-            c.DrawText("92%", w - pad - 48f * sc, ty, 14f * sc, whiteSoft, false, 2, 1, true);
+            c.DrawText("92%", w - pad - 48f * sc, ty, 15.5f * sc, whiteSoft, false, 2, 1, true);
 
             float by = h - barH * 0.5f;
             c.FillRect(0, h - barH, w, barH, barBg);
@@ -185,19 +185,22 @@ public static class ViewfinderRenderer
             string wbStr = $"{s.Kelvin}K";
             string evStr = $"{(s.ExposureEv >= 0 ? "+" : "")}{s.ExposureEv:0.1} EV";
 
+            bool isPortraitFrame = h > w;
             float colSpan = w - pad * 2f;
-            c.DrawText(shutter, pad, by, 18.5f * sc, white, true, 0, 1, true);
-            c.DrawText(fStr, pad + colSpan * 0.13f, by, 18.5f * sc, white, true, 0, 1, true);
-            c.DrawText(mmStr, pad + colSpan * 0.25f, by, 18.5f * sc, amber, true, 0, 1, true);
+            float primaryFs = (isPortraitFrame ? 17.5f : 18.5f) * sc;
+            float secondaryFs = (isPortraitFrame ? 15.5f : 16.5f) * sc;
+            c.DrawText(shutter, pad, by, primaryFs, white, true, 0, 1, true);
+            c.DrawText(fStr, pad + colSpan * 0.13f, by, primaryFs, white, true, 0, 1, true);
+            c.DrawText(mmStr, pad + colSpan * 0.25f, by, primaryFs, amber, true, 0, 1, true);
 
-            DrawEvScale(c, w * 0.5f, by, 160f * sc, s.ExposureEv, white, amber, sc);
+            DrawEvScale(c, w * 0.5f, by, (isPortraitFrame ? 96f : 160f) * sc, s.ExposureEv, white, amber, sc);
 
             int iso = EstimateIso(s.FNumber, s.ExposureEv);
-            c.DrawText($"ISO {iso}", pad + colSpan * 0.72f, by, 16f * sc, white, false, 0, 1, true);
-            c.DrawText(wbStr, pad + colSpan * 0.84f, by, 16f * sc, white, false, 0, 1, true);
-            c.DrawText(distStr, w - pad, by, 16f * sc, whiteSoft, false, 2, 1, true);
+            c.DrawText($"ISO {iso}", pad + colSpan * (isPortraitFrame ? 0.67f : 0.72f), by, secondaryFs, white, false, 0, 1, true);
+            c.DrawText(wbStr, pad + colSpan * (isPortraitFrame ? 0.82f : 0.84f), by, secondaryFs, white, false, 0, 1, true);
+            c.DrawText(distStr, w - pad, by, secondaryFs, whiteSoft, false, 2, 1, true);
             if (MathF.Abs(s.ExposureEv) > 0.04f)
-                c.DrawText(evStr, w * 0.5f, by - 20f * sc, 11.5f * sc, amber, true, 1, 2, true);
+                c.DrawText(evStr, w * 0.5f, by - 20f * sc, 13f * sc, amber, true, 1, 2, true);
         }
 
         if (s.ShowDateStamp)
@@ -252,8 +255,8 @@ public static class ViewfinderRenderer
             float ly = h - marginY * 0.48f;
             string shutter = EstimateShutterSpeed(s.FNumber, s.ExposureEv);
             string readout = $"{shutter}    {FormatFNumber(s.FNumber)}    {MathF.Round(s.FocalLengthMm):0}mm    {s.FocusMeters:0.0}m";
-            c.DrawText(readout, w * 0.5f, ly, 18f * sc, ledRed, true, 1, 1, true);
-            c.DrawText(s.CameraLabel.ToUpperInvariant(), marginX + fw, marginY - 12f * sc, 13.5f * sc, brightline, false, 2, 2, true);
+            c.DrawText(readout, w * 0.5f, ly, 18.5f * sc, ledRed, true, 1, 1, true);
+            c.DrawText(s.CameraLabel.ToUpperInvariant(), marginX + fw, marginY - 12f * sc, 15.5f * sc, brightline, false, 2, 2, true);
         }
 
         if (s.ShowDateStamp)
@@ -328,15 +331,20 @@ public static class ViewfinderRenderer
             }
 
             c.FillCircle(pad + 7f * sc, topY, 6.5f * sc, recRed);
-            c.DrawText("REC", pad + 20f * sc, topY, 16.5f * sc, recRed, true, 0, 1, true);
-            c.DrawText(s.TimecodeText, pad + 72f * sc, topY, 16.5f * sc, white, true, 0, 1, true);
-            c.DrawText(s.CameraLabel.ToUpperInvariant(), cx, topY, 14.5f * sc, whiteSoft, true, 1, 1, true);
-            c.DrawText("4K DCI  23.976p", w - pad - 54f * sc, topY, 14.5f * sc, white, false, 2, 1, true);
+            c.DrawText("REC", pad + 20f * sc, topY, 17f * sc, recRed, true, 0, 1, true);
+            c.DrawText(s.TimecodeText, pad + 74f * sc, topY, 17f * sc, white, true, 0, 1, true);
+            if (w >= 760f * sc)
+                c.DrawText(s.CameraLabel.ToUpperInvariant(), cx, topY, 15.5f * sc, whiteSoft, true, 1, 1, true);
+            string resTag = FormatCinemaResolutionLabel(w, h);
+            c.DrawText($"{resTag}  23.976p", w - pad - 54f * sc, topY, 15.5f * sc, white, false, 2, 1, true);
             DrawBatteryIcon(c, w - pad - 38f * sc, topY, 34f * sc, 16f * sc, 0.88f, white, Argb(72, 232, 136, 0.92f * op), sc);
 
             string tStop = $"T{s.FNumber:0.1}";
-            string bottomInfo = $"EI 800    180.0°    {tStop}    {MathF.Round(s.FocalLengthMm):0}mm    {s.Kelvin}K    DIST {s.FocusMeters:0.0}m";
-            c.DrawText(bottomInfo, cx, botY, 16.5f * sc, white, true, 1, 1, true);
+            int ei = EstimateIso(s.FNumber, s.ExposureEv);
+            string bottomInfo = w >= 720f * sc
+                ? $"EI {ei}    180.0°    {tStop}    {MathF.Round(s.FocalLengthMm):0}mm    {s.Kelvin}K    DIST {s.FocusMeters:0.0}m"
+                : $"EI {ei}   {tStop}   {MathF.Round(s.FocalLengthMm):0}mm   {s.Kelvin}K   {s.FocusMeters:0.0}m";
+            c.DrawText(bottomInfo, cx, botY, 17f * sc, white, true, 1, 1, true);
         }
 
         if (s.ShowDateStamp)
@@ -385,8 +393,8 @@ public static class ViewfinderRenderer
             float by = h - pad - 20f * sc;
             string shutter = EstimateShutterSpeed(s.FNumber, s.ExposureEv);
             int filmIso = EstimateIso(s.FNumber, s.ExposureEv, film35mm: true);
-            c.DrawText($"{shutter}   {FormatFNumber(s.FNumber)}   {MathF.Round(s.FocalLengthMm):0}mm   ISO {filmIso}", pad + 18f * sc, by, 17f * sc, filmAmber, true, 0, 2, true);
-            c.DrawText("EXP 24", w - pad - 18f * sc, pad + 26f * sc, 14.5f * sc, warmWhite, false, 2, 0, true);
+            c.DrawText($"{shutter}   {FormatFNumber(s.FNumber)}   {MathF.Round(s.FocalLengthMm):0}mm   ISO {filmIso}", pad + 18f * sc, by, 18f * sc, filmAmber, true, 0, 2, true);
+            c.DrawText("EXP 24", w - pad - 18f * sc, pad + 26f * sc, 16.5f * sc, warmWhite, false, 2, 0, true);
         }
 
         if (s.ShowDateStamp)
@@ -425,13 +433,14 @@ public static class ViewfinderRenderer
 
             if (s.ShowTelemetry)
             {
+                string arLabel = FormatAspectRatioLabel(w, h);
                 c.FillRect(0, 0, w, topBarH, barBg);
                 float ty = topBarH * 0.56f;
-                DrawIosFlashIcon(c, w * 0.12f, ty, 12f * sc, white, sc);
-                DrawIosLivePhotoIcon(c, w * 0.30f, ty, 11f * sc, iosYellow, sc);
-                DrawBadge(c, w * 0.50f, ty, 52f * sc, 24f * sc, "RAW", white, Argb(255, 255, 255, 0.16f * op), 12f * sc, sc);
-                c.DrawText(FormatFNumber(s.FNumber).ToLowerInvariant(), w * 0.70f, ty, 14f * sc, white, true, 1, 1, false);
-                c.DrawText("4:3", w * 0.88f, ty, 14f * sc, whiteSoft, true, 1, 1, false);
+                DrawIosFlashIcon(c, w * 0.11f, ty, 13f * sc, white, sc);
+                DrawIosLivePhotoIcon(c, w * 0.28f, ty, 12f * sc, iosYellow, sc);
+                DrawBadge(c, w * 0.49f, ty, 58f * sc, 28f * sc, "RAW", white, Argb(255, 255, 255, 0.16f * op), 15.5f * sc, sc);
+                c.DrawText(FormatFNumber(s.FNumber).ToLowerInvariant(), w * 0.70f, ty, 18.5f * sc, white, true, 1, 1, false);
+                c.DrawText(arLabel, w * 0.88f, ty, 18.5f * sc, whiteSoft, true, 1, 1, false);
 
                 float zoomY = viewY + viewH - 34f * sc;
                 DrawIosZoomPills(c, w * 0.5f, zoomY, zoomLabels, activeZoomIdx, pillBg, white, iosYellow, sc, true);
@@ -439,9 +448,9 @@ public static class ViewfinderRenderer
                 c.FillRect(0, h - botBarH, w, botBarH, barBg);
 
                 float modeY = h - botBarH + 34f * sc;
-                c.DrawText("VIDEO", w * 0.27f, modeY, 13.5f * sc, whiteSoft, true, 1, 1, false);
-                c.DrawText("PHOTO", w * 0.50f, modeY, 14.5f * sc, isPortraitMode ? whiteSoft : iosYellow, true, 1, 1, false);
-                c.DrawText("PORTRAIT", w * 0.75f, modeY, 13.5f * sc, isPortraitMode ? iosYellow : whiteSoft, true, 1, 1, false);
+                c.DrawText("VIDEO", w * 0.22f, modeY, 17.5f * sc, whiteSoft, true, 1, 1, false);
+                c.DrawText("PHOTO", w * 0.50f, modeY, 19.0f * sc, isPortraitMode ? whiteSoft : iosYellow, true, 1, 1, false);
+                c.DrawText("PORTRAIT", w * 0.78f, modeY, 17.5f * sc, isPortraitMode ? iosYellow : whiteSoft, true, 1, 1, false);
 
                 float shutterY = h - botBarH + 114f * sc;
                 DrawPhoneShutterButton(c, w * 0.5f, shutterY, 36f * sc, white, false, sc);
@@ -452,8 +461,8 @@ public static class ViewfinderRenderer
         }
         else
         {
-            float leftBarW = s.ShowTelemetry ? 74f * sc : 0f;
-            float rightBarW = s.ShowTelemetry ? 168f * sc : 0f;
+            float leftBarW = s.ShowTelemetry ? 82f * sc : 0f;
+            float rightBarW = s.ShowTelemetry ? 186f * sc : 0f;
             viewX = leftBarW;
             viewY = 0f;
             viewW = MathF.Max(64f, w - leftBarW - rightBarW);
@@ -464,22 +473,24 @@ public static class ViewfinderRenderer
 
             if (s.ShowTelemetry)
             {
+                string arLabel = FormatAspectRatioLabel(w, h);
                 c.FillRect(0, 0, leftBarW, h, barBg);
                 float lx = leftBarW * 0.5f;
-                DrawIosFlashIcon(c, lx, h * 0.18f, 12f * sc, white, sc);
-                DrawIosLivePhotoIcon(c, lx, h * 0.38f, 11f * sc, iosYellow, sc);
-                DrawBadge(c, lx, h * 0.60f, 48f * sc, 24f * sc, "RAW", white, Argb(255, 255, 255, 0.16f * op), 11.5f * sc, sc);
-                c.DrawText(FormatFNumber(s.FNumber).ToLowerInvariant(), lx, h * 0.80f, 13.5f * sc, white, true, 1, 1, false);
+                DrawIosFlashIcon(c, lx, h * 0.16f, 13f * sc, white, sc);
+                DrawIosLivePhotoIcon(c, lx, h * 0.35f, 12f * sc, iosYellow, sc);
+                DrawBadge(c, lx, h * 0.54f, 54f * sc, 28f * sc, "RAW", white, Argb(255, 255, 255, 0.16f * op), 14.5f * sc, sc);
+                c.DrawText(FormatFNumber(s.FNumber).ToLowerInvariant(), lx, h * 0.72f, 17f * sc, white, true, 1, 1, false);
+                c.DrawText(arLabel, lx, h * 0.87f, 16.5f * sc, whiteSoft, true, 1, 1, false);
 
                 DrawIosZoomPills(c, viewX + viewW - 36f * sc, h * 0.5f, zoomLabels, activeZoomIdx, pillBg, white, iosYellow, sc, false);
 
                 c.FillRect(w - rightBarW, 0, rightBarW, h, barBg);
-                float modeX = w - rightBarW + 34f * sc;
-                c.DrawText("VIDEO", modeX, h * 0.34f, 12.5f * sc, whiteSoft, true, 1, 1, false);
-                c.DrawText("PHOTO", modeX, h * 0.50f, 13.5f * sc, isPortraitMode ? whiteSoft : iosYellow, true, 1, 1, false);
-                c.DrawText("PORTRAIT", modeX, h * 0.66f, 12.5f * sc, isPortraitMode ? iosYellow : whiteSoft, true, 1, 1, false);
+                float modeX = w - rightBarW + 44f * sc;
+                c.DrawText("VIDEO", modeX, h * 0.34f, 15.5f * sc, whiteSoft, true, 1, 1, false);
+                c.DrawText("PHOTO", modeX, h * 0.50f, 17.0f * sc, isPortraitMode ? whiteSoft : iosYellow, true, 1, 1, false);
+                c.DrawText("PORTRAIT", modeX, h * 0.66f, 15.5f * sc, isPortraitMode ? iosYellow : whiteSoft, true, 1, 1, false);
 
-                float shutterX = w - rightBarW + 110f * sc;
+                float shutterX = w - rightBarW + 124f * sc;
                 DrawPhoneShutterButton(c, shutterX, h * 0.5f, 36f * sc, white, false, sc);
                 c.FillRect(shutterX - 21f * sc, h * 0.20f - 21f * sc, 42f * sc, 42f * sc, Argb(38, 40, 46, 0.85f * op), 8f * sc);
                 c.DrawRect(shutterX - 21f * sc, h * 0.20f - 21f * sc, 42f * sc, 42f * sc, whiteSoft, 1.4f * sc, 8f * sc);
@@ -533,8 +544,8 @@ public static class ViewfinderRenderer
 
         if (portrait)
         {
-            float topBarH = s.ShowTelemetry ? 84f * sc : 0f;
-            float botBarH = s.ShowTelemetry ? 228f * sc : 0f;
+            float topBarH = s.ShowTelemetry ? 88f * sc : 0f;
+            float botBarH = s.ShowTelemetry ? 236f * sc : 0f;
             viewX = 0f;
             viewY = topBarH;
             viewW = w;
@@ -547,34 +558,34 @@ public static class ViewfinderRenderer
             {
                 c.FillRect(0, 0, w, topBarH, barBg);
                 float ty = topBarH * 0.55f;
-                DrawBadge(c, 52f * sc, ty, 52f * sc, 24f * sc, "PRO", proAmber, Argb(255, 196, 64, 0.16f * op), 12.5f * sc, sc);
-                DrawBadge(c, 114f * sc, ty, 52f * sc, 24f * sc, "RAW", white, Argb(255, 255, 255, 0.14f * op), 12f * sc, sc);
-                DrawBadge(c, 178f * sc, ty, 58f * sc, 24f * sc, "50MP", white, Argb(255, 255, 255, 0.14f * op), 12f * sc, sc);
-                c.DrawText($"{MathF.Round(s.FocalLengthMm):0}mm  {FormatFNumber(s.FNumber)}", w - 26f * sc, ty, 14f * sc, whiteSoft, true, 2, 1, true);
+                DrawBadge(c, 54f * sc, ty, 58f * sc, 28f * sc, "PRO", proAmber, Argb(255, 196, 64, 0.16f * op), 15f * sc, sc);
+                DrawBadge(c, 122f * sc, ty, 58f * sc, 28f * sc, "RAW", white, Argb(255, 255, 255, 0.14f * op), 15f * sc, sc);
+                DrawBadge(c, 194f * sc, ty, 66f * sc, 28f * sc, "50MP", white, Argb(255, 255, 255, 0.14f * op), 15f * sc, sc);
+                c.DrawText($"{MathF.Round(s.FocalLengthMm):0}mm  {FormatFNumber(s.FNumber)}", w - 26f * sc, ty, 17.5f * sc, whiteSoft, true, 2, 1, true);
 
-                float zoomY = viewY + viewH - 32f * sc;
+                float zoomY = viewY + viewH - 36f * sc;
                 DrawIosZoomPills(c, w * 0.5f, zoomY, zoomLabels, activeZoomIdx, pillBg, white, proAmber, sc, true);
 
                 c.FillRect(0, h - botBarH, w, botBarH, barBg);
 
-                float paramY = h - botBarH + 34f * sc;
+                float paramY = h - botBarH + 36f * sc;
                 string shutter = EstimateShutterSpeed(s.FNumber, s.ExposureEv);
                 string evVal = $"{(s.ExposureEv >= 0 ? "+" : "")}{s.ExposureEv:0.1}";
                 string isoVal = EstimateIso(s.FNumber, s.ExposureEv).ToString(CultureInfo.InvariantCulture);
-                DrawAndroidParamCell(c, w * 0.12f, paramY, "ISO", isoVal, whiteSoft, white, sc);
-                DrawAndroidParamCell(c, w * 0.31f, paramY, "SPEED", shutter, whiteSoft, white, sc);
+                DrawAndroidParamCell(c, w * 0.11f, paramY, "ISO", isoVal, whiteSoft, white, sc);
+                DrawAndroidParamCell(c, w * 0.30f, paramY, "SPEED", shutter, whiteSoft, white, sc);
                 DrawAndroidParamCell(c, w * 0.50f, paramY, "EV", evVal, whiteSoft, proAmber, sc);
-                DrawAndroidParamCell(c, w * 0.69f, paramY, "FOCUS", $"{s.FocusMeters:0.0}m", whiteSoft, accent, sc);
-                DrawAndroidParamCell(c, w * 0.88f, paramY, "WB", $"{s.Kelvin}K", whiteSoft, white, sc);
+                DrawAndroidParamCell(c, w * 0.70f, paramY, "FOCUS", $"{s.FocusMeters:0.0}m", whiteSoft, accent, sc);
+                DrawAndroidParamCell(c, w * 0.89f, paramY, "WB", $"{s.Kelvin}K", whiteSoft, white, sc);
 
-                float modeY = h - botBarH + 84f * sc;
-                c.DrawText("PORTRAIT", w * 0.22f, modeY, 13f * sc, whiteSoft, true, 1, 1, false);
-                c.DrawText("PHOTO", w * 0.42f, modeY, 13f * sc, whiteSoft, true, 1, 1, false);
-                c.DrawText("PRO", w * 0.60f, modeY, 14f * sc, proAmber, true, 1, 1, false);
-                c.FillRect(w * 0.60f - 16f * sc, modeY + 12f * sc, 32f * sc, 2.5f * sc, proAmber, 1.2f * sc);
-                c.DrawText("VIDEO", w * 0.78f, modeY, 13f * sc, whiteSoft, true, 1, 1, false);
+                float modeY = h - botBarH + 92f * sc;
+                c.DrawText("PORTRAIT", w * 0.18f, modeY, 16.5f * sc, whiteSoft, true, 1, 1, false);
+                c.DrawText("PHOTO", w * 0.42f, modeY, 16.5f * sc, whiteSoft, true, 1, 1, false);
+                c.DrawText("PRO", w * 0.61f, modeY, 18f * sc, proAmber, true, 1, 1, false);
+                c.FillRect(w * 0.61f - 18f * sc, modeY + 14f * sc, 36f * sc, 2.8f * sc, proAmber, 1.4f * sc);
+                c.DrawText("VIDEO", w * 0.82f, modeY, 16.5f * sc, whiteSoft, true, 1, 1, false);
 
-                float shutterY = h - botBarH + 158f * sc;
+                float shutterY = h - botBarH + 166f * sc;
                 DrawPhoneShutterButton(c, w * 0.5f, shutterY, 35f * sc, white, true, sc);
                 c.FillCircle(w * 0.17f, shutterY, 22f * sc, Argb(36, 40, 48, 0.85f * op));
                 c.DrawCircle(w * 0.17f, shutterY, 22f * sc, whiteSoft, 1.5f * sc);
@@ -583,8 +594,8 @@ public static class ViewfinderRenderer
         }
         else
         {
-            float botStripH = s.ShowTelemetry ? 64f * sc : 0f;
-            float rightBarW = s.ShowTelemetry ? 156f * sc : 0f;
+            float botStripH = s.ShowTelemetry ? 70f * sc : 0f;
+            float rightBarW = s.ShowTelemetry ? 174f * sc : 0f;
             viewX = 0f;
             viewY = 0f;
             viewW = MathF.Max(64f, w - rightBarW);
@@ -595,10 +606,10 @@ public static class ViewfinderRenderer
 
             if (s.ShowTelemetry)
             {
-                float ty = 30f * sc;
-                DrawBadge(c, 50f * sc, ty, 52f * sc, 24f * sc, "PRO", proAmber, pillBg, 12.5f * sc, sc);
-                DrawBadge(c, 110f * sc, ty, 50f * sc, 24f * sc, "RAW", white, pillBg, 12f * sc, sc);
-                DrawBadge(c, 174f * sc, ty, 56f * sc, 24f * sc, "50MP", white, pillBg, 12f * sc, sc);
+                float ty = 32f * sc;
+                DrawBadge(c, 54f * sc, ty, 58f * sc, 28f * sc, "PRO", proAmber, pillBg, 15f * sc, sc);
+                DrawBadge(c, 120f * sc, ty, 56f * sc, 28f * sc, "RAW", white, pillBg, 15f * sc, sc);
+                DrawBadge(c, 190f * sc, ty, 64f * sc, 28f * sc, "50MP", white, pillBg, 15f * sc, sc);
 
                 c.FillRect(0, h - botStripH, viewW, botStripH, barBg);
                 float py = h - botStripH * 0.5f;
@@ -611,15 +622,15 @@ public static class ViewfinderRenderer
                 DrawAndroidParamCell(c, viewW * 0.66f, py, "EV", evVal, whiteSoft, proAmber, sc);
                 DrawAndroidParamCell(c, viewW * 0.84f, py, "WB", $"{s.Kelvin}K", whiteSoft, accent, sc);
 
-                DrawIosZoomPills(c, viewW - 36f * sc, viewH * 0.5f, zoomLabels, activeZoomIdx, pillBg, white, proAmber, sc, false);
+                DrawIosZoomPills(c, viewW - 38f * sc, viewH * 0.5f, zoomLabels, activeZoomIdx, pillBg, white, proAmber, sc, false);
 
                 c.FillRect(w - rightBarW, 0, rightBarW, h, barBg);
-                float modeX = w - rightBarW + 30f * sc;
-                c.DrawText("PHOTO", modeX, h * 0.34f, 12.5f * sc, whiteSoft, true, 1, 1, false);
-                c.DrawText("PRO", modeX, h * 0.50f, 13.5f * sc, proAmber, true, 1, 1, false);
-                c.DrawText("VIDEO", modeX, h * 0.66f, 12.5f * sc, whiteSoft, true, 1, 1, false);
+                float modeX = w - rightBarW + 38f * sc;
+                c.DrawText("PHOTO", modeX, h * 0.34f, 15f * sc, whiteSoft, true, 1, 1, false);
+                c.DrawText("PRO", modeX, h * 0.50f, 16.5f * sc, proAmber, true, 1, 1, false);
+                c.DrawText("VIDEO", modeX, h * 0.66f, 15f * sc, whiteSoft, true, 1, 1, false);
 
-                float shutterX = w - rightBarW + 102f * sc;
+                float shutterX = w - rightBarW + 114f * sc;
                 DrawPhoneShutterButton(c, shutterX, h * 0.5f, 35f * sc, white, true, sc);
                 c.FillCircle(shutterX, h * 0.20f, 21f * sc, Argb(36, 40, 48, 0.85f * op));
                 c.DrawCircle(shutterX, h * 0.20f, 21f * sc, whiteSoft, 1.5f * sc);
@@ -759,12 +770,14 @@ public static class ViewfinderRenderer
 
     private static void DrawIosZoomPills(IViewfinderCanvas c, float cx, float cy, string[] labels, int activeIdx, uint pillBg, uint white, uint accent, float sc, bool horizontal)
     {
-        float step = 42f * sc;
-        float total = step * labels.Length + 8f * sc;
+        float step = 48f * sc;
+        float pillH = 44f * sc;
+        float halfH = pillH * 0.5f;
+        float total = step * labels.Length + 10f * sc;
         if (horizontal)
-            c.FillRect(cx - total * 0.5f, cy - 20f * sc, total, 40f * sc, pillBg, 20f * sc);
+            c.FillRect(cx - total * 0.5f, cy - halfH, total, pillH, pillBg, halfH);
         else
-            c.FillRect(cx - 20f * sc, cy - total * 0.5f, 40f * sc, total, pillBg, 20f * sc);
+            c.FillRect(cx - halfH, cy - total * 0.5f, pillH, total, pillBg, halfH);
 
         for (int i = 0; i < labels.Length; i++)
         {
@@ -773,8 +786,8 @@ public static class ViewfinderRenderer
             float py = horizontal ? cy : cy + offset;
             bool isAct = i == activeIdx;
             if (isAct)
-                c.FillCircle(px, py, 16.5f * sc, Argb(0, 0, 0, 0.55f));
-            c.DrawText(labels[i], px, py, (isAct ? 13.5f : 12f) * sc, isAct ? accent : white, isAct, 1, 1, false);
+                c.FillCircle(px, py, 18.5f * sc, Argb(0, 0, 0, 0.55f));
+            c.DrawText(labels[i], px, py, (isAct ? 17.5f : 15.5f) * sc, isAct ? accent : white, isAct, 1, 1, false);
         }
     }
 
@@ -796,12 +809,57 @@ public static class ViewfinderRenderer
 
     private static void DrawAndroidParamCell(IViewfinderCanvas c, float cx, float cy, string label, string value, uint labelCol, uint valCol, float sc)
     {
-        c.DrawText(label, cx, cy - 11f * sc, 10.5f * sc, labelCol, true, 1, 1, false);
-        c.DrawText(value, cx, cy + 9f * sc, 14f * sc, valCol, true, 1, 1, true);
+        c.DrawText(label, cx, cy - 13f * sc, 13f * sc, labelCol, true, 1, 1, false);
+        c.DrawText(value, cx, cy + 11f * sc, 17.5f * sc, valCol, true, 1, 1, true);
+    }
+
+    private static string FormatCinemaResolutionLabel(float w, float h)
+    {
+        float longEdge = MathF.Max(w, h);
+        return longEdge switch
+        {
+            >= 7000f => "8K DCI",
+            >= 3600f => "4K DCI",
+            >= 2400f => "2K QHD",
+            _ => "FHD 1080p",
+        };
     }
 
     private static string FormatFNumber(float f)
         => $"F{f.ToString("0.0", CultureInfo.InvariantCulture)}";
+
+    private static string FormatAspectRatioLabel(float w, float h)
+    {
+        float ar = w / MathF.Max(h, 1f);
+        if (MathF.Abs(ar - 1f) < 0.04f)
+            return "1:1";
+
+        if (w >= h)
+        {
+            return ar switch
+            {
+                >= 2.20f => "21:9",
+                >= 1.70f => "16:9",
+                >= 1.56f => "16:10",
+                >= 1.42f => "3:2",
+                >= 1.28f => "4:3",
+                >= 1.18f => "5:4",
+                _ => $"{ar.ToString("0.0", CultureInfo.InvariantCulture)}:1",
+            };
+        }
+
+        float inv = h / MathF.Max(w, 1f);
+        return inv switch
+        {
+            >= 2.20f => "9:21",
+            >= 1.70f => "9:16",
+            >= 1.56f => "10:16",
+            >= 1.42f => "2:3",
+            >= 1.28f => "3:4",
+            >= 1.18f => "4:5",
+            _ => $"1:{inv.ToString("0.0", CultureInfo.InvariantCulture)}",
+        };
+    }
 
     private static string EstimateShutterSpeed(float fNumber, float ev)
     {

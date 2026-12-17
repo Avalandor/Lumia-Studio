@@ -898,6 +898,17 @@ public sealed partial class Plugin
 
         if (ImGui.BeginChild("HubPatchNotesChild", Vector2.Zero, true))
         {
+            ImGui.TextColored(verCol, "v1.1.1 - Optical Stack Particle Bokeh, Viewfinder Polish & Auto-Crop Safety");
+            ImGui.Spacing();
+
+            DrawWrappedBullet("Particles + Optical Stack Bokeh: Snowflakes, sakura petals, and custom particles now blur smoothly along with your background and foreground during Optical Stack captures, while particles near your character stay crisp and sharp. Particle motion also pauses automatically while stacking so you get silky bokeh with zero motion streaks.");
+            DrawWrappedBullet("Cleaner, Easier-to-Read Camera Viewfinders: The iPhone Viewfinder now displays your real aspect ratio (16:9, 9:16, 4:5, 1:1, etc.) instead of a fixed 4:3 label, with larger, cleaner text and zoom pills. Android Pro, Cinema (with live resolution & Auto-ISO readout), Mirrorless, Rangefinder, and Retro 35mm also received readability and portrait-layout polish.");
+            DrawWrappedBullet("Safer Manual Photo Rotation with Auto-Crop: Rotating a screenshot manually in Windows Photos or File Explorer while Vertical Mode is active will no longer trigger a second rotation or overwrite your finished Cropped / Viewfinder photo sideways.");
+
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
+
             ImGui.TextColored(verCol, "v1.1.0 - Stage & Framing, Multi-Layer Stickers & Studio Polish");
             ImGui.Spacing();
 
