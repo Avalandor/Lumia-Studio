@@ -553,6 +553,23 @@ public static partial class StudioIconButtons
         return clicked;
     }
 
+    public static bool DrawSpawnSphereLightButton(string id, bool enabled, Vector2 size, string tooltip)
+    {
+        bool clicked = DrawToolButtonBase(id, size, false, enabled, false, new(0.38f, 0.86f, 1.00f, 1f), tooltip, out var c, out uint col, out _);
+        var dl = ImGui.GetWindowDrawList();
+        var orbCenter = c + new Vector2(-1.5f, 0.5f);
+        // Opsi 1: Glowing outer halo + translucent 3D neon orb + bright specular highlight
+        uint haloCol = (col & 0x00FFFFFFu) | 0x55000000u;
+        uint fillCol = (col & 0x00FFFFFFu) | 0x38000000u;
+        uint specCol = enabled ? 0xF2FFFFFFu : ((col & 0x00FFFFFFu) | 0x88000000u);
+        dl.AddCircle(orbCenter, 6.8f, haloCol, 24, 1.15f);
+        dl.AddCircleFilled(orbCenter, 4.7f, fillCol, 24);
+        dl.AddCircle(orbCenter, 4.7f, col, 24, 1.45f);
+        dl.AddCircleFilled(orbCenter + new Vector2(-1.4f, -1.4f), 1.35f, specCol, 12);
+        DrawMiniPlus(dl, c + new Vector2(7.0f, -5.5f), col);
+        return clicked;
+    }
+
     // 3D Gizmo Operation Button: 0 = Move (Translate), 1 = Rotate, 2 = Scale
     public static bool DrawGizmoOpButton(string id, int opKind, bool active, Vector2 size, string tooltip)
     {

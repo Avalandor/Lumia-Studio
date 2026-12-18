@@ -88,6 +88,35 @@ public sealed class ColorGradingSnapshot
     public float CaEdgeFalloff { get; set; } = 0.20f;      // 0.0 = full-frame uniform, 0.2..1.0 = center safe-zone protection
     public float CaFringeSat { get; set; } = 1.0f;         // 0.5 .. 2.0 spectral fringe intensity
 
+    // Stage 10: Edge-Aware Anti-Aliasing (Luma + Depth) & Halo-Free Micro-Sharpening (CAS)
+    public int   AaMode { get; set; } = 0;                 // 0 = Off, 1 = Crisp (5-step Luma+Depth), 2 = Ultra (9-step Subpixel)
+    public float AaStrength { get; set; } = 0.85f;         // 0.0 .. 1.0 blend strength
+    public float AaThreshold { get; set; } = 0.06f;        // 0.02 .. 0.25 edge sensitivity (lower = catches finer hair/fabric)
+    public float AaSharpness { get; set; } = 0.25f;        // 0.0 .. 1.0 adaptive CAS detail recovery
+    [JsonIgnore]
+    public bool  AaDebugEdges { get; set; } = false;       // Live edge detection overlay (never saved)
+
+    // Stage 11: Organic Film Grain (35mm / Medium Format / Silver Halide)
+    public float GrainAmount { get; set; } = 0.0f;         // 0.0 .. 1.0 (0 = zero-cost OFF)
+    public float GrainSize { get; set; } = 1.35f;          // 0.5 .. 3.0 (resolution-independent crystal size)
+    public float GrainColor { get; set; } = 0.30f;         // 0.0 = Mono Silver, 0.3..1.0 = Color Dye-Cloud Chroma
+    public float GrainHighlightProtect { get; set; } = 0.65f; // 0.0 .. 1.0 (protects bright skies & pure blacks)
+    public bool  GrainAnimated { get; set; } = false;      // false = Static (Optical Stack safe), true = 24fps Cinema
+
+    // Stage 12: Cinematic Optical Finish — Black Pro-Mist Diffusion & Anamorphic Lens Streak
+    public float   ProMistStrength { get; set; } = 0.0f;   // 0.0 .. 1.0 (0 = zero-cost OFF)
+    public float   ProMistSpread { get; set; } = 1.0f;     // 0.25 .. 2.0 (tight 1/8 glass veil -> dreamy 1/2 glow)
+    public float   StreakStrength { get; set; } = 0.0f;    // 0.0 .. 1.5 (0 = zero-cost OFF)
+    public float   StreakLength { get; set; } = 1.0f;      // 0.2 .. 2.0 (horizontal flare span)
+    public float   StreakThreshold { get; set; } = 0.78f;  // 0.35 .. 1.25 (bright peak cutoff)
+    public Vector3 StreakTint { get; set; } = new(0.38f, 0.70f, 1.00f); // Classic Panavision Cinema Blue
+
+    // Stage 13: Procedural Analog Light Leaks & Crystal Prism
+    public int   LeakStyle { get; set; } = 0;              // 0 = Off, 1 = Warm Edge Burn, 2 = Golden Corner, 3 = Crystal Prism
+    public float LeakIntensity { get; set; } = 0.0f;       // 0.0 .. 1.0 (0 = zero-cost OFF)
+    public float LeakAngle { get; set; } = 0.0f;           // 0 .. 360 deg (rotates entry edge/corner)
+    public float LeakSpread { get; set; } = 0.55f;         // 0.15 .. 1.0 (reach & softness)
+
     public static readonly JsonSerializerSettings JsonSettings = new()
     {
         ObjectCreationHandling = ObjectCreationHandling.Replace,
@@ -356,5 +385,27 @@ public sealed class ColorState
         s.CaMode        = Math.Clamp(s.CaMode, 0, 2);
         s.CaEdgeFalloff = ClampF(s.CaEdgeFalloff, 0.0f, 1.0f, 0.20f);
         s.CaFringeSat   = ClampF(s.CaFringeSat, 0.5f, 2.0f, 1.0f);
+
+        s.AaMode        = Math.Clamp(s.AaMode, 0, 2);
+        s.AaStrength    = ClampF(s.AaStrength, 0.0f, 1.0f, 0.85f);
+        s.AaThreshold   = ClampF(s.AaThreshold, 0.02f, 0.25f, 0.06f);
+        s.AaSharpness   = ClampF(s.AaSharpness, 0.0f, 1.0f, 0.25f);
+
+        s.GrainAmount           = ClampF(s.GrainAmount, 0.0f, 1.0f, 0.0f);
+        s.GrainSize             = ClampF(s.GrainSize, 0.5f, 3.0f, 1.35f);
+        s.GrainColor            = ClampF(s.GrainColor, 0.0f, 1.0f, 0.30f);
+        s.GrainHighlightProtect = ClampF(s.GrainHighlightProtect, 0.0f, 1.0f, 0.65f);
+
+        s.ProMistStrength = ClampF(s.ProMistStrength, 0.0f, 1.0f, 0.0f);
+        s.ProMistSpread   = ClampF(s.ProMistSpread, 0.25f, 2.0f, 1.0f);
+        s.StreakStrength  = ClampF(s.StreakStrength, 0.0f, 1.5f, 0.0f);
+        s.StreakLength    = ClampF(s.StreakLength, 0.20f, 2.0f, 1.0f);
+        s.StreakThreshold = ClampF(s.StreakThreshold, 0.35f, 1.25f, 0.78f);
+        s.StreakTint      = ClampV3(s.StreakTint, 0.0f, 2.0f, new Vector3(0.38f, 0.70f, 1.00f));
+
+        s.LeakStyle     = Math.Clamp(s.LeakStyle, 0, 3);
+        s.LeakIntensity = ClampF(s.LeakIntensity, 0.0f, 1.0f, 0.0f);
+        s.LeakAngle     = float.IsFinite(s.LeakAngle) ? ((s.LeakAngle % 360f) + 360f) % 360f : 0.0f;
+        s.LeakSpread    = ClampF(s.LeakSpread, 0.15f, 1.0f, 0.55f);
     }
 }

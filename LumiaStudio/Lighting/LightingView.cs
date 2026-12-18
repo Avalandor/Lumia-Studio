@@ -20,6 +20,9 @@ public sealed partial class LightingView
     private readonly string _presetDir;
     private readonly IesProfileManager _iesManager;
     private readonly IKeyState _keyState;
+    private readonly StudioConfig? _config;
+    private readonly Action? _saveConfig;
+    private readonly PresetProfileWindow? _profileWindow;
     private readonly LightingHistory _history = new();
     private bool _wasDelKeyDown = false;
     private int  _lastDelCheckFrame = -1;
@@ -27,7 +30,13 @@ public sealed partial class LightingView
     private int _activeTab = 0; // 0=Lights, 1=Darkroom/Material, 2=Shadows, 3=SSGI/AO, 4=GodRays, 5=Presets
     private string _newPresetName = string.Empty;
     private string _presetStatus = string.Empty;
-    private string[] _presetFiles = [];
+    private UserPresetSnapshot _presetStore = UserPresetSnapshot.Empty;
+    private string _selectedPresetGroup = string.Empty;
+    private string _newPresetGroup = string.Empty;
+    private string _movePresetNewGroup = string.Empty;
+    private string _presetSearch = string.Empty;
+    private readonly HashSet<string> _collapsedPresetGroups = new(StringComparer.OrdinalIgnoreCase);
+    private readonly PresetSelectionState _presetSelection = new();
     private bool _wasGizmoUsing = false;
     private bool _wasGodRaysGizmoUsing = false;
     private Vector3 _dragPivot = Vector3.Zero;
@@ -41,11 +50,12 @@ public sealed partial class LightingView
     private Vector3 _groupScale3 = Vector3.One;
 
     private static readonly string[] LightTypes =
-        ["Softbox (Area)", "Spotlight (Cone)", "Point Light", "Directional (Sun)", "Tube Light (LED Bar)", "Ring Light (Halo)", "Spline Light (3D Curve)", "Plane Light (Rect)", "IES Light (Photometric)", "Spiral Light (3D Helix)"];
-    private static readonly string[] LightTypeBadges = ["SOFT", "SPOT", "PNT", "SUN", "TUBE", "RING", "SPLN", "PLN", "IES", "SPIR"];
+        ["Softbox (Area)", "Spotlight (Cone)", "Point Light", "Directional (Sun)", "Tube Light (LED Bar)", "Ring Light (Halo)", "Spline Light (3D Curve)", "Plane Light (Rect)", "IES Light (Photometric)", "Spiral Light (3D Helix)", "Sphere Light (Neon Orb)"];
+    private static readonly string[] LightTypeBadges = ["SOFT", "SPOT", "PNT", "SUN", "TUBE", "RING", "SPLN", "PLN", "IES", "SPIR", "ORB"];
     private static readonly string[] GoboTypes = ["None", "Window Blinds", "Vertical Slats", "Studio Ring"];
     private static readonly string[] SplineShapeTypes = ["Smooth Arch (Bezier)", "S-Curve Wave", "Closed Halo Loop"];
-    private static readonly string[] SpiralStyleTypes = ["Single Helix", "Double Helix (DNA)", "Tapered Vortex"];
+    private static readonly string[] SpiralStyleTypes = ["Single Helix", "Double Helix (DNA)", "Tapered Vortex", "Spindle Coil", "Flat Spiral (Portal)"];
+    private static readonly string[] SphereStyleTypes = ["Solid Neon", "Hollow Rim (Plasma)", "Soft Frosted (Moon)"];
     private static readonly string[] SpawnAnchorModes =
         ["Camera Focus (Brio/Ktisis)", "Selected Target (GPose)", "Local Player"];
     private static readonly string[] LightDebugViews =
@@ -102,7 +112,10 @@ public sealed partial class LightingView
         IObjectTable objectTable,
         string presetDir,
         IesProfileManager iesManager,
-        IKeyState keyState)
+        IKeyState keyState,
+        StudioConfig? config = null,
+        Action? saveConfig = null,
+        PresetProfileWindow? profileWindow = null)
     {
         _studio = studio;
         _ssgi = ssgi;
@@ -114,6 +127,9 @@ public sealed partial class LightingView
         _presetDir = presetDir;
         _iesManager = iesManager;
         _keyState = keyState;
+        _config = config;
+        _saveConfig = saveConfig;
+        _profileWindow = profileWindow;
         RefreshPresetList();
     }
 
@@ -283,11 +299,20 @@ public sealed partial class LightingView
             "Align Existing Rig to Active Camera PoV\nRotates & re-centers your lights to face the current camera (ideal after switching to Ktisis Camera #2!)."))
             AlignExistingRigToLiveCamera();
 
-        // Far-right: Hold-Original + Pop-Out + Camera Viewfinder + Vertical Previewer + Reset button
+        // Far-right: [Viewfinder] [Vertical] + [Eye] [Popout] [Reset] (Eye/Popout/Reset locked to rightmost 3 slots across all workspaces)
         ImGui.SameLine(0, 8);
         int rightBtnCount = 2 + (drawCompareTool != null ? 1 : 0) + (drawPopoutTool != null ? 1 : 0) + (drawViewfinderTool != null ? 1 : 0);
         float rightGroupW = toolSize.X * rightBtnCount + 4f * (rightBtnCount - 1);
         float curRightX = MathF.Max(ImGui.GetCursorPosX(), rightEdgeX - rightGroupW);
+        if (drawViewfinderTool != null)
+        {
+            ImGui.SetCursorPos(new Vector2(curRightX, row2Y));
+            drawViewfinderTool(toolSize);
+            curRightX += toolSize.X + 4f;
+        }
+        ImGui.SetCursorPos(new Vector2(curRightX, row2Y));
+        drawVerticalPreviewTool(toolSize);
+        curRightX += toolSize.X + 4f;
         if (drawCompareTool != null)
         {
             ImGui.SetCursorPos(new Vector2(curRightX, row2Y));
@@ -300,17 +325,8 @@ public sealed partial class LightingView
             drawPopoutTool(toolSize);
             curRightX += toolSize.X + 4f;
         }
-        if (drawViewfinderTool != null)
-        {
-            ImGui.SetCursorPos(new Vector2(curRightX, row2Y));
-            drawViewfinderTool(toolSize);
-            curRightX += toolSize.X + 4f;
-        }
-        ImGui.SetCursorPos(new Vector2(curRightX, row2Y));
-        drawVerticalPreviewTool(toolSize);
 
-        float resetX = curRightX + toolSize.X + 4f;
-        ImGui.SetCursorPos(new Vector2(resetX, row2Y));
+        ImGui.SetCursorPos(new Vector2(curRightX, row2Y));
         if (StudioIconButtons.DrawToolResetButton("##ltb_reset", toolSize,
             "Reset Lighting Material, Shadows, SSGI & GodRays to Defaults\n(Undoable via Undo button)"))
         {
@@ -447,7 +463,7 @@ public sealed partial class LightingView
             {
                 var l0 = _studio.Lights[selectedPre[0]];
                 int hm = (l0.Type == 6) ? Math.Clamp(_studio.GizmoHandleMode, 0, 2)
-                       : ((l0.Type == 1 || l0.Type == 3 || l0.Type == 4 || l0.Type == 5 || l0.Type == 7 || l0.Type == 8) && _studio.GizmoHandleMode == 1 ? 1 : 0);
+                       : ((l0.Type == 1 || l0.Type == 3 || l0.Type == 4 || l0.Type == 5 || l0.Type == 7 || l0.Type == 8 || l0.Type == 9) && _studio.GizmoHandleMode == 1 ? 1 : 0);
                 gPivot = hm == 1 ? l0.WorldTarget : (hm == 2 ? l0.WorldMid : l0.WorldPos);
             }
             else
@@ -471,13 +487,13 @@ public sealed partial class LightingView
         if (_studio.SelectedLightIndex >= 0 && _studio.SelectedLightIndex < _studio.Lights.Count && selectedPre.Count == 1)
         {
             var selL = _studio.Lights[_studio.SelectedLightIndex];
-            if (_studio.IsLightEffectivelyEnabled(selL) && (selL.Type == 1 || selL.Type == 3 || selL.Type >= 4))
+            if (_studio.IsLightEffectivelyEnabled(selL) && (selL.Type == 1 || selL.Type == 3 || (selL.Type >= 4 && selL.Type <= 9)))
             {
                 var subPts = new List<(int Handle, Vector3 World, string Tag)>();
                 if (selL.Type == 4 || selL.Type == 9)
                 {
-                    subPts.Add((0, selL.WorldPos, selL.Type == 9 ? "Base" : "A"));
-                    subPts.Add((1, selL.WorldTarget, selL.Type == 9 ? "Top" : "B"));
+                    subPts.Add((0, selL.WorldPos, selL.Type == 9 ? (selL.Gobo == 4 ? "Center" : "Base") : "A"));
+                    subPts.Add((1, selL.WorldTarget, selL.Type == 9 ? (selL.Gobo == 4 ? "Aim" : "Top") : "B"));
                 }
                 else if (selL.Type == 6)
                 {
@@ -795,8 +811,8 @@ public sealed partial class LightingView
                     }
                     else if (_dragSnapshots.Count == 1)
                     {
-                        float minSz = l.Type == 5 ? 0.15f : 0.05f;
-                        float maxSz = l.Type == 5 ? 2.50f : 4.00f;
+                        float minSz = l.Type == 5 ? 0.15f : (l.Type == 10 ? 0.03f : 0.05f);
+                        float maxSz = (l.Type == 5 || l.Type == 10) ? 2.50f : 4.00f;
                         l.Size = Math.Clamp(snap.Size * uScale, minSz, maxSz);
                     }
                     else
@@ -806,7 +822,7 @@ public sealed partial class LightingView
                         l.WorldTarget = Vector3.Transform(snap.Tgt - _dragPivot, _dragModel);
                         l.WorldMid    = Vector3.Transform(snap.Mid - _dragPivot, _dragModel);
                         if (l.Type != 4 && l.Type != 6)
-                            l.Size = Math.Clamp(snap.Size * uScale, l.Type == 5 ? 0.15f : 0.05f, l.Type == 5 ? 2.50f : 4.00f);
+                            l.Size = Math.Clamp(snap.Size * uScale, l.Type == 5 ? 0.15f : (l.Type == 10 ? 0.03f : 0.05f), (l.Type == 5 || l.Type == 10) ? 2.50f : 4.00f);
                     }
                 }
             }
@@ -817,7 +833,7 @@ public sealed partial class LightingView
     {
         if (l.Type == 6)
             return Math.Clamp(_studio.GizmoHandleMode, 0, 2);
-        return (l.Type != 0 && l.Type != 2 && _studio.GizmoHandleMode == 1) ? 1 : 0;
+        return (l.Type != 0 && l.Type != 2 && l.Type != 10 && _studio.GizmoHandleMode == 1) ? 1 : 0;
     }
 
     private void SpawnNewLight(int lightType)

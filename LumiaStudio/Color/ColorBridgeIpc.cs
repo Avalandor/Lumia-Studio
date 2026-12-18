@@ -66,6 +66,16 @@ public unsafe struct HCBridgeDataV1
     public fixed float Bloom1[4];     // saturation, softKnee, blendMode, showBloomOnly
     public fixed float Bloom2[4];     // tintR, tintG, tintB, hdrBoost
     public fixed float CA0[4];        // strength, mode, edgeFalloff, fringeSat
+
+    // Stage 7 — Organic Film Grain (16 bytes)
+    public fixed float Grain0[4];     // amount, size, colorChroma, highlightProtect (+10 if animated 24fps)
+
+    // Stage 8 — Cinematic Optical Finish: Black Pro-Mist & Anamorphic Streak (32 bytes)
+    public fixed float OptFinish0[4]; // proMistStrength, proMistSpread, streakStrength, streakLength
+    public fixed float OptFinish1[4]; // streakThreshold, streakTintR, streakTintG, streakTintB
+
+    // Stage 9 — Procedural Analog Light Leaks & Crystal Prism (16 bytes)
+    public fixed float Leak0[4];      // intensity, style (0..3), angleDeg (0..360), spread (0.15..1)
 }
 
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
@@ -92,9 +102,9 @@ public enum ColorConnectionStatus
 
 public sealed unsafe class ColorBridgeIpc : BridgeChannelBase<HCBridgeDataV1, HCBridgeStatusV1>
 {
-    private const uint IpcMagic = 0x48434C33u;     // 'HCL3'
-    private const uint IpcVersion = 3u;
-    private static readonly string IpcMapName = $@"Local\LumiaColorIPC_v3_{Environment.ProcessId}";
+    public const uint IpcMagic = 0x48434C36u;     // 'HCL6'
+    public const uint IpcVersion = 6u;
+    public static string IpcMapName { get; } = $@"Local\LumiaColorIPC_v6_{Environment.ProcessId}";
 
     private const uint StatusMagic = 0x48435332u;  // 'HCS2'
     private const uint StatusVersion = 2u;
@@ -140,13 +150,23 @@ public sealed unsafe class ColorBridgeIpc : BridgeChannelBase<HCBridgeDataV1, HC
         Set4(data.CamHal1, cam.ShadowTint.X, cam.ShadowTint.Y, cam.ShadowTint.Z, cam.HalationTint.Z);
         Set4(data.CamTint, cam.HighlightTint.X, cam.HighlightTint.Y, cam.HighlightTint.Z, cam.CamSatScale);
 
+        // Zero-ABI-break packing for Stage 10 Anti-Aliasing + CAS Micro-Sharpening in CamCalib[0..4][3]
+        float[] aaPacked =
+        [
+            Math.Clamp(look.AaMode, 0, 2),
+            Math.Clamp(look.AaStrength, 0f, 1f),
+            Math.Clamp(look.AaThreshold, 0.02f, 0.25f),
+            Math.Clamp(look.AaSharpness, 0f, 1f),
+            look.AaDebugEdges ? 1f : 0f,
+            0f,
+        ];
         for (int i = 0; i < 6; i++)
         {
             Vector3 cb = (cam.CalibBands != null && i < cam.CalibBands.Length) ? cam.CalibBands[i] : Vector3.Zero;
             data.CamCalib[i * 4 + 0] = cb.X;
             data.CamCalib[i * 4 + 1] = cb.Y;
             data.CamCalib[i * 4 + 2] = cb.Z;
-            data.CamCalib[i * 4 + 3] = 0f;
+            data.CamCalib[i * 4 + 3] = aaPacked[i];
         }
 
         // Stage 2: Primary & Clarity
@@ -200,6 +220,18 @@ public sealed unsafe class ColorBridgeIpc : BridgeChannelBase<HCBridgeDataV1, HC
         Set4(data.Bloom1, look.BloomSaturation, look.BloomSoftKnee, look.BloomBlendMode, look.BloomShowOnly ? 1f : 0f);
         Set4(data.Bloom2, look.BloomTint.X, look.BloomTint.Y, look.BloomTint.Z, look.BloomHdrBoost);
         Set4(data.CA0,    look.CaStrength, look.CaMode, look.CaEdgeFalloff, look.CaFringeSat);
+
+        // Stage 7: Organic Film Grain
+        float grainHiAndAnim = Math.Clamp(look.GrainHighlightProtect, 0f, 1f) + (look.GrainAnimated ? 10.0f : 0.0f);
+        Set4(data.Grain0, look.GrainAmount, look.GrainSize, look.GrainColor, grainHiAndAnim);
+
+        // Stage 8: Black Pro-Mist Diffusion & Anamorphic Lens Streak
+        Set4(data.OptFinish0, look.ProMistStrength, look.ProMistSpread, look.StreakStrength, look.StreakLength);
+        Set4(data.OptFinish1, look.StreakThreshold, look.StreakTint.X, look.StreakTint.Y, look.StreakTint.Z);
+
+        // Stage 9: Procedural Analog Light Leaks & Crystal Prism
+        float effLeakInt = look.LeakStyle > 0 ? Math.Clamp(look.LeakIntensity, 0f, 1f) : 0f;
+        Set4(data.Leak0, effLeakInt, look.LeakStyle, look.LeakAngle, look.LeakSpread);
 
         WriteSeqlock(ref data);
     }

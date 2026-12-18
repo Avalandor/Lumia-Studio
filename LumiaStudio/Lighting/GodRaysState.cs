@@ -46,6 +46,15 @@ public sealed class GodRaysSettings
     public float OcclusionRange { get; set; } = 0.25f;
     public float BilateralSharpness { get; set; } = 40.0f;
 
+    // Depth-Aware Atmospheric Mist / Haze (v1.1.0)
+    public float   MistDensity { get; set; } = 0.0f;      // 0.0 .. 1.0 (0 = zero-cost OFF)
+    public float   MistStartMeters { get; set; } = 4.0f;  // 0.0 .. 60.0 m (keeps character crisp)
+    public float   MistRangeMeters { get; set; } = 28.0f; // 1.0 .. 160.0 m (Beer-Lambert depth falloff)
+    public float   MistHeightFade { get; set; } = 0.35f;  // 0.0 .. 1.0 (stronger near ground, softer in sky)
+    public float   MistSkyProtect { get; set; } = 0.45f;  // 0.0 .. 1.0 (protects distant skybox)
+    public float   MistSunScatter { get; set; } = 0.35f;  // 0.0 .. 1.0 (warms mist toward RayTint near sun)
+    public Vector3 MistTint { get; set; } = new(0.76f, 0.84f, 0.94f);
+
     public GodRaysSettings Clone() => new()
     {
         SourceMode = SourceMode,
@@ -78,6 +87,13 @@ public sealed class GodRaysSettings
         ForegroundOcclusion = ForegroundOcclusion,
         OcclusionRange = OcclusionRange,
         BilateralSharpness = BilateralSharpness,
+        MistDensity = MistDensity,
+        MistStartMeters = MistStartMeters,
+        MistRangeMeters = MistRangeMeters,
+        MistHeightFade = MistHeightFade,
+        MistSkyProtect = MistSkyProtect,
+        MistSunScatter = MistSunScatter,
+        MistTint = MistTint,
     };
 
     private static float ClampFinite(float v, float lo, float hi, float fb)
@@ -117,6 +133,17 @@ public sealed class GodRaysSettings
         ForegroundOcclusion = ClampFinite(ForegroundOcclusion, 0.0f, 1.0f, 0.35f);
         OcclusionRange = ClampFinite(OcclusionRange, 0.01f, 1.0f, 0.25f);
         BilateralSharpness = ClampFinite(BilateralSharpness, 0.0f, 100.0f, 40.0f);
+
+        MistDensity = ClampFinite(MistDensity, 0.0f, 1.0f, 0.0f);
+        MistStartMeters = ClampFinite(MistStartMeters, 0.0f, 60.0f, 4.0f);
+        MistRangeMeters = ClampFinite(MistRangeMeters, 1.0f, 160.0f, 28.0f);
+        MistHeightFade = ClampFinite(MistHeightFade, 0.0f, 1.0f, 0.35f);
+        MistSkyProtect = ClampFinite(MistSkyProtect, 0.0f, 1.0f, 0.45f);
+        MistSunScatter = ClampFinite(MistSunScatter, 0.0f, 1.0f, 0.35f);
+        MistTint = new Vector3(
+            ClampFinite(MistTint.X, 0f, 1f, 0.76f),
+            ClampFinite(MistTint.Y, 0f, 1f, 0.84f),
+            ClampFinite(MistTint.Z, 0f, 1f, 0.94f));
     }
 }
 

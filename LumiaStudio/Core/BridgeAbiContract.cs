@@ -15,7 +15,7 @@ public static unsafe class BridgeAbiContract
     public const int HSBridgeStatusV1Size         = 32;
     public const int HSIesDataV1Size              = 16 + 4 * 32 * 4; // 528
 
-    public const int HCBridgeDataV1Size           = 1632;
+    public const int HCBridgeDataV1Size           = 1696;
     public const int HCBridgeStatusV1Size         = 32;
 
     public const int HOBridgeDataV1Size           = 136;
@@ -24,13 +24,13 @@ public static unsafe class BridgeAbiContract
     public const int HGBridgeDataV1Size           = 136;
     public const int HGBridgeStatusV1Size         = 32;
 
-    public const int HGRBridgeDataV1Size          = 120;
+    public const int HGRBridgeDataV1Size          = 152;
     public const int HGRBridgeStatusV1Size        = 32;
 
     public const int HVPBridgeDataV1Size          = 72;
     public const int HVPBridgeStatusV1Size        = 32;
 
-    public const int HSDBridgeDataV1Size          = 624;
+    public const int HSDBridgeDataV1Size          = 640;
     public const int HSDBridgeStatusV1Size        = 40;
 
     public const int HPBBridgeDataV1Size          = 640;

@@ -19,13 +19,20 @@ public sealed partial class ColorView
     private readonly StackedDofController? _stackedDof;
     private readonly StudioConfig? _config;
     private readonly Action? _saveConfig;
+    private readonly PresetProfileWindow? _profileWindow;
 
     private int _activeTab = 0; // 0=Camera, 1=Lens/DoF, 2=Tone, 3=Wheels/HSL, 4=Curves, 5=Presets
     private int _activeCurveChannel = 0;
     private bool _keepCameraOnColorGrade = false;
     private string _newPresetName = string.Empty;
     private string _statusToast = string.Empty;
-    private string[] _presetFiles = [];
+    private UserPresetSnapshot _presetStore = UserPresetSnapshot.Empty;
+    private string _selectedPresetGroup = string.Empty;
+    private string _newPresetGroup = string.Empty;
+    private string _movePresetNewGroup = string.Empty;
+    private string _userPresetSearch = string.Empty;
+    private readonly HashSet<string> _collapsedPresetGroups = new(StringComparer.OrdinalIgnoreCase);
+    private readonly PresetSelectionState _presetSelection = new();
     private string _camSearch = string.Empty;
     private string _gradeSearch = string.Empty;
     private string _camLookSearch = string.Empty;
@@ -99,7 +106,8 @@ public sealed partial class ColorView
         string presetDir,
         StackedDofController? stackedDof = null,
         StudioConfig? config = null,
-        Action? saveConfig = null)
+        Action? saveConfig = null,
+        PresetProfileWindow? profileWindow = null)
     {
         _state = state;
         _cameraCatalog = cameraCatalog;
@@ -109,6 +117,7 @@ public sealed partial class ColorView
         _stackedDof = stackedDof;
         _config = config;
         _saveConfig = saveConfig;
+        _profileWindow = profileWindow;
         RefreshPresetList();
     }
 
@@ -361,6 +370,15 @@ public sealed partial class ColorView
         int rightBtnCount = 2 + (drawCompareTool != null ? 1 : 0) + (drawPopoutTool != null ? 1 : 0) + (drawViewfinderTool != null ? 1 : 0);
         float rightGroupW = toolSize.X * rightBtnCount + 4f * (rightBtnCount - 1);
         float curRightX = MathF.Max(ImGui.GetCursorPosX(), rightEdgeX - rightGroupW);
+        if (drawViewfinderTool != null)
+        {
+            ImGui.SetCursorPos(new Vector2(curRightX, row2Y));
+            drawViewfinderTool(toolSize);
+            curRightX += toolSize.X + 4f;
+        }
+        ImGui.SetCursorPos(new Vector2(curRightX, row2Y));
+        drawVerticalPreviewTool(toolSize);
+        curRightX += toolSize.X + 4f;
         if (drawCompareTool != null)
         {
             ImGui.SetCursorPos(new Vector2(curRightX, row2Y));
@@ -373,17 +391,8 @@ public sealed partial class ColorView
             drawPopoutTool(toolSize);
             curRightX += toolSize.X + 4f;
         }
-        if (drawViewfinderTool != null)
-        {
-            ImGui.SetCursorPos(new Vector2(curRightX, row2Y));
-            drawViewfinderTool(toolSize);
-            curRightX += toolSize.X + 4f;
-        }
-        ImGui.SetCursorPos(new Vector2(curRightX, row2Y));
-        drawVerticalPreviewTool(toolSize);
 
-        float resetX = curRightX + toolSize.X + 4f;
-        ImGui.SetCursorPos(new Vector2(resetX, row2Y));
+        ImGui.SetCursorPos(new Vector2(curRightX, row2Y));
         if (StudioIconButtons.DrawToolResetButton("##tb_reset", toolSize,
             "Reset All Color Grading & Optics to Neutral\n(Undoable via Undo button)"))
         {

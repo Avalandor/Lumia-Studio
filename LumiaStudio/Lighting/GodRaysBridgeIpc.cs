@@ -17,8 +17,10 @@ public unsafe struct HGRBridgeDataV1
     public fixed float Ray0[4];     // density, decay, weight, intensity
     public fixed float Color0[4];   // rayTintR, rayTintG, rayTintB, coreGradient
     public fixed float Thresh0[4];  // threshold, softness, skyDepth, depthSoftness
-    public fixed float Depth0[4];   // fgOcclusion, occlusionRange, bilateralSharpness, reserved
-    public fixed int FlagsInt[4];   // samples, debugView, flagsBitmask, reserved
+    public fixed float Depth0[4];   // fgOcclusion, occlusionRange, bilateralSharpness, lightDepth
+    public fixed int FlagsInt[4];   // samples, debugView, flagsBitmask, sunScatter_1000
+    public fixed float Mist0[4];    // density, startMeters, rangeMeters, heightFade
+    public fixed float Mist1[4];    // tintR, tintG, tintB, skyProtect
 }
 
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
@@ -36,9 +38,9 @@ public struct HGRBridgeStatusV1
 
 public sealed unsafe class GodRaysBridgeIpc : BridgeChannelBase<HGRBridgeDataV1, HGRBridgeStatusV1>
 {
-    public const uint IpcMagic = 0x48475231u;     // 'HGR1'
-    public const uint IpcVersion = 1u;
-    public static string IpcName { get; } = $@"Local\LumiaGodRaysIPC_v1_{Environment.ProcessId}";
+    public const uint IpcMagic = 0x48475232u;     // 'HGR2'
+    public const uint IpcVersion = 2u;
+    public static string IpcName { get; } = $@"Local\LumiaGodRaysIPC_v2_{Environment.ProcessId}";
 
     public const uint StatusMagic = 0x48525331u;  // 'HRS1'
     public const uint StatusVersion = 1u;
@@ -121,7 +123,17 @@ public sealed unsafe class GodRaysBridgeIpc : BridgeChannelBase<HGRBridgeDataV1,
         data.FlagsInt[0] = Math.Clamp(s.Samples, 16, 128);
         data.FlagsInt[1] = Math.Clamp(state.DebugView, 0, 2);
         data.FlagsInt[2] = flagsBitmask;
-        data.FlagsInt[3] = 0;
+        data.FlagsInt[3] = (int)MathF.Round(Math.Clamp(s.MistSunScatter, 0f, 1f) * 1000f);
+
+        data.Mist0[0] = Math.Clamp(s.MistDensity, 0f, 1f);
+        data.Mist0[1] = Math.Clamp(s.MistStartMeters, 0f, 60f);
+        data.Mist0[2] = Math.Clamp(s.MistRangeMeters, 1f, 160f);
+        data.Mist0[3] = Math.Clamp(s.MistHeightFade, 0f, 1f);
+
+        data.Mist1[0] = Math.Clamp(s.MistTint.X, 0f, 1f);
+        data.Mist1[1] = Math.Clamp(s.MistTint.Y, 0f, 1f);
+        data.Mist1[2] = Math.Clamp(s.MistTint.Z, 0f, 1f);
+        data.Mist1[3] = Math.Clamp(s.MistSkyProtect, 0f, 1f);
 
         WriteSeqlock(ref data);
     }

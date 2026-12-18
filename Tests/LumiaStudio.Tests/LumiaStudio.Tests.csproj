@@ -43,9 +43,11 @@
     <Compile Include="..\..\LumiaStudio\Optics\ApertureSampler.cs" Link="Src\Optics\ApertureSampler.cs" />
 
     <Compile Include="..\..\LumiaStudio\Core\SafeShellHelper.cs" Link="Src\Core\SafeShellHelper.cs" />
+    <Compile Include="..\..\LumiaStudio\Core\UserPresetStore.cs" Link="Src\Core\UserPresetStore.cs" />
     <Compile Include="..\..\LumiaStudio\Core\SupportReportBuilder.cs" Link="Src\Core\SupportReportBuilder.cs" />
     <Compile Include="..\..\LumiaStudio\Core\IesProfileManager.cs" Link="Src\Core\IesProfileManager.cs" />
     <Compile Include="..\..\LumiaStudio\Core\FullScenePreset.cs" Link="Src\Core\FullScenePreset.cs" />
+    <Compile Include="..\..\LumiaStudio\Core\ViewfinderRenderer.cs" Link="Src\Core\ViewfinderRenderer.cs" />
     <Compile Include="..\..\LumiaStudio\Core\StageDepthState.cs" Link="Src\Core\StageDepthState.cs" />
     <Compile Include="..\..\LumiaStudio\Core\ParticlesState.cs" Link="Src\Core\ParticlesState.cs" />
     <Compile Include="..\..\LumiaStudio\Core\BridgeAbiContract.cs" Link="Src\Core\BridgeAbiContract.cs" />

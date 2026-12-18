@@ -263,6 +263,450 @@ public sealed partial class ColorView
             ImGui.EndDisabled();
         }
 
+        // Opsi 1: Edge-Aware Anti-Aliasing (Mode Pills + 3 Sliders + Edge Debug)
+        if (ImGui.CollapsingHeader("Edge-Aware Anti-Aliasing & Micro-Sharpen (16F)", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            float availW = ImGui.GetContentRegionAvail().X;
+            const float gap = 5f;
+            float pillW = MathF.Max(74f, MathF.Floor((availW - gap * 2f) / 3f));
+            string[] aaModes = ["Off", "Crisp", "Ultra"];
+            string[] aaTips =
+            [
+                "Off (0% GPU cost — ideal when using DLSS or 8K Hotsampling)",
+                "Crisp (5-step Luma + Depth Edge AA — smooths hair, outfits & Stage Depth edges while keeping skin/eyes sharp)",
+                "Ultra (9-step Subpixel Edge AA — strongest smoothing for 1080p/1440p without DLSS)",
+            ];
+            var cyanAccent = new Vector4(0.32f, 0.88f, 0.96f, 1f);
+
+            for (int m = 0; m < 3; m++)
+            {
+                if (m > 0) ImGui.SameLine(0, gap);
+                bool active = look.AaMode == m;
+                Vector2 p0 = ImGui.GetCursorScreenPos();
+                Vector2 sz = new(pillW, 24f);
+                if (ImGui.InvisibleButton($"##aaMode_{m}", sz))
+                {
+                    if (look.AaMode != m)
+                    {
+                        _state.PushUndo();
+                        look.AaMode = m;
+                        if (m == 0) look.AaDebugEdges = false;
+                    }
+                }
+                bool hov = ImGui.IsItemHovered();
+                var dl = ImGui.GetWindowDrawList();
+                Vector4 bg = active
+                    ? new Vector4(cyanAccent.X, cyanAccent.Y, cyanAccent.Z, 0.20f)
+                    : (hov ? new Vector4(0.18f, 0.20f, 0.27f, 0.96f) : new Vector4(0.12f, 0.14f, 0.19f, 0.92f));
+                Vector4 brd = active
+                    ? new Vector4(cyanAccent.X, cyanAccent.Y, cyanAccent.Z, 0.80f)
+                    : new Vector4(0.28f, 0.31f, 0.40f, hov ? 0.72f : 0.50f);
+                Vector4 txt = active ? cyanAccent : (hov ? new Vector4(0.95f, 0.97f, 1f, 1f) : new Vector4(0.72f, 0.76f, 0.85f, 0.94f));
+
+                dl.AddRectFilled(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(bg), 4.5f);
+                dl.AddRect(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(brd), 4.5f);
+                Vector2 ts = ImGui.CalcTextSize(aaModes[m]);
+                dl.AddText(new Vector2(p0.X + (sz.X - ts.X) * 0.5f, p0.Y + (sz.Y - ts.Y) * 0.5f),
+                    ImGui.ColorConvertFloat4ToU32(txt), aaModes[m]);
+
+                if (hov) ImGui.SetTooltip(aaTips[m]);
+            }
+
+            ImGui.BeginDisabled(look.AaMode == 0);
+            float aaStr = look.AaStrength;
+            if (SliderWithUndo("AA Strength", ref aaStr, 0.0f, 1.0f, "%.2f", 0.85f)) look.AaStrength = aaStr;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Overall anti-aliasing blend strength on detected edges. Right-click to reset.");
+
+            float aaThr = look.AaThreshold;
+            if (SliderWithUndo("Edge Threshold", ref aaThr, 0.02f, 0.25f, "%.3f", 0.06f)) look.AaThreshold = aaThr;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Lower = detects finer hair strands & fabric edges.\nHigher = smooths only strong high-contrast silhouettes.");
+
+            float aaShp = look.AaSharpness;
+            if (SliderWithUndo("Micro-Sharpen (CAS)", ref aaShp, 0.0f, 1.0f, "%.2f", 0.25f)) look.AaSharpness = aaShp;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Halo-free adaptive detail recovery (restores eyelashes, iris catchlights & embroidery after AA).");
+
+            bool dbgEdges = look.AaDebugEdges;
+            if (ImGui.Checkbox("Show Edges (Debug)##aa_dbg", ref dbgEdges))
+                look.AaDebugEdges = dbgEdges;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Visualizes detected edges live:\nCyan = Luma edges | Magenta = Depth silhouette edges.");
+
+            ImGui.SameLine(0, 12);
+            if (ImGui.SmallButton("Reset##aa_rst"))
+            {
+                _state.PushUndo();
+                look.AaMode = 0;
+                look.AaStrength = 0.85f;
+                look.AaThreshold = 0.06f;
+                look.AaSharpness = 0.25f;
+                look.AaDebugEdges = false;
+            }
+            ImGui.EndDisabled();
+        }
+
+        // Opsi 1: Organic Film Grain (ISO Stock Pills + 4 Sliders + 24fps Cinema Motion)
+        if (ImGui.CollapsingHeader("Organic Film Grain (35mm / Medium Format)", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            float availW = ImGui.GetContentRegionAvail().X;
+            const float gap = 5f;
+            float pillW = MathF.Max(58f, MathF.Floor((availW - gap * 3f) / 4f));
+            string[] isoLabels = ["Off", "ISO 100", "ISO 400", "ISO 3200"];
+            string[] isoTips =
+            [
+                "Off (0% GPU cost)",
+                "ISO 100 — Fine Medium Format crystal grain (clean portraits & studio)",
+                "ISO 400 — Classic 35mm Portra / Gold organic grain balance",
+                "ISO 3200 — Expressive high-ISO 35mm documentary / vintage film texture",
+            ];
+            var goldAccent = new Vector4(0.98f, 0.78f, 0.34f, 1f);
+
+            int activeStock = look.GrainAmount <= 0.001f ? 0
+                : (look.GrainAmount < 0.24f && look.GrainSize <= 1.10f ? 1
+                : (look.GrainAmount < 0.48f ? 2 : 3));
+
+            for (int i = 0; i < 4; i++)
+            {
+                if (i > 0) ImGui.SameLine(0, gap);
+                bool active = activeStock == i;
+                Vector2 p0 = ImGui.GetCursorScreenPos();
+                Vector2 sz = new(pillW, 24f);
+                if (ImGui.InvisibleButton($"##grainIso_{i}", sz))
+                {
+                    _state.PushUndo();
+                    switch (i)
+                    {
+                        case 0:
+                            look.GrainAmount = 0.0f;
+                            break;
+                        case 1:
+                            look.GrainAmount = 0.16f;
+                            look.GrainSize = 0.90f;
+                            look.GrainColor = 0.15f;
+                            look.GrainHighlightProtect = 0.75f;
+                            break;
+                        case 2:
+                            look.GrainAmount = 0.32f;
+                            look.GrainSize = 1.35f;
+                            look.GrainColor = 0.30f;
+                            look.GrainHighlightProtect = 0.65f;
+                            break;
+                        case 3:
+                            look.GrainAmount = 0.62f;
+                            look.GrainSize = 2.05f;
+                            look.GrainColor = 0.45f;
+                            look.GrainHighlightProtect = 0.50f;
+                            break;
+                    }
+                }
+
+                bool hov = ImGui.IsItemHovered();
+                var dl = ImGui.GetWindowDrawList();
+                Vector4 bg = active
+                    ? new Vector4(goldAccent.X, goldAccent.Y, goldAccent.Z, 0.20f)
+                    : (hov ? new Vector4(0.18f, 0.20f, 0.27f, 0.96f) : new Vector4(0.12f, 0.14f, 0.19f, 0.92f));
+                Vector4 brd = active
+                    ? new Vector4(goldAccent.X, goldAccent.Y, goldAccent.Z, 0.80f)
+                    : new Vector4(0.28f, 0.31f, 0.40f, hov ? 0.72f : 0.50f);
+                Vector4 txt = active ? goldAccent : (hov ? new Vector4(0.95f, 0.97f, 1f, 1f) : new Vector4(0.72f, 0.76f, 0.85f, 0.94f));
+
+                dl.AddRectFilled(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(bg), 4.5f);
+                dl.AddRect(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(brd), 4.5f);
+                Vector2 ts = ImGui.CalcTextSize(isoLabels[i]);
+                dl.AddText(new Vector2(p0.X + (sz.X - ts.X) * 0.5f, p0.Y + (sz.Y - ts.Y) * 0.5f),
+                    ImGui.ColorConvertFloat4ToU32(txt), isoLabels[i]);
+
+                if (hov) ImGui.SetTooltip(isoTips[i]);
+            }
+
+            float gAmt = look.GrainAmount;
+            if (SliderWithUndo("Grain Amount", ref gAmt, 0.0f, 1.0f, "%.2f", 0.0f)) look.GrainAmount = gAmt;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Organic multi-octave film grain intensity.\n0.00 = Zero-cost OFF. Right-click to reset.");
+
+            ImGui.BeginDisabled(look.GrainAmount <= 0.001f);
+            float gSz = look.GrainSize;
+            if (SliderWithUndo("Grain Size", ref gSz, 0.50f, 3.00f, "%.2fx", 1.35f)) look.GrainSize = gSz;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Resolution-independent crystal size (stays identical across 1080p, 4K & 8K hotsampling).");
+
+            float gCol = look.GrainColor;
+            if (SliderWithUndo("Color Chroma", ref gCol, 0.0f, 1.0f, "%.2f", 0.30f)) look.GrainColor = gCol;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("0.00 = Pure Monochrome Silver Halide grain (Leica Monochrom / Acros).\n0.25-0.45 = Subtle Kodak/Fuji RGB dye-cloud color grain.");
+
+            float gHi = look.GrainHighlightProtect;
+            if (SliderWithUndo("Highlight Protect", ref gHi, 0.0f, 1.0f, "%.2f", 0.65f)) look.GrainHighlightProtect = gHi;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Keeps bright skies and specular highlights clean while preserving organic texture in midtones & shadows.");
+
+            bool gAnim = look.GrainAnimated;
+            if (ImGui.Checkbox("Animate 24fps (Cinema)##grain_anim", ref gAnim))
+            {
+                _state.PushUndo();
+                look.GrainAnimated = gAnim;
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("OFF (default): Static grain — 100% compatible with Optical Stack captures.\nON: Authentic 24fps breathing 35mm cinema grain for live/video.");
+
+            ImGui.SameLine(0, 12);
+            if (ImGui.SmallButton("Reset##grain_rst"))
+            {
+                _state.PushUndo();
+                look.GrainAmount = 0.0f;
+                look.GrainSize = 1.35f;
+                look.GrainColor = 0.30f;
+                look.GrainHighlightProtect = 0.65f;
+                look.GrainAnimated = false;
+            }
+            ImGui.EndDisabled();
+        }
+
+        // Opsi 1: Cinematic Optical Finish — Black Pro-Mist Diffusion & Anamorphic Streak
+        if (ImGui.CollapsingHeader("Black Pro-Mist & Anamorphic Streak", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            float availW = ImGui.GetContentRegionAvail().X;
+            const float gap = 5f;
+            float pillW = MathF.Max(56f, MathF.Floor((availW - gap * 3f) / 4f));
+            string[] optLabels = ["Off", "Pro-Mist", "Streak", "Cinema"];
+            string[] optTips =
+            [
+                "Off — Zero-cost bypass for both Black Pro-Mist & Anamorphic Streak.",
+                "Black Pro-Mist 1/4 — Softens skin speculars & bright lights while keeping shadows rich and punchy.",
+                "Anamorphic Streak — Classic Panavision blue horizontal cinema lens flare on bright lamps & highlights.",
+                "Cinema Dual — Balanced Black Pro-Mist + Anamorphic Streak (ideal for CineStill 800T & night scenes).",
+            ];
+            (float pmStr, float pmSpr, float stStr, float stLen, float stThr)[] optPresets =
+            [
+                (0.00f, 1.00f, 0.00f, 1.00f, 0.78f),
+                (0.38f, 1.05f, 0.00f, 1.00f, 0.78f),
+                (0.00f, 1.00f, 0.55f, 1.15f, 0.76f),
+                (0.35f, 1.05f, 0.45f, 1.10f, 0.78f),
+            ];
+
+            int activeOpt = -1;
+            if (look.ProMistStrength <= 0.005f && look.StreakStrength <= 0.005f)
+            {
+                activeOpt = 0;
+            }
+            else if (look.ProMistStrength > 0.005f && look.StreakStrength <= 0.005f)
+            {
+                activeOpt = 1;
+            }
+            else if (look.ProMistStrength <= 0.005f && look.StreakStrength > 0.005f)
+            {
+                activeOpt = 2;
+            }
+            else
+            {
+                activeOpt = 3;
+            }
+
+            var tealAccent = new Vector4(0.24f, 0.84f, 0.74f, 1f);
+            var blueAccent = new Vector4(0.36f, 0.68f, 1.00f, 1f);
+            var dl = ImGui.GetWindowDrawList();
+
+            for (int i = 0; i < 4; i++)
+            {
+                if (i > 0) ImGui.SameLine(0, gap);
+                bool active = activeOpt == i;
+                Vector2 p0 = ImGui.GetCursorScreenPos();
+                Vector2 sz = new(pillW, 24f);
+                if (ImGui.InvisibleButton($"##optFin_{i}", sz))
+                {
+                    _state.PushUndo();
+                    var pv = optPresets[i];
+                    look.ProMistStrength = pv.pmStr;
+                    look.ProMistSpread = pv.pmSpr;
+                    look.StreakStrength = pv.stStr;
+                    look.StreakLength = pv.stLen;
+                    look.StreakThreshold = pv.stThr;
+                }
+
+                bool hov = ImGui.IsItemHovered();
+                Vector4 accent = (i == 2) ? blueAccent : tealAccent;
+                Vector4 bg = active
+                    ? new Vector4(accent.X, accent.Y, accent.Z, 0.20f)
+                    : (hov ? new Vector4(0.18f, 0.20f, 0.27f, 0.96f) : new Vector4(0.12f, 0.14f, 0.19f, 0.92f));
+                Vector4 brd = active
+                    ? new Vector4(accent.X, accent.Y, accent.Z, 0.80f)
+                    : new Vector4(0.28f, 0.31f, 0.40f, hov ? 0.72f : 0.50f);
+                Vector4 txt = active ? accent : (hov ? new Vector4(0.95f, 0.97f, 1f, 1f) : new Vector4(0.72f, 0.76f, 0.85f, 0.94f));
+
+                dl.AddRectFilled(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(bg), 4.5f);
+                dl.AddRect(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(brd), 4.5f);
+                Vector2 ts = ImGui.CalcTextSize(optLabels[i]);
+                dl.AddText(new Vector2(p0.X + (sz.X - ts.X) * 0.5f, p0.Y + (sz.Y - ts.Y) * 0.5f),
+                    ImGui.ColorConvertFloat4ToU32(txt), optLabels[i]);
+
+                if (hov) ImGui.SetTooltip(optTips[i]);
+            }
+
+            // Black Pro-Mist sliders
+            float pmStr = look.ProMistStrength;
+            if (SliderWithUndo("Black Pro-Mist##opt_pm", ref pmStr, 0.0f, 1.0f, "%.2f", 0.0f)) look.ProMistStrength = pmStr;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Shadow-preserving glass diffusion filter — softens highlight glow & skin speculars without lifting blacks.");
+
+            ImGui.BeginDisabled(look.ProMistStrength <= 0.005f);
+            float pmSpr = look.ProMistSpread;
+            if (SliderWithUndo("Diffusion Spread##opt_pms", ref pmSpr, 0.25f, 2.0f, "%.2fx", 1.0f)) look.ProMistSpread = pmSpr;
+            ImGui.EndDisabled();
+
+            // Anamorphic Streak sliders
+            float stStr = look.StreakStrength;
+            if (SliderWithUndo("Anamorphic Streak##opt_st", ref stStr, 0.0f, 1.5f, "%.2f", 0.0f)) look.StreakStrength = stStr;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Horizontal cinema lens flare on bright lamps, lanterns & HDR peaks.");
+
+            ImGui.BeginDisabled(look.StreakStrength <= 0.005f);
+            float stLen = look.StreakLength;
+            if (SliderWithUndo("Streak Length##opt_stl", ref stLen, 0.20f, 2.0f, "%.2fx", 1.0f)) look.StreakLength = stLen;
+
+            float stThr = look.StreakThreshold;
+            if (SliderWithUndo("Streak Threshold##opt_sth", ref stThr, 0.35f, 1.25f, "%.2f", 0.78f)) look.StreakThreshold = stThr;
+
+            Vector3 stTint = look.StreakTint;
+            if (ColorEdit3WithUndo("Streak Tint##opt_stc", ref stTint)) look.StreakTint = stTint;
+
+            // Quick Cinema Coating Swatches (Blue / Warm Gold / Neutral) + Reset
+            ImGui.TextDisabled("Coating:");
+            ImGui.SameLine(0, 6);
+            if (ImGui.SmallButton("Cinema Blue##opt_cb"))
+            {
+                _state.PushUndo();
+                look.StreakTint = new Vector3(0.38f, 0.70f, 1.00f);
+            }
+            ImGui.SameLine(0, 4);
+            if (ImGui.SmallButton("Warm Gold##opt_cg"))
+            {
+                _state.PushUndo();
+                look.StreakTint = new Vector3(1.00f, 0.76f, 0.42f);
+            }
+            ImGui.SameLine(0, 4);
+            if (ImGui.SmallButton("Neutral##opt_cn"))
+            {
+                _state.PushUndo();
+                look.StreakTint = new Vector3(1.00f, 0.98f, 0.95f);
+            }
+            ImGui.EndDisabled();
+
+            ImGui.SameLine(0, 8);
+            if (ImGui.SmallButton("Reset##opt_fin_rst"))
+            {
+                _state.PushUndo();
+                look.ProMistStrength = 0.0f;
+                look.ProMistSpread = 1.0f;
+                look.StreakStrength = 0.0f;
+                look.StreakLength = 1.0f;
+                look.StreakThreshold = 0.78f;
+                look.StreakTint = new Vector3(0.38f, 0.70f, 1.00f);
+            }
+        }
+
+        // Opsi 1: Procedural Analog Light Leaks & Crystal Prism
+        if (ImGui.CollapsingHeader("Analog Light Leaks & Crystal Prism", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            float availW = ImGui.GetContentRegionAvail().X;
+            const float gap = 5f;
+            float pillW = MathF.Max(54f, MathF.Floor((availW - gap * 3f) / 4f));
+            string[] leakLabels = ["Off", "Edge", "Corner", "Prism"];
+            string[] leakTips =
+            [
+                "Off — Zero-cost bypass.",
+                "Warm Edge Burn (35mm) — Classic Kodak crimson-to-amber film-gate light leak along the frame edge.",
+                "Golden Corner Flare — Warm diagonal sun flare + subtle vintage lens ghost from any corner.",
+                "Crystal Prism — Soft glass-bevel rainbow dispersion & refraction at the lens corner.",
+            ];
+            var coralAccent = new Vector4(1.00f, 0.54f, 0.36f, 1f);
+            var dl = ImGui.GetWindowDrawList();
+
+            int activeLeak = (look.LeakStyle > 0 && look.LeakIntensity > 0.005f) ? Math.Clamp(look.LeakStyle, 1, 3) : 0;
+
+            for (int i = 0; i < 4; i++)
+            {
+                if (i > 0) ImGui.SameLine(0, gap);
+                bool active = activeLeak == i;
+                Vector2 p0 = ImGui.GetCursorScreenPos();
+                Vector2 sz = new(pillW, 24f);
+                if (ImGui.InvisibleButton($"##leakStyle_{i}", sz))
+                {
+                    _state.PushUndo();
+                    if (i == 0)
+                    {
+                        look.LeakStyle = 0;
+                        look.LeakIntensity = 0.0f;
+                    }
+                    else
+                    {
+                        look.LeakStyle = i;
+                        if (look.LeakIntensity <= 0.01f)
+                            look.LeakIntensity = i == 2 ? 0.50f : 0.45f;
+                        if (i == 1 && look.LeakAngle == 0f) look.LeakSpread = 0.55f;
+                        else if (i == 2) look.LeakSpread = 0.60f;
+                        else if (i == 3) look.LeakSpread = 0.52f;
+                    }
+                }
+
+                bool hov = ImGui.IsItemHovered();
+                Vector4 bg = active
+                    ? new Vector4(coralAccent.X, coralAccent.Y, coralAccent.Z, 0.22f)
+                    : (hov ? new Vector4(0.18f, 0.20f, 0.27f, 0.96f) : new Vector4(0.12f, 0.14f, 0.19f, 0.92f));
+                Vector4 brd = active
+                    ? new Vector4(coralAccent.X, coralAccent.Y, coralAccent.Z, 0.82f)
+                    : new Vector4(0.28f, 0.31f, 0.40f, hov ? 0.72f : 0.50f);
+                Vector4 txt = active ? coralAccent : (hov ? new Vector4(0.95f, 0.97f, 1f, 1f) : new Vector4(0.72f, 0.76f, 0.85f, 0.94f));
+
+                dl.AddRectFilled(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(bg), 4.5f);
+                dl.AddRect(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(brd), 4.5f);
+                Vector2 ts = ImGui.CalcTextSize(leakLabels[i]);
+                dl.AddText(new Vector2(p0.X + (sz.X - ts.X) * 0.5f, p0.Y + (sz.Y - ts.Y) * 0.5f),
+                    ImGui.ColorConvertFloat4ToU32(txt), leakLabels[i]);
+
+                if (hov) ImGui.SetTooltip(leakTips[i]);
+            }
+
+            float lkInt = look.LeakIntensity;
+            if (SliderWithUndo("Leak Intensity##lk_int", ref lkInt, 0.0f, 1.0f, "%.2f", 0.0f))
+            {
+                look.LeakIntensity = lkInt;
+                if (lkInt > 0.005f && look.LeakStyle == 0)
+                    look.LeakStyle = 1;
+            }
+
+            ImGui.BeginDisabled(look.LeakStyle == 0 || look.LeakIntensity <= 0.005f);
+            float lkAng = look.LeakAngle;
+            if (SliderWithUndo("Angle / Side##lk_ang", ref lkAng, 0.0f, 360.0f, "%.0f°", 0.0f))
+                look.LeakAngle = lkAng;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Rotates which edge or corner the light leak enters from (works in Landscape & Vertical GPose).");
+
+            float lkSpr = look.LeakSpread;
+            if (SliderWithUndo("Spread##lk_spr", ref lkSpr, 0.15f, 1.0f, "%.2f", 0.55f))
+                look.LeakSpread = lkSpr;
+
+            if (ImGui.SmallButton("Shuffle Angle##lk_shuf"))
+            {
+                _state.PushUndo();
+                look.LeakAngle = (look.LeakAngle + 137.5f) % 360f;
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Jumps to a fresh entry edge/corner angle using the golden angle.");
+            ImGui.EndDisabled();
+
+            ImGui.SameLine(0, 8);
+            if (ImGui.SmallButton("Reset##lk_rst"))
+            {
+                _state.PushUndo();
+                look.LeakStyle = 0;
+                look.LeakIntensity = 0.0f;
+                look.LeakAngle = 0.0f;
+                look.LeakSpread = 0.55f;
+            }
+        }
+
         if (ImGui.CollapsingHeader("Sensor Color Science & Tone Tuning (Data-Driven ISP)"))
         {
             float dens = cam.ColorDensity;
@@ -539,6 +983,165 @@ public sealed partial class ColorView
             if (SliderWithUndo("Max Blur Radius (px)", ref mb, 6.0f, 72.0f, "%.0f px")) opt.MaxBlur = mb;
             float fmDist = opt.FarMeters;
             if (SliderWithUndo("Depth Scale (Far Meters)", ref fmDist, 20.0f, 500.0f, "%.0f m")) opt.FarMeters = fmDist;
+        }
+
+        // Opsi 1: Swirly Vintage Bokeh (Helios 44-2 / Petzval / Trioplan Soap-Bubble)
+        if (ImGui.CollapsingHeader("Swirly Vintage Bokeh (Helios / Petzval)", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            float availW = ImGui.GetContentRegionAvail().X;
+            const float gap = 5f;
+            float pillW = MathF.Max(54f, MathF.Floor((availW - gap * 3f) / 4f));
+            string[] swirlLabels = ["Off", "Helios", "Petzval", "Bubble"];
+            string[] swirlTips =
+            [
+                "Off — Modern round bokeh (0% swirl).",
+                "Helios 44-2 58mm f/2 — Iconic Soviet vintage swirling portrait bokeh with curved almond orbs.",
+                "Petzval 85mm f/2.2 — Dramatic Lomography brass-lens vortex swirl with crisp sharp center.",
+                "Trioplan 100mm Soap-Bubble — Luminous outlined ring bokeh with gentle vintage swirl.",
+            ];
+            var goldAccent = new Vector4(0.95f, 0.72f, 0.29f, 1f);
+
+            int activeSwirl = -1;
+            if (opt.SwirlStrength <= 0.005f)
+                activeSwirl = 0;
+            else if (opt.EdgeBright >= 0.78f && opt.SwirlStrength < 0.60f)
+                activeSwirl = 3;
+            else if (opt.SwirlStrength >= 0.82f)
+                activeSwirl = 2;
+            else if (MathF.Abs(opt.SwirlStrength - 0.65f) < 0.12f)
+                activeSwirl = 1;
+
+            var dl = ImGui.GetWindowDrawList();
+            for (int i = 0; i < 4; i++)
+            {
+                if (i > 0) ImGui.SameLine(0f, gap);
+                bool active = activeSwirl == i;
+                Vector2 p0 = ImGui.GetCursorScreenPos();
+                Vector2 sz = new(pillW, 24f);
+                if (ImGui.InvisibleButton($"##dof_swirl_{i}", sz))
+                {
+                    _state.PushUndo();
+                    switch (i)
+                    {
+                        case 0:
+                            opt.SwirlStrength = 0.00f;
+                            opt.SwirlSafeZone = 0.35f;
+                            break;
+                        case 1: // Helios 44-2 58mm f/2
+                            opt.SwirlStrength = 0.65f;
+                            opt.SwirlSafeZone = 0.35f;
+                            opt.CatEye = 0.48f;
+                            opt.EdgeBright = 0.32f;
+                            opt.Blades = 8;
+                            opt.BladeCurvature = 0.30f;
+                            break;
+                        case 2: // Petzval 85mm f/2.2
+                            opt.SwirlStrength = 0.95f;
+                            opt.SwirlSafeZone = 0.22f;
+                            opt.CatEye = 0.65f;
+                            opt.EdgeBright = 0.42f;
+                            opt.Blades = 0;
+                            break;
+                        case 3: // Trioplan 100mm Soap-Bubble
+                            opt.SwirlStrength = 0.42f;
+                            opt.SwirlSafeZone = 0.40f;
+                            opt.CatEye = 0.30f;
+                            opt.EdgeBright = 0.92f;
+                            opt.Blades = 0;
+                            break;
+                    }
+                }
+
+                bool hov = ImGui.IsItemHovered();
+                Vector4 bg = active
+                    ? new Vector4(goldAccent.X, goldAccent.Y, goldAccent.Z, 0.22f)
+                    : (hov ? new Vector4(0.18f, 0.20f, 0.27f, 0.96f) : new Vector4(0.12f, 0.14f, 0.19f, 0.92f));
+                Vector4 brd = active
+                    ? new Vector4(goldAccent.X, goldAccent.Y, goldAccent.Z, 0.82f)
+                    : new Vector4(0.28f, 0.31f, 0.40f, hov ? 0.72f : 0.50f);
+                Vector4 txt = active ? goldAccent : (hov ? new Vector4(0.95f, 0.97f, 1f, 1f) : new Vector4(0.72f, 0.76f, 0.85f, 0.94f));
+
+                dl.AddRectFilled(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(bg), 4.5f);
+                dl.AddRect(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(brd), 4.5f);
+                Vector2 ts = ImGui.CalcTextSize(swirlLabels[i]);
+                dl.AddText(new Vector2(p0.X + (sz.X - ts.X) * 0.5f, p0.Y + (sz.Y - ts.Y) * 0.5f),
+                    ImGui.ColorConvertFloat4ToU32(txt), swirlLabels[i]);
+
+                if (hov) ImGui.SetTooltip(swirlTips[i]);
+            }
+
+            float swStr = opt.SwirlStrength;
+            if (SliderWithUndo("Swirl Intensity##dof_sw", ref swStr, 0.0f, 1.0f, "%.2f", 0.0f)) opt.SwirlStrength = swStr;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Tangential Petzval astigmatism & curved almond bokeh around the portrait center.\nWorks in both live preview and Portrait Auto-Blur.");
+
+            ImGui.BeginDisabled(opt.SwirlStrength <= 0.005f);
+            float swSafe = opt.SwirlSafeZone;
+            if (SliderWithUndo("Center Safe Zone##dof_swz", ref swSafe, 0.0f, 1.0f, "%.2f", 0.35f)) opt.SwirlSafeZone = swSafe;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Lower = swirl begins close to the subject (Petzval).\nHigher = keeps inner bokeh round and swirls only the outer edges.");
+            ImGui.EndDisabled();
+
+            // Compact live vintage bokeh diagram + lens character label + Reset
+            Vector2 diagPos = ImGui.GetCursorScreenPos();
+            Vector2 diagSize = new(116f, 36f);
+            ImGui.Dummy(diagSize);
+            dl.AddRectFilled(diagPos, diagPos + diagSize, ImGui.ColorConvertFloat4ToU32(new Vector4(0.06f, 0.08f, 0.12f, 0.94f)), 4f);
+            dl.AddRect(diagPos, diagPos + diagSize, ImGui.ColorConvertFloat4ToU32(new Vector4(0.28f, 0.31f, 0.42f, 0.55f)), 4f);
+
+            Vector2 dCtr = diagPos + diagSize * 0.5f;
+            float safeR = 4.0f + Math.Clamp(opt.SwirlSafeZone, 0f, 1f) * 9.0f;
+            dl.AddCircle(dCtr, safeR, ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 1f, 1f, 0.22f)), 20, 1.0f);
+
+            ReadOnlySpan<(float dx, float dy)> previewPts =
+            [
+                (-42f, -10f), (-26f, -11f), (26f, -11f), (42f, -10f),
+                (-46f,   0f), (-29f,   0f), (29f,   0f), (46f,   0f),
+                (-42f,  10f), (-26f,  11f), (26f,  11f), (42f,  10f),
+            ];
+            float effRing = Math.Clamp(opt.EdgeBright + opt.SwirlStrength * 0.28f, 0f, 1f);
+            uint fillCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.96f, 0.78f, 0.42f, Math.Clamp(0.50f - effRing * 0.36f, 0.10f, 0.50f)));
+            uint rimCol  = ImGui.ColorConvertFloat4ToU32(new Vector4(1.00f, 0.88f, 0.62f, 0.38f + effRing * 0.58f));
+            Span<Vector2> poly = stackalloc Vector2[10];
+            foreach (var (dx, dy) in previewPts)
+            {
+                float dist = MathF.Sqrt((dx / 48f) * (dx / 48f) + (dy / 18f) * (dy / 18f));
+                float sf = Math.Clamp((dist - opt.SwirlSafeZone * 0.60f) / 0.80f, 0f, 1f) * opt.SwirlStrength;
+                Vector2 dirR = new(dx, dy);
+                float len = MathF.Max(dirR.Length(), 1e-4f);
+                dirR /= len;
+                Vector2 dirT = new(-dirR.Y, dirR.X);
+                float rx = MathF.Max(1.4f, 3.6f * (1f - Math.Clamp(opt.CatEye * 0.45f + sf * 0.65f, 0f, 0.78f)));
+                float ry = 3.6f * (1f + sf * 0.75f);
+                Vector2 cPt = dCtr + new Vector2(dx, dy);
+                // 10-vertex oriented ellipse matching actual radial/tangential Petzval orb shape
+                for (int k = 0; k < 10; k++)
+                {
+                    float a = (k / 10f) * MathF.PI * 2f;
+                    poly[k] = cPt + dirR * (MathF.Cos(a) * rx) + dirT * (MathF.Sin(a) * ry);
+                }
+                dl.AddConvexPolyFilled(ref poly[0], 10, fillCol);
+                dl.AddPolyline(ref poly[0], 10, rimCol, ImDrawFlags.Closed, 0.9f + effRing * 0.7f);
+            }
+
+            ImGui.SameLine(0f, 10f);
+            ImGui.BeginGroup();
+            string swLabel = activeSwirl switch
+            {
+                1 => "Helios 44-2 58mm f/2",
+                2 => "Petzval 85mm f/2.2",
+                3 => "Trioplan Soap-Bubble",
+                0 => "Modern Clean Round",
+                _ => "Custom Vintage Swirl",
+            };
+            ImGui.TextDisabled(swLabel);
+            if (ImGui.SmallButton("Reset Swirl##dof_sw_rst"))
+            {
+                _state.PushUndo();
+                opt.SwirlStrength = 0.0f;
+                opt.SwirlSafeZone = 0.35f;
+            }
+            ImGui.EndGroup();
         }
 
         if (ImGui.CollapsingHeader("Bokeh Geometry & Vintage Character"))

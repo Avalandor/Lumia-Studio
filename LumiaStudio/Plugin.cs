@@ -65,6 +65,7 @@ public sealed partial class Plugin : IDalamudPlugin
     private readonly StudioConfig _config;
     private readonly SettingsView _settingsView = new();
     private readonly WelcomePopupView _welcomePopup = new();
+    private readonly PresetProfileWindow _presetProfileWindow = new();
     private readonly VerticalPreviewerOverlay _verticalPreviewer;
     private readonly CameraViewfinderOverlay _cameraViewfinder;
     private readonly StickerOverlay _stickerOverlay;
@@ -84,6 +85,12 @@ public sealed partial class Plugin : IDalamudPlugin
     private string _lastLoadedSceneName = string.Empty;
     private string _sceneToast = string.Empty;
     private string[] _sceneFiles = [];
+    private UserPresetSnapshot _sceneStore = UserPresetSnapshot.Empty;
+    private string _selectedSceneGroup = string.Empty;
+    private string _newSceneGroup = string.Empty;
+    private string _moveSceneNewGroup = string.Empty;
+    private readonly HashSet<string> _collapsedSceneGroups = new(StringComparer.OrdinalIgnoreCase);
+    private readonly PresetSelectionState _sceneSelection = new();
 
     // Live UI & Bridge Status
     private bool _windowOpen = false;
@@ -154,6 +161,28 @@ public sealed partial class Plugin : IDalamudPlugin
         try
         {
             _config = _pluginInterface.GetPluginConfig() as StudioConfig ?? new StudioConfig();
+            if (_config.ViewfinderLiveComments == null)
+            {
+                _config.ViewfinderLiveComments = LiveChatEntry.CreateDefaults();
+            }
+            else if (_config.ViewfinderLiveComments.Count > 10)
+            {
+                // Auto-heal configs inflated by Newtonsoft.Json list-append on previous reloads
+                var dedup = new List<LiveChatEntry>(10);
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var entry in _config.ViewfinderLiveComments)
+                {
+                    if (entry == null) continue;
+                    string key = $"{entry.Username}\u001F{entry.Message}";
+                    if (seen.Add(key))
+                    {
+                        dedup.Add(entry);
+                        if (dedup.Count >= 10) break;
+                    }
+                }
+                _config.ViewfinderLiveComments = dedup;
+                _pluginInterface.SavePluginConfig(_config);
+            }
 
             _configRoot     = _pluginInterface.ConfigDirectory.FullName;
             _lightPresetDir = Path.Combine(_configRoot, "Presets");
@@ -187,15 +216,15 @@ public sealed partial class Plugin : IDalamudPlugin
             _log.Info($"Bridge loader state: {_bridgeLoader.State} ({_bridgeLoader.DetailMessage})");
             _shaderInstaller = new ShaderInstaller(pluginDir, _configRoot, _bridgeLoader.ReShadeBasePath);
             _verticalPreviewer = new VerticalPreviewerOverlay(_bridgeLoader.ReShadeBasePath);
-            _cameraViewfinder = new CameraViewfinderOverlay(_bridgeLoader.ReShadeBasePath);
+            _cameraViewfinder = new CameraViewfinderOverlay(_bridgeLoader.ReShadeBasePath, _configRoot, textureProvider);
             _stickerOverlay = new StickerOverlay(pluginDir, _configRoot, textureProvider);
             _stickerOverlay.MigrateLegacyIfNeeded(_config, SaveConfig);
             _verticalPreviewer.SetOnAutoCroppedScreenshot(path => _cameraViewfinder.OnAutoCroppedScreenshot(path));
             _stageDepthState = new StageDepthState(pluginDir, _configRoot);
             _particlesState.InitializeSpriteLibrary(pluginDir, _configRoot);
 
-            _lightingView = new LightingView(_studioState, _ssgiState, _godRaysState, _cam, _clientState, _targetManager, _objectTable, _lightPresetDir, _iesManager, keyState);
-            _colorView    = new ColorView(_colorState, _cameraCatalog, _cam, _clientState, _colorPresetDir, _stackedDof, _config, SaveConfig);
+            _lightingView = new LightingView(_studioState, _ssgiState, _godRaysState, _cam, _clientState, _targetManager, _objectTable, _lightPresetDir, _iesManager, keyState, _config, SaveConfig, _presetProfileWindow);
+            _colorView    = new ColorView(_colorState, _cameraCatalog, _cam, _clientState, _colorPresetDir, _stackedDof, _config, SaveConfig, _presetProfileWindow);
             _stageView    = new StageView(textureProvider);
 
             ApplyConfigOnStartup();
@@ -347,9 +376,19 @@ public sealed partial class Plugin : IDalamudPlugin
 
     private void HandleMainCommand(string args)
     {
-        if (args.Trim().Equals("welcome", StringComparison.OrdinalIgnoreCase))
+        string sub = args.Trim();
+        if (sub.Equals("welcome", StringComparison.OrdinalIgnoreCase))
         {
             OpenWelcomePopup();
+            return;
+        }
+        if (sub.Equals("patchglow", StringComparison.OrdinalIgnoreCase) ||
+            sub.Equals("glow", StringComparison.OrdinalIgnoreCase))
+        {
+            _config.LastSeenPatchNotesVersion = string.Empty;
+            SaveConfig();
+            if (_hubSubTab == 2) _hubSubTab = 0;
+            _windowOpen = true;
             return;
         }
         _windowOpen = !_windowOpen;

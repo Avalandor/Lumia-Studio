@@ -140,9 +140,9 @@ public sealed class WelcomePopupView
                     DrawWorkspaceSummary(colAmber, "Lighting & GI (/llight)",
                         "Place up to 20 movable 3D studio lights (softboxes, spotlights, neon tubes, rings, sun), add soft natural bounce light, and create atmospheric sunbeams (GodRays).");
                     DrawWorkspaceSummary(colCyan, "Camera & Color (/lcolor)",
-                        "Pick from 48 built-in Starter Looks & iconic camera styles, create creamy background blur (Optical DoF) with automatic face/eye focus, and fine-tune tone, glow, and color.");
+                        "Pick from 68 built-in Starter Looks & iconic camera styles, create creamy background blur (Optical DoF) with automatic face/eye focus, and fine-tune tone, glow, and color.");
                     DrawWorkspaceSummary(colMint, "Stage & Framing",
-                        "Swap the backdrop behind your character (Stage Backdrops), add floating 3D Particles (sakura petals, snow, feathers, butterflies, fireflies), layer custom PNG Stickers & frames, preview upright portraits (Vertical Previewer + Auto-Crop), and use a live Camera Viewfinder.");
+                        "Swap the backdrop behind your character (Stage Backdrops), add floating 3D Particles (sakura petals, snow, feathers, butterflies, fireflies), layer custom PNG Stickers & frames, preview upright portraits (Vertical Previewer + Auto-Crop), and use live Camera & Social Overlays.");
                     DrawWorkspaceSummary(new Vector4(0.80f, 0.84f, 0.90f, 1.00f), "Settings",
                         "One-click effect installer, GPose auto-open options, clean menu mode, and quick diagnostic tools.");
                 }

@@ -1,6 +1,6 @@
 // ============================================================================
-//  Lumia_StageDepth.fx  (@version v1.0.0)
-//  Lumia Studio — Depth-Aware Custom Backdrop & Studio Cyclorama (Channel 7)
+//  Lumia_StageDepth.fx  (@version v1.1.0)
+//  Lumia Studio — Depth-Aware Custom Backdrop, Optical Bokeh & Edge Light Wrap (Channel 7)
 //  Controlled live via /lumia (Stage & Framing -> Stage Depth)
 //  Pipeline Position: After Lumia_GodRays, BEFORE Lumia_OpticsDOF & ColorStudio
 //  so custom backdrops naturally receive real camera DoF & Color Grading!
@@ -29,6 +29,7 @@ uniform float4 HSD_Depth0     < hidden = true; > = float4(0.08, 0.005, 1.0, 0.0)
 uniform float4 HSD_Transform0 < hidden = true; > = float4(1.0, 0.0, 0.0, 0.0);      // scale, offsetX, offsetY, rotRad
 uniform float4 HSD_Color0     < hidden = true; > = float4(0.14, 0.15, 0.17, 0.35);  // solidR, solidG, solidB, gradientStrength
 uniform float4 HSD_Color1     < hidden = true; > = float4(1.7778, 0.0, 0.25, 0.0);  // texAspect, blurRadius, vignette, reserved
+uniform float4 HSD_Wrap0      < hidden = true; > = float4(0.0, 0.35, 0.35, 0.0);    // wrapStrength, wrapRadius, bokehHighlight, showWrapPreview
 uniform int4   HSD_ModesInt   < hidden = true; > = int4(0, 0, 0, 0);                // backdropMode, fitMode, blendMode, flags
 
 // ============================================================================
@@ -45,6 +46,14 @@ float3 ApplyStageBlend(float3 baseCol, float3 stageCol, int blendMode)
     if (blendMode == 4) // Add
         return saturate(baseCol + stageCol);
     return stageCol; // 0 = Normal
+}
+
+float ComputeDepthMaskSingle(float2 uv, float depthPlane, float feather, bool invertMask)
+{
+    float d = ReShade::GetLinearizedDepth(uv);
+    float f = max(feather, 0.00015);
+    float m = smoothstep(depthPlane - f, depthPlane + f, d);
+    return invertMask ? (1.0 - m) : m;
 }
 
 float ComputeDepthMask(float2 uv, float depthPlane, float feather, bool invertMask)
@@ -113,23 +122,43 @@ float2 TransformStageUV(float2 uv, float texAspect, int fitMode, float scale, fl
     return st + 0.5;
 }
 
-float4 SampleStageTexture(float2 stUV, float blurRadius)
+float4 SampleStageTextureBokeh(float2 stUV, float texAspect, float blurRadius, float bokehBoost)
 {
     if (blurRadius <= 0.05)
         return tex2D(sLumiaStageTex, stUV);
 
-    float resScale = max(BUFFER_HEIGHT * (1.0 / 1080.0), 0.5);
-    float2 stepUV = ReShade::PixelSize * (blurRadius * 2.2 * resScale);
-    float4 acc = tex2D(sLumiaStageTex, stUV) * 0.250;
-    acc += tex2D(sLumiaStageTex, stUV + float2( stepUV.x,       0.0)) * 0.125;
-    acc += tex2D(sLumiaStageTex, stUV + float2(-stepUV.x,       0.0)) * 0.125;
-    acc += tex2D(sLumiaStageTex, stUV + float2(      0.0,  stepUV.y)) * 0.125;
-    acc += tex2D(sLumiaStageTex, stUV + float2(      0.0, -stepUV.y)) * 0.125;
-    acc += tex2D(sLumiaStageTex, stUV + float2( stepUV.x,  stepUV.y)) * 0.0625;
-    acc += tex2D(sLumiaStageTex, stUV + float2(-stepUV.x,  stepUV.y)) * 0.0625;
-    acc += tex2D(sLumiaStageTex, stUV + float2( stepUV.x, -stepUV.y)) * 0.0625;
-    acc += tex2D(sLumiaStageTex, stUV + float2(-stepUV.x, -stepUV.y)) * 0.0625;
-    return acc;
+    // Resolution-independent circular Vogel-disc bokeh in texture UV space
+    float safeAr = max(texAspect, 0.1);
+    float radiusV = (blurRadius * 2.2) * (1.0 / 1080.0);
+    float2 discScale = float2(radiusV / safeAr, radiusV);
+
+    const int TAP_COUNT = 20;
+    const float GOLDEN_ANGLE = 2.39996323;
+
+    float3 rgbSum = float3(0.0, 0.0, 0.0);
+    float  wSum   = 0.0;
+    float  aSum   = 0.0;
+    float  boost  = saturate(bokehBoost) * 6.0;
+
+    [loop]
+    for (int i = 0; i < TAP_COUNT; ++i)
+    {
+        float fi = (float)i + 0.5;
+        float r  = sqrt(fi * (1.0 / (float)TAP_COUNT));
+        float th = fi * GOLDEN_ANGLE;
+        float2 offset = float2(cos(th), sin(th)) * (r * discScale);
+
+        float4 s = tex2D(sLumiaStageTex, saturate(stUV + offset));
+        float luma = dot(s.rgb, float3(0.2126, 0.7152, 0.0722));
+        float hi   = max(luma - 0.52, 0.0);
+        float w    = (1.0 + boost * hi * hi) * max(s.a, 0.001);
+
+        rgbSum += s.rgb * w;
+        wSum   += w;
+        aSum   += s.a;
+    }
+
+    return float4(rgbSum / max(wSum, 0.0001), aSum * (1.0 / (float)TAP_COUNT));
 }
 
 float3 EvaluateStudioCyclorama(float2 uv, float3 baseColor, float gradStrength, float vigStrength)
@@ -148,42 +177,15 @@ float3 EvaluateStudioCyclorama(float2 uv, float3 baseColor, float gradStrength, 
     return saturate(col * vig);
 }
 
-// ============================================================================
-//  PIXEL SHADER
-// ============================================================================
-float4 PS_LumiaStageDepth(float4 vpos : SV_Position, float2 texcoord : TEXCOORD) : SV_Target
+float4 EvaluateStageColor(
+    float2 texcoord,
+    int backdropMode,
+    int fitMode,
+    bool hasGpuTex,
+    float blurRadius,
+    float bokehBoost,
+    float exposure)
 {
-    float4 orig = tex2D(ReShade::BackBuffer, texcoord);
-    if (HSD_Active != 1)
-        return orig;
-
-    float depthPlane = saturate(HSD_Depth0.x);
-    float feather    = clamp(HSD_Depth0.y, 0.00015, 0.25);
-    float opacity    = saturate(HSD_Depth0.z);
-    float exposure   = clamp(HSD_Depth0.w, -3.0, 3.0);
-
-    int backdropMode = HSD_ModesInt.x; // 0 = Image, 1 = Solid Studio Cyclorama
-    int fitMode      = HSD_ModesInt.y; // 0 = Cover, 1 = Contain, 2 = Stretch
-    int blendMode    = HSD_ModesInt.z; // 0 = Normal, 1 = Screen, 2 = Multiply, 3 = SoftLight, 4 = Add
-    int flags        = HSD_ModesInt.w;
-
-    bool invertMask = (flags & 1) != 0;
-    bool debugMask  = (flags & 2) != 0;
-    bool hasGpuTex  = (flags & 4) != 0;
-
-    float mask = ComputeDepthMask(texcoord, depthPlane, feather, invertMask);
-
-    if (debugMask)
-    {
-        // High-contrast cutout preview with cyan contour at depth boundary
-        float edge = saturate(1.0 - abs(mask - 0.5) * 14.0);
-        float3 dbg = lerp(float3(mask, mask, mask), float3(0.15, 0.92, 1.0), edge);
-        return float4(dbg, orig.a);
-    }
-
-    if (mask <= 0.0005 || opacity <= 0.0005)
-        return orig;
-
     float3 stageRgb = float3(0.0, 0.0, 0.0);
     float  stageAlpha = 1.0;
 
@@ -200,7 +202,7 @@ float4 PS_LumiaStageDepth(float4 vpos : SV_Position, float2 texcoord : TEXCOORD)
         bool inBounds = (stUV.x >= 0.0 && stUV.x <= 1.0 && stUV.y >= 0.0 && stUV.y <= 1.0);
         if (inBounds)
         {
-            float4 sampled = SampleStageTexture(stUV, HSD_Color1.y);
+            float4 sampled = SampleStageTextureBokeh(stUV, HSD_Color1.x, blurRadius, bokehBoost);
             stageRgb = sampled.rgb;
             stageAlpha = sampled.a;
         }
@@ -231,15 +233,167 @@ float4 PS_LumiaStageDepth(float4 vpos : SV_Position, float2 texcoord : TEXCOORD)
         stageRgb *= vig;
     }
 
-    float3 blended = ApplyStageBlend(orig.rgb, stageRgb, blendMode);
-    float finalW = saturate(mask * opacity * stageAlpha);
-    return float4(lerp(orig.rgb, blended, finalW), orig.a);
+    return float4(stageRgb, stageAlpha);
+}
+
+float ComputeEdgeWrapCoverage(
+    float2 texcoord,
+    float depthPlane,
+    float feather,
+    bool invertMask,
+    float wrapRadiusNorm)
+{
+    float resScale = max(BUFFER_HEIGHT * (1.0 / 1080.0), 0.5);
+    float wrapPx   = (2.0 + saturate(wrapRadiusNorm) * 26.0) * resScale;
+    float2 stepUV  = ReShade::PixelSize * wrapPx;
+
+    // Fast 8-tap coarse probe to skip interior foreground pixels cheaply
+    float probe = 0.0;
+    probe = max(probe, ComputeDepthMaskSingle(saturate(texcoord + float2( stepUV.x,       0.0)), depthPlane, feather, invertMask));
+    probe = max(probe, ComputeDepthMaskSingle(saturate(texcoord + float2(-stepUV.x,       0.0)), depthPlane, feather, invertMask));
+    probe = max(probe, ComputeDepthMaskSingle(saturate(texcoord + float2(      0.0,  stepUV.y)), depthPlane, feather, invertMask));
+    probe = max(probe, ComputeDepthMaskSingle(saturate(texcoord + float2(      0.0, -stepUV.y)), depthPlane, feather, invertMask));
+
+    float2 diagUV = stepUV * 0.68;
+    probe = max(probe, ComputeDepthMaskSingle(saturate(texcoord + float2( diagUV.x,  diagUV.y)), depthPlane, feather, invertMask));
+    probe = max(probe, ComputeDepthMaskSingle(saturate(texcoord + float2(-diagUV.x,  diagUV.y)), depthPlane, feather, invertMask));
+    probe = max(probe, ComputeDepthMaskSingle(saturate(texcoord + float2( diagUV.x, -diagUV.y)), depthPlane, feather, invertMask));
+    probe = max(probe, ComputeDepthMaskSingle(saturate(texcoord + float2(-diagUV.x, -diagUV.y)), depthPlane, feather, invertMask));
+
+    if (probe <= 0.002)
+        return 0.0;
+
+    // Smooth 12-tap Gaussian-weighted Vogel-disc depth gather along the silhouette rim
+    const int WRAP_TAPS = 12;
+    const float GOLDEN_ANGLE = 2.39996323;
+
+    float covSum = 0.0;
+    float wSum   = 0.0;
+
+    [loop]
+    for (int i = 0; i < WRAP_TAPS; ++i)
+    {
+        float fi = (float)i + 0.5;
+        float r  = sqrt(fi * (1.0 / (float)WRAP_TAPS));
+        float th = fi * GOLDEN_ANGLE;
+        float2 offset = float2(cos(th), sin(th)) * (r * stepUV);
+
+        float m = ComputeDepthMaskSingle(saturate(texcoord + offset), depthPlane, feather, invertMask);
+        float w = exp(-r * r * 2.2);
+        covSum += m * w;
+        wSum   += w;
+    }
+
+    float bgCov = covSum / max(wSum, 0.0001);
+    return smoothstep(0.0, 1.0, saturate(bgCov * 1.85));
+}
+
+// ============================================================================
+//  PIXEL SHADER
+// ============================================================================
+float4 PS_LumiaStageDepth(float4 vpos : SV_Position, float2 texcoord : TEXCOORD) : SV_Target
+{
+    float4 orig = tex2D(ReShade::BackBuffer, texcoord);
+    if (HSD_Active != 1)
+        return orig;
+
+    float depthPlane = saturate(HSD_Depth0.x);
+    float feather    = clamp(HSD_Depth0.y, 0.00015, 0.25);
+    float opacity    = saturate(HSD_Depth0.z);
+    float exposure   = clamp(HSD_Depth0.w, -3.0, 3.0);
+
+    int backdropMode = HSD_ModesInt.x; // 0 = Image, 1 = Solid Studio Cyclorama
+    int fitMode      = HSD_ModesInt.y; // 0 = Cover, 1 = Contain, 2 = Stretch
+    int blendMode    = HSD_ModesInt.z; // 0 = Normal, 1 = Screen, 2 = Multiply, 3 = SoftLight, 4 = Add
+    int flags        = HSD_ModesInt.w;
+
+    bool invertMask = (flags & 1) != 0;
+    bool debugMask  = (flags & 2) != 0;
+    bool hasGpuTex  = (flags & 4) != 0;
+
+    float wrapStrength    = saturate(HSD_Wrap0.x);
+    float wrapRadius      = saturate(HSD_Wrap0.y);
+    float bokehBoost      = saturate(HSD_Wrap0.z);
+    bool  showWrapPreview = (HSD_Wrap0.w > 0.5);
+
+    float mask = ComputeDepthMask(texcoord, depthPlane, feather, invertMask);
+
+    if (debugMask)
+    {
+        // High-contrast cutout preview with cyan contour at depth boundary
+        float edge = saturate(1.0 - abs(mask - 0.5) * 14.0);
+        float3 dbg = lerp(float3(mask, mask, mask), float3(0.15, 0.92, 1.0), edge);
+        return float4(dbg, orig.a);
+    }
+
+    if (opacity <= 0.0005)
+        return orig;
+
+    bool needBackdrop = (mask > 0.0005);
+    bool needWrap     = (mask < 0.998) && (wrapStrength > 0.001 || showWrapPreview);
+
+    if (!needBackdrop && !needWrap)
+        return orig;
+
+    float3 outRgb = orig.rgb;
+
+    if (needBackdrop)
+    {
+        float4 stage = EvaluateStageColor(
+            texcoord,
+            backdropMode,
+            fitMode,
+            hasGpuTex,
+            HSD_Color1.y,
+            bokehBoost,
+            exposure);
+
+        float3 blended = ApplyStageBlend(orig.rgb, stage.rgb, blendMode);
+        float finalW = saturate(mask * opacity * stage.a);
+        outRgb = lerp(orig.rgb, blended, finalW);
+    }
+
+    if (needWrap)
+    {
+        float wrapCov = ComputeEdgeWrapCoverage(texcoord, depthPlane, feather, invertMask, wrapRadius);
+        float edgeMask = wrapCov * (1.0 - mask);
+        if (edgeMask > 0.001)
+        {
+            if (showWrapPreview)
+            {
+                float3 rimTint = float3(1.0, 0.72, 0.24);
+                outRgb = lerp(outRgb, rimTint, saturate(edgeMask * 0.85));
+            }
+            else if (wrapStrength > 0.001)
+            {
+                // Softly blurred backdrop color bleeds around character hair & shoulders
+                float wrapBlur = max(HSD_Color1.y, 2.5 + wrapRadius * 5.5);
+                float4 wrapStage = EvaluateStageColor(
+                    texcoord,
+                    backdropMode,
+                    fitMode,
+                    hasGpuTex,
+                    wrapBlur,
+                    bokehBoost * 0.5,
+                    exposure);
+
+                float wrapLuma = dot(wrapStage.rgb, float3(0.2126, 0.7152, 0.0722));
+                float lumaGain = lerp(0.45, 1.35, saturate(wrapLuma * 1.35));
+                float wAmt = saturate(edgeMask * wrapStrength * opacity * wrapStage.a * lumaGain);
+
+                // Screen-additive hybrid: rich colored rim on dark hair without clipping bright skin
+                outRgb = saturate(outRgb + wrapStage.rgb * wAmt * (1.0 - outRgb * 0.72));
+            }
+        }
+    }
+
+    return float4(outRgb, orig.a);
 }
 
 technique Lumia_StageDepth
 <
-    ui_label = "Lumia Stage Depth (v1.0.0)";
-    ui_tooltip = "Depth-aware custom studio backdrop & cyclorama driven live by Lumia Studio (/lumia).";
+    ui_label = "Lumia Stage Depth (v1.1.0)";
+    ui_tooltip = "Depth-aware custom studio backdrop with optical Vogel-disc bokeh & edge light wrap driven live by Lumia Studio (/lumia).";
 >
 {
     pass

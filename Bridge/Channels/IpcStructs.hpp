@@ -20,13 +20,13 @@ static constexpr int      HI_SAMPLES        = 32;
 static constexpr const wchar_t *HI_IPC_PREFIX = L"Local\\LumiaIesIPC_v2";
 
 // ============================================================================
-//  CHANNEL 2 — LUMIA COLOR STUDIO (IPC v3 PID-SCOPED + STATUS v2)
+//  CHANNEL 2 — LUMIA COLOR STUDIO (IPC v6 PID-SCOPED + STATUS v2)
 // ============================================================================
-static constexpr uint32_t HC_IPC_MAGIC       = 0x48434C33u; // 'HCL3'
-static constexpr uint32_t HC_IPC_VERSION     = 3u;
+static constexpr uint32_t HC_IPC_MAGIC       = 0x48434C36u; // 'HCL6'
+static constexpr uint32_t HC_IPC_VERSION     = 6u;
 static constexpr int      HC_CALIB_BANDS     = 6;
 static constexpr int      HC_CURVE_SAMPLES   = 65;
-static constexpr const wchar_t *HC_IPC_PREFIX  = L"Local\\LumiaColorIPC_v3";
+static constexpr const wchar_t *HC_IPC_PREFIX  = L"Local\\LumiaColorIPC_v6";
 
 static constexpr uint32_t HC_STATUS_MAGIC    = 0x48435332u; // 'HCS2'
 static constexpr uint32_t HC_STATUS_VERSION  = 2u;
@@ -55,11 +55,11 @@ static constexpr uint32_t HG_STATUS_VERSION  = 2u;
 static constexpr const wchar_t *HG_STATUS_PREFIX = L"Local\\LumiaSsgiStatus_v2";
 
 // ============================================================================
-//  CHANNEL 5 — LUMIA GODRAYS (IPC v1 PID-SCOPED + STATUS v1)
+//  CHANNEL 5 — LUMIA GODRAYS & ATMOSPHERIC MIST (IPC v2 PID-SCOPED + STATUS v1)
 // ============================================================================
-static constexpr uint32_t HGR_IPC_MAGIC       = 0x48475231u; // 'HGR1'
-static constexpr uint32_t HGR_IPC_VERSION     = 1u;
-static constexpr const wchar_t *HGR_IPC_PREFIX    = L"Local\\LumiaGodRaysIPC_v1";
+static constexpr uint32_t HGR_IPC_MAGIC       = 0x48475232u; // 'HGR2'
+static constexpr uint32_t HGR_IPC_VERSION     = 2u;
+static constexpr const wchar_t *HGR_IPC_PREFIX    = L"Local\\LumiaGodRaysIPC_v2";
 
 static constexpr uint32_t HGR_STATUS_MAGIC    = 0x48525331u; // 'HRS1'
 static constexpr uint32_t HGR_STATUS_VERSION  = 1u;
@@ -77,11 +77,11 @@ static constexpr uint32_t HVP_STATUS_VERSION  = 1u;
 static constexpr const wchar_t *HVP_STATUS_PREFIX = L"Local\\LumiaVertPrevStatus_v1";
 
 // ============================================================================
-//  CHANNEL 7 — LUMIA STAGE DEPTH (IPC v1 PID-SCOPED + STATUS v1)
+//  CHANNEL 7 — LUMIA STAGE DEPTH (IPC v2 PID-SCOPED + STATUS v1)
 // ============================================================================
-static constexpr uint32_t HSD_IPC_MAGIC       = 0x48534431u; // 'HSD1'
-static constexpr uint32_t HSD_IPC_VERSION     = 1u;
-static constexpr const wchar_t *HSD_IPC_PREFIX    = L"Local\\LumiaStageDepthIPC_v1";
+static constexpr uint32_t HSD_IPC_MAGIC       = 0x48534432u; // 'HSD2'
+static constexpr uint32_t HSD_IPC_VERSION     = 2u;
+static constexpr const wchar_t *HSD_IPC_PREFIX    = L"Local\\LumiaStageDepthIPC_v2";
 
 static constexpr uint32_t HSD_STATUS_MAGIC    = 0x48535331u; // 'HSS1'
 static constexpr uint32_t HSD_STATUS_VERSION  = 1u;
@@ -270,9 +270,19 @@ struct HCBridgeDataV1
     float    bloom1[4];         // saturation, softKnee, blendMode (0=FilmicHDR,1=DreamyScreen), showBloomOnly
     float    bloom2[4];         // tintR, tintG, tintB, hdrBoost
     float    ca0[4];            // strength (-1..1), mode (0=RadialPrism,1=Anamorphic,2=ClassicRGB), edgeFalloff, fringeSat
+
+    // Stage 7 — Organic Film Grain (16 bytes)
+    float    grain0[4];         // amount (0..1), size (0.5..3), colorChroma (0..1), highlightProtect (+10 if 24fps animated)
+
+    // Stage 8 — Cinematic Optical Finish: Black Pro-Mist & Anamorphic Streak (32 bytes)
+    float    optFinish0[4];     // proMistStrength, proMistSpread, streakStrength, streakLength
+    float    optFinish1[4];     // streakThreshold, streakTintR, streakTintG, streakTintB
+
+    // Stage 9 — Procedural Analog Light Leaks & Crystal Prism (16 bytes)
+    float    leak0[4];          // intensity, style (0..3), angleDeg (0..360), spread (0.15..1)
 };
 
-static_assert(sizeof(HCBridgeDataV1) == 1632, "HCBridgeDataV1 size mismatch");
+static_assert(sizeof(HCBridgeDataV1) == 1696, "HCBridgeDataV1 size mismatch");
 
 struct HCBridgeStatusV1
 {
@@ -348,11 +358,11 @@ struct HGBridgeStatusV1
     uint32_t pad;
 };
 
-// --- Channel 5 Structs (Lumia GodRays IPC v1) ---
+// --- Channel 5 Structs (Lumia GodRays & Atmospheric Mist IPC v2) ---
 struct HGRBridgeDataV1
 {
-    uint32_t magic;             // 'HGR1'
-    uint32_t version;           // 1
+    uint32_t magic;             // 'HGR2'
+    uint32_t version;           // 2
     uint32_t sequence;
     uint32_t active;            // 0 = Standalone, 1 = Bridge Active, 2 = Bridge Standby/OFF
     uint32_t requestEnableSeq;  // 1-Click Enable Lumia_GodRays
@@ -362,8 +372,10 @@ struct HGRBridgeDataV1
     float    ray0[4];           // density, decay, weight, intensity
     float    color0[4];         // rayTintR, rayTintG, rayTintB, coreGradient
     float    thresh0[4];        // threshold, softness, skyDepth, depthSoftness
-    float    depth0[4];         // fgOcclusion, occlusionRange, bilateralSharpness, reserved
-    int32_t  flagsInt[4];       // samples, debugView, flagsBitmask, reserved
+    float    depth0[4];         // fgOcclusion, occlusionRange, bilateralSharpness, lightDepth
+    int32_t  flagsInt[4];       // samples, debugView, flagsBitmask, sunScatter_1000
+    float    mist0[4];          // density, startMeters, rangeMeters, heightFade
+    float    mist1[4];          // tintR, tintG, tintB, skyProtect
 };
 
 struct HGRBridgeStatusV1
@@ -405,11 +417,11 @@ struct HVPBridgeStatusV1
     uint32_t pad;
 };
 
-// --- Channel 7 Structs (Lumia Stage Depth IPC v1) ---
+// --- Channel 7 Structs (Lumia Stage Depth IPC v2) ---
 struct HSDBridgeDataV1
 {
-    uint32_t magic;             // 'HSD1'
-    uint32_t version;           // 1
+    uint32_t magic;             // 'HSD2'
+    uint32_t version;           // 2
     uint32_t sequence;
     uint32_t active;            // 0 = Off/Passthrough, 1 = Active
     uint32_t requestEnableSeq;  // 1-Click Auto-Enable Lumia_StageDepth
@@ -419,6 +431,7 @@ struct HSDBridgeDataV1
     float    transform0[4];     // scale, offsetX, offsetY, rotRad
     float    color0[4];         // solidR, solidG, solidB, gradientStrength
     float    color1[4];         // reserved, blurRadius, vignette, reserved
+    float    wrap0[4];          // lightWrapStrength, lightWrapRadius, bokehHighlight, showWrapPreview
     int32_t  modesInt[4];       // backdropMode, fitMode, blendMode, flags (bit0=invert, bit1=debugMask)
     wchar_t  imagePathW[260];   // Null-terminated UTF-16 path to PNG/JPG/BMP
 };
@@ -475,7 +488,7 @@ static_assert(sizeof(HCBridgeStatusV1) == 32, "HCBridgeStatusV1 size mismatch");
 static_assert(sizeof(HVPBridgeDataV1) == 72, "HVPBridgeDataV1 size mismatch");
 static_assert(sizeof(HVPBridgeStatusV1) == 32, "HVPBridgeStatusV1 size mismatch");
 
-static_assert(sizeof(HSDBridgeDataV1) == 624, "HSDBridgeDataV1 size mismatch");
+static_assert(sizeof(HSDBridgeDataV1) == 640, "HSDBridgeDataV1 size mismatch");
 static_assert(sizeof(HSDBridgeStatusV1) == 40, "HSDBridgeStatusV1 size mismatch");
 static_assert(sizeof(HPBBridgeDataV1) == 640, "HPBBridgeDataV1 size mismatch");
 static_assert(sizeof(HPBBridgeStatusV1) == 32, "HPBBridgeStatusV1 size mismatch");
@@ -484,6 +497,6 @@ static_assert(sizeof(HOBridgeDataV1) == 136, "HOBridgeDataV1 size mismatch");
 static_assert(sizeof(HOBridgeStatusV1) == 32, "HOBridgeStatusV1 size mismatch");
 static_assert(sizeof(HGBridgeDataV1) == 136, "HGBridgeDataV1 size mismatch");
 static_assert(sizeof(HGBridgeStatusV1) == 32, "HGBridgeStatusV1 size mismatch");
-static_assert(sizeof(HGRBridgeDataV1) == 120, "HGRBridgeDataV1 size mismatch");
+static_assert(sizeof(HGRBridgeDataV1) == 152, "HGRBridgeDataV1 size mismatch");
 static_assert(sizeof(HGRBridgeStatusV1) == 32, "HGRBridgeStatusV1 size mismatch");
 

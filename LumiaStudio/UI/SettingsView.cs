@@ -412,7 +412,7 @@ public sealed class SettingsView
         // ====================================================================
         //  0.6. CAMERA VIEWFINDER OVERLAY & SCREENSHOT BURN-IN
         // ====================================================================
-        if (cameraViewfinder != null && StudioTheme.GlassCollapsingHeader("Camera Viewfinder Overlay & Screenshot Burn-In", hdrCyan, ImGuiTreeNodeFlags.None))
+        if (cameraViewfinder != null && StudioTheme.GlassCollapsingHeader("Frame Overlay & Screenshot Burn-In", hdrCyan, ImGuiTreeNodeFlags.None))
         {
             ImGui.Indent(6f);
             cameraViewfinder.DrawControls(
@@ -465,7 +465,7 @@ public sealed class SettingsView
             }
 
             // Auto-Load Full-Scene Presets (Gameplay & GPose)
-            string[] presetNames = BuildPresetComboList(sceneFiles);
+            string[] presetNames = BuildPresetComboList(sceneFiles, scenePresetDir);
 
             int gpIdx = FindPresetIndex(presetNames, cfg.AutoLoadGameplayPreset);
             ImGui.SetNextItemWidth(250f);
@@ -934,12 +934,12 @@ public sealed class SettingsView
         ImGui.EndChild();
     }
 
-    private static string[] BuildPresetComboList(string[] sceneFiles)
+    private static string[] BuildPresetComboList(string[] sceneFiles, string scenePresetDir)
     {
         var list = new string[sceneFiles.Length + 1];
         list[0] = "(None)";
         for (int i = 0; i < sceneFiles.Length; i++)
-            list[i + 1] = Path.GetFileNameWithoutExtension(sceneFiles[i]);
+            list[i + 1] = UserPresetStore.GetRelativeKey(scenePresetDir, sceneFiles[i]);
         return list;
     }
 

@@ -21,6 +21,9 @@ public sealed class StageDepthPresetDto
     public float Opacity { get; set; } = 1.0f;
     public float Exposure { get; set; } = 0.0f;
     public float BlurRadius { get; set; } = 0.0f;
+    public float BokehHighlight { get; set; } = 0.35f;
+    public float LightWrapStrength { get; set; } = 0.0f;
+    public float LightWrapRadius { get; set; } = 0.35f;
     public float Vignette { get; set; } = 0.18f;
     public int BlendMode { get; set; } = 0;
     public Vector3 SolidColor { get; set; } = new(0.14f, 0.15f, 0.18f);
@@ -43,6 +46,9 @@ public sealed class StageDepthPresetDto
         Opacity = s.Opacity,
         Exposure = s.Exposure,
         BlurRadius = s.BlurRadius,
+        BokehHighlight = s.BokehHighlight,
+        LightWrapStrength = s.LightWrapStrength,
+        LightWrapRadius = s.LightWrapRadius,
         Vignette = s.Vignette,
         BlendMode = s.BlendMode,
         SolidColor = s.SolidColor,
@@ -65,7 +71,10 @@ public sealed class StageDepthPresetDto
         s.FollowVerticalRoll = FollowVerticalRoll;
         s.Opacity = Math.Clamp(Opacity, 0f, 1f);
         s.Exposure = Math.Clamp(Exposure, -3f, 3f);
-        s.BlurRadius = Math.Clamp(BlurRadius, 0f, 6f);
+        s.BlurRadius = Math.Clamp(BlurRadius, 0f, 10f);
+        s.BokehHighlight = Math.Clamp(BokehHighlight, 0f, 1f);
+        s.LightWrapStrength = Math.Clamp(LightWrapStrength, 0f, 1f);
+        s.LightWrapRadius = Math.Clamp(LightWrapRadius, 0f, 1f);
         s.Vignette = Math.Clamp(Vignette, 0f, 1f);
         s.BlendMode = Math.Clamp(BlendMode, 0, 4);
         s.SolidColor = new Vector3(
@@ -175,10 +184,101 @@ public sealed class ParticlesPresetDto
     }
 }
 
+public sealed class ViewfinderPresetDto
+{
+    public bool GposeOnly { get; set; } = true;
+    public int Style { get; set; } = 0; // 0=Mirrorless..5=Android, 6..9=Live Broadcast, 10=Instagram Reels, 11=TikTok FYP
+    public int CaptureMode { get; set; } = 0; // 0=Photo, 1=Video (REC), 2=Broadcast (LIVE)
+    public float Opacity { get; set; } = 0.88f;
+    public float Scale { get; set; } = 1.00f;
+    public bool ShowGrid { get; set; } = true;
+    public bool ShowFocusBox { get; set; } = false;
+    public bool ShowHorizon { get; set; } = true;
+    public bool ShowTelemetry { get; set; } = true;
+    public bool ShowDateStamp { get; set; } = false;
+    public bool CinemaMatte { get; set; } = false;
+    public string CustomCameraLabel { get; set; } = string.Empty;
+    public string LiveViewers { get; set; } = "1.4K";
+    public string LiveLikes { get; set; } = "12.4K";
+    public string LiveAvatarFile { get; set; } = string.Empty;
+    public int LiveMaxComments { get; set; } = 6;
+    public List<LiveChatEntry>? LiveComments { get; set; }
+    public string SocialCaption { get; set; } = "Golden hour vibes in Eorzea #ffxiv #gpose";
+    public string SocialAudio { get; set; } = "Original Audio · Lumia Studio";
+    public string SocialComments { get; set; } = "1,747";
+    public string SocialBookmarks { get; set; } = "90.1K";
+    public string SocialShares { get; set; } = "85.8K";
+
+    public ViewfinderPresetDto CloneSanitized() => new()
+    {
+        GposeOnly = GposeOnly,
+        Style = Math.Clamp(Style, 0, 11),
+        CaptureMode = Math.Clamp(CaptureMode, 0, 2),
+        Opacity = Math.Clamp(Opacity, 0.20f, 1.00f),
+        Scale = Math.Clamp(Scale, 0.65f, 1.50f),
+        ShowGrid = ShowGrid,
+        ShowFocusBox = ShowFocusBox,
+        ShowHorizon = ShowHorizon,
+        ShowTelemetry = ShowTelemetry,
+        ShowDateStamp = ShowDateStamp,
+        CinemaMatte = CinemaMatte,
+        CustomCameraLabel = (CustomCameraLabel ?? string.Empty).Trim() is { Length: > 64 } lbl ? lbl[..64] : (CustomCameraLabel ?? string.Empty).Trim(),
+        LiveViewers = string.IsNullOrWhiteSpace(LiveViewers) ? "1.4K" : LiveViewers.Trim(),
+        LiveLikes = string.IsNullOrWhiteSpace(LiveLikes) ? "12.4K" : LiveLikes.Trim(),
+        LiveAvatarFile = string.IsNullOrWhiteSpace(LiveAvatarFile) ? string.Empty : Path.GetFileName(LiveAvatarFile.Trim()),
+        LiveMaxComments = Math.Clamp(LiveMaxComments, 0, 10),
+        LiveComments = LiveComments?.Take(10).Select(c => (c ?? new LiveChatEntry()).Clone()).ToList(),
+        SocialCaption = (SocialCaption ?? string.Empty).Trim() is { Length: > 160 } cap ? cap[..160] : (SocialCaption ?? string.Empty).Trim(),
+        SocialAudio = (SocialAudio ?? string.Empty).Trim() is { Length: > 80 } aud ? aud[..80] : (SocialAudio ?? string.Empty).Trim(),
+        SocialComments = string.IsNullOrWhiteSpace(SocialComments) ? "1,747" : SocialComments.Trim(),
+        SocialBookmarks = string.IsNullOrWhiteSpace(SocialBookmarks) ? "90.1K" : SocialBookmarks.Trim(),
+        SocialShares = string.IsNullOrWhiteSpace(SocialShares) ? "85.8K" : SocialShares.Trim(),
+    };
+}
+
+public sealed class StickerLayerPresetDto
+{
+    public bool Enabled { get; set; } = true;
+    public string FileName { get; set; } = string.Empty;
+    public float PosX { get; set; } = 0.50f;
+    public float PosY { get; set; } = 0.50f;
+    public float Scale { get; set; } = 0.28f;
+    public float Opacity { get; set; } = 1.00f;
+    public float RotationDeg { get; set; } = 0.0f;
+
+    public StickerLayerPresetDto CloneSanitized() => new()
+    {
+        Enabled = Enabled,
+        FileName = string.IsNullOrWhiteSpace(FileName) ? string.Empty : Path.GetFileName(FileName.Trim()),
+        PosX = Math.Clamp(PosX, 0f, 1f),
+        PosY = Math.Clamp(PosY, 0f, 1f),
+        Scale = Math.Clamp(Scale, 0.04f, 2.00f),
+        Opacity = Math.Clamp(Opacity, 0.05f, 1.00f),
+        RotationDeg = Math.Clamp(RotationDeg, -180f, 180f),
+    };
+}
+
+public sealed class StickersPresetDto
+{
+    public bool GposeOnly { get; set; } = true;
+    public bool AboveViewfinder { get; set; } = true;
+    public List<StickerLayerPresetDto> Layers { get; set; } = [];
+
+    public StickersPresetDto CloneSanitized() => new()
+    {
+        GposeOnly = GposeOnly,
+        AboveViewfinder = AboveViewfinder,
+        Layers = (Layers ?? [])
+            .Take(32)
+            .Select(l => (l ?? new StickerLayerPresetDto()).CloneSanitized())
+            .ToList(),
+    };
+}
+
 /// <summary>
 /// Unified Full-Scene Preset DTO saving Lighting (20 character-relative lights, Darkroom, Material, Shadows),
-/// SSGI & AO, GodRays, Camera ISP / Lens Optics DoF / Color Grading / Curves, Stage Depth, and 3D Particles
-/// in a single JSON file or shareable clipboard code (LUMIA1:...).
+/// SSGI & AO, GodRays, Camera ISP / Lens Optics DoF / Color Grading / Curves, Stage Depth, 3D Particles,
+/// Camera Viewfinder, and Multi-Layer Stickers in a single JSON file or shareable clipboard code (LUMIA1:...).
 /// </summary>
 public sealed class FullScenePresetDto
 {
@@ -186,7 +286,7 @@ public sealed class FullScenePresetDto
     public const string ColorClipboardPrefix = "LUMIACG1:";
     private const int MaxClipboardDecodedBytes = 512 * 1024;
 
-    public int FormatVersion { get; set; } = 4;
+    public int FormatVersion { get; set; } = 5;
     public bool LightingEnabled { get; set; } = true;
     public bool SsgiEnabled { get; set; } = false;
     public bool GodRaysEnabled { get; set; } = false;
@@ -194,6 +294,8 @@ public sealed class FullScenePresetDto
     public bool DoFEnabled { get; set; } = false;
     public bool StageDepthEnabled { get; set; } = false;
     public bool ParticlesEnabled { get; set; } = false;
+    public bool ViewfinderEnabled { get; set; } = false;
+    public bool StickersEnabled { get; set; } = false;
 
     public StudioPresetDto? Lighting { get; set; }
     public SsgiSettings? Ssgi { get; set; }
@@ -201,6 +303,8 @@ public sealed class FullScenePresetDto
     public ColorGradingSnapshot? Color { get; set; }
     public StageDepthPresetDto? StageDepth { get; set; }
     public ParticlesPresetDto? Particles { get; set; }
+    public ViewfinderPresetDto? Viewfinder { get; set; }
+    public StickersPresetDto? Stickers { get; set; }
 
     public static readonly JsonSerializerSettings JsonSettings = new()
     {
@@ -217,7 +321,11 @@ public sealed class FullScenePresetDto
         Vector3 anchorPos,
         Vector3 anchorFwd,
         StageDepthState? stageDepth = null,
-        ParticlesState? particles = null) => new()
+        ParticlesState? particles = null,
+        bool viewfinderEnabled = false,
+        ViewfinderPresetDto? viewfinder = null,
+        bool stickersEnabled = false,
+        StickersPresetDto? stickers = null) => new()
     {
         LightingEnabled   = studio.BridgeActive,
         SsgiEnabled       = ssgi.Enabled,
@@ -226,12 +334,16 @@ public sealed class FullScenePresetDto
         DoFEnabled        = color.DoFEnabled,
         StageDepthEnabled = stageDepth?.Enabled ?? false,
         ParticlesEnabled  = particles?.Enabled ?? false,
+        ViewfinderEnabled = viewfinderEnabled,
+        StickersEnabled   = stickersEnabled,
         Lighting          = studio.ExportPresetDto(anchorPos, anchorFwd),
         Ssgi              = ssgi.Settings.Clone(),
         GodRays           = godRays.Settings.Clone(),
         Color             = color.Current.DeepClone(),
         StageDepth        = stageDepth != null ? StageDepthPresetDto.FromState(stageDepth) : null,
         Particles         = particles != null ? ParticlesPresetDto.FromState(particles) : null,
+        Viewfinder        = viewfinder?.CloneSanitized(),
+        Stickers          = stickers?.CloneSanitized(),
     };
 
     public static void SaveToFile(
@@ -243,9 +355,14 @@ public sealed class FullScenePresetDto
         Vector3 anchorPos,
         Vector3 anchorFwd,
         StageDepthState? stageDepth = null,
-        ParticlesState? particles = null)
+        ParticlesState? particles = null,
+        bool viewfinderEnabled = false,
+        ViewfinderPresetDto? viewfinder = null,
+        bool stickersEnabled = false,
+        StickersPresetDto? stickers = null)
     {
-        var dto = Capture(studio, ssgi, godRays, color, anchorPos, anchorFwd, stageDepth, particles);
+        var dto = Capture(studio, ssgi, godRays, color, anchorPos, anchorFwd, stageDepth, particles,
+            viewfinderEnabled, viewfinder, stickersEnabled, stickers);
 
         string? dir = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(dir))
@@ -263,14 +380,17 @@ public sealed class FullScenePresetDto
         Vector3 anchorPos,
         Vector3 anchorFwd,
         StageDepthState? stageDepth = null,
-        ParticlesState? particles = null)
+        ParticlesState? particles = null,
+        Action<bool, ViewfinderPresetDto>? onApplyViewfinder = null,
+        Action<bool, StickersPresetDto>? onApplyStickers = null)
     {
         try
         {
             if (!SafeShellHelper.TryReadBoundedText(path, SafeShellHelper.MaxPresetJsonBytes, out string json))
                 return false;
 
-            return ApplyJson(json, studio, ssgi, godRays, color, anchorPos, anchorFwd, stageDepth, particles);
+            return ApplyJson(json, studio, ssgi, godRays, color, anchorPos, anchorFwd, stageDepth, particles,
+                onApplyViewfinder, onApplyStickers);
         }
         catch
         {
@@ -286,9 +406,14 @@ public sealed class FullScenePresetDto
         Vector3 anchorPos,
         Vector3 anchorFwd,
         StageDepthState? stageDepth = null,
-        ParticlesState? particles = null)
+        ParticlesState? particles = null,
+        bool viewfinderEnabled = false,
+        ViewfinderPresetDto? viewfinder = null,
+        bool stickersEnabled = false,
+        StickersPresetDto? stickers = null)
     {
-        var dto = Capture(studio, ssgi, godRays, color, anchorPos, anchorFwd, stageDepth, particles);
+        var dto = Capture(studio, ssgi, godRays, color, anchorPos, anchorFwd, stageDepth, particles,
+            viewfinderEnabled, viewfinder, stickersEnabled, stickers);
         string json = JsonConvert.SerializeObject(dto, Formatting.None, JsonSettings);
         return EncodeClipboardPayload(SceneClipboardPrefix, json);
     }
@@ -302,11 +427,14 @@ public sealed class FullScenePresetDto
         Vector3 anchorPos,
         Vector3 anchorFwd,
         StageDepthState? stageDepth = null,
-        ParticlesState? particles = null)
+        ParticlesState? particles = null,
+        Action<bool, ViewfinderPresetDto>? onApplyViewfinder = null,
+        Action<bool, StickersPresetDto>? onApplyStickers = null)
     {
         if (!TryDecodeClipboardPayload(code, SceneClipboardPrefix, out string json))
             return false;
-        return ApplyJson(json, studio, ssgi, godRays, color, anchorPos, anchorFwd, stageDepth, particles);
+        return ApplyJson(json, studio, ssgi, godRays, color, anchorPos, anchorFwd, stageDepth, particles,
+            onApplyViewfinder, onApplyStickers);
     }
 
     public static string ExportColorLookCode(ColorGradingSnapshot snap)
@@ -385,7 +513,9 @@ public sealed class FullScenePresetDto
         Vector3 anchorPos,
         Vector3 anchorFwd,
         StageDepthState? stageDepth,
-        ParticlesState? particles)
+        ParticlesState? particles,
+        Action<bool, ViewfinderPresetDto>? onApplyViewfinder,
+        Action<bool, StickersPresetDto>? onApplyStickers)
     {
         try
         {
@@ -423,6 +553,12 @@ public sealed class FullScenePresetDto
                 dto.Particles.ApplyTo(particles);
                 particles.Enabled = dto.ParticlesEnabled;
             }
+
+            if (onApplyViewfinder != null && dto.Viewfinder != null)
+                onApplyViewfinder(dto.ViewfinderEnabled, dto.Viewfinder.CloneSanitized());
+
+            if (onApplyStickers != null && dto.Stickers != null)
+                onApplyStickers(dto.StickersEnabled, dto.Stickers.CloneSanitized());
 
             studio.BridgeActive  = dto.LightingEnabled;
             ssgi.Enabled         = dto.SsgiEnabled;

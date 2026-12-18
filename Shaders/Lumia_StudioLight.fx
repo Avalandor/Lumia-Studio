@@ -1,6 +1,6 @@
 // ============================================================================
-//  Lumia_StudioLight.fx  (v1.8.3)
-//  @version 1.0.0
+//  Lumia_StudioLight.fx  (v1.9.0)
+//  @version 1.2.0
 //  Pure Plugin-Driven 8-Light Studio Lighting, Contact-Hardening Shadows,
 //  and V-Ray Style Tube / Ring / 3D Curved Spline Lights + Visible 3D Neon
 //  for FFXIV GPose — 100% Controlled by LumiaStudio Dalamud Plugin
@@ -165,7 +165,7 @@ namespace LumiaStudioLight
     struct ResolvedLight
     {
         bool   enabled;
-        int    type;           // 0=Softbox, 1=Spot, 2=Point, 3=Sun, 4=Tube, 5=Ring, 6=Spline, 7=Plane, 8=IES
+        int    type;           // 0=Softbox, 1=Spot, 2=Point, 3=Sun, 4=Tube, 5=Ring, 6=Spline, 7=Plane, 8=IES, 9=Spiral, 10=Sphere Neon Orb
         int    gobo;           // Spot Gobo / Spline Shape / Plane Two-Sided / IES Slot (0..3)
         int    shadowSlot;     // -1 = No Shadow, 0..7 = Dynamic Shadow Channel
         float3 viewPos;
@@ -547,41 +547,77 @@ namespace LumiaStudioLight
         outWorldPhase = bin * (2.0 * HSL_PI / 4096.0);
     }
 
+    void EvalHelixRadiusProfile(float R0, float taper, int styleMode, float s, out float r, out float dr, out float d2r, out float zFrac)
+    {
+        if (styleMode == 3)
+        {
+            // Style 3: Spindle / Barrel Coil (pinched at both ends, full bulge at s = 0.5)
+            float pinch = clamp(taper, 0.05, 0.95);
+            float amp   = R0 * (1.0 - pinch);
+            float sp    = sin(HSL_PI * s);
+            float cp    = cos(HSL_PI * s);
+            r     = R0 * pinch + amp * sp;
+            dr    = amp * HSL_PI * cp;
+            d2r   = -amp * (HSL_PI * HSL_PI) * sp;
+            zFrac = s;
+        }
+        else if (styleMode == 4)
+        {
+            // Style 4: Flat Archimedean Spiral / Portal Disc (lies in plane at p0 perpendicular to axis)
+            float hole = clamp(taper, 0.02, 0.85);
+            r     = R0 * lerp(hole, 1.0, s);
+            dr    = R0 * (1.0 - hole);
+            d2r   = 0.0;
+            zFrac = 0.0;
+        }
+        else
+        {
+            // Styles 0/1/2: Single Helix, Double Helix (DNA), Tapered Vortex
+            r     = R0 * lerp(1.0, taper, s);
+            dr    = R0 * (taper - 1.0);
+            d2r   = 0.0;
+            zFrac = s;
+        }
+    }
+
     float3 EvalHelixPoint(
         float3 p0, float3 axis, float H, float3 u, float3 v,
-        float R0, float taper, float omega, float phase, float s)
+        float R0, float taper, float omega, float phase, int styleMode, float s)
     {
-        float r = R0 * lerp(1.0, taper, s);
+        float r, dr, d2r, zFrac;
+        EvalHelixRadiusProfile(R0, taper, styleMode, s, r, dr, d2r, zFrac);
         float a = omega * s + phase;
-        return p0 + axis * (s * H) + (u * cos(a) + v * sin(a)) * r;
+        return p0 + axis * (zFrac * H) + (u * cos(a) + v * sin(a)) * r;
     }
 
     float3 EvalHelixTangent(
         float3 axis, float H, float3 u, float3 v,
-        float R0, float taper, float omega, float phase, float s)
+        float R0, float taper, float omega, float phase, int styleMode, float s)
     {
-        float r  = R0 * lerp(1.0, taper, s);
-        float dr = R0 * (taper - 1.0);
+        float r, dr, d2r, zFrac;
+        EvalHelixRadiusProfile(R0, taper, styleMode, s, r, dr, d2r, zFrac);
         float a  = omega * s + phase;
         float ca = cos(a);
         float sa = sin(a);
-        return axis * H + u * (dr * ca - r * omega * sa) + v * (dr * sa + r * omega * ca);
+        float hTerm = (styleMode == 4) ? 0.0 : H;
+        return axis * hTerm + u * (dr * ca - r * omega * sa) + v * (dr * sa + r * omega * ca);
     }
 
     float3 EvalHelixAccel(
         float3 u, float3 v,
-        float R0, float taper, float omega, float phase, float s)
+        float R0, float taper, float omega, float phase, int styleMode, float s)
     {
-        float r  = R0 * lerp(1.0, taper, s);
-        float dr = R0 * (taper - 1.0);
+        float r, dr, d2r, zFrac;
+        EvalHelixRadiusProfile(R0, taper, styleMode, s, r, dr, d2r, zFrac);
         float a  = omega * s + phase;
         float ca = cos(a);
         float sa = sin(a);
         float w2 = omega * omega;
-        return u * (-2.0 * dr * omega * sa - r * w2 * ca) + v * (2.0 * dr * omega * ca - r * w2 * sa);
+        float radC = d2r - r * w2;
+        return u * (radC * ca - 2.0 * dr * omega * sa) + v * (radC * sa + 2.0 * dr * omega * ca);
     }
 
-    // O(1) C1-continuous normal-guided smooth emitter lookup on 3D helix
+    // O(1) C1-continuous normal-guided smooth emitter lookup on 3D helix / spindle / flat portal
     // Uses zero-boundary windowed inverse-distance blending across adjacent turns so there is
     // ZERO Voronoi diagonal seam or hard switch across skin/arms/chest at any zoom/FOV!
     float3 ClosestPointOnHelixToPoint(
@@ -594,21 +630,34 @@ namespace LumiaStudioLight
         BuildChordBasis(axis, u, v);
 
         float3 rel     = p - p0;
-        float  sHit    = saturate(dot(rel, axis) / H);
-        float  rLocal  = max(R0 * lerp(1.0, taper, sHit), 0.08);
         float3 relRad  = rel - axis * dot(rel, axis);
         float  radDist = length(relRad);
+        float  sHit;
+        float  rLocal;
+        if (styleMode == 4)
+        {
+            float hole = clamp(taper, 0.02, 0.85);
+            sHit   = saturate((radDist / max(R0, 1e-4) - hole) / max(1.0 - hole, 0.05));
+            rLocal = max(R0 * lerp(hole, 1.0, sHit), 0.08);
+        }
+        else
+        {
+            sHit = saturate(dot(rel, axis) / H);
+            float rTmp, drTmp, d2rTmp, zTmp;
+            EvalHelixRadiusProfile(R0, taper, styleMode, sHit, rTmp, drTmp, d2rTmp, zTmp);
+            rLocal = max(rTmp, 0.08);
+        }
 
         // Smoothly bias azimuth toward surface normal when inside the spiral cylinder
         float3 nRad    = surfN - axis * dot(surfN, axis);
         float  nLen    = length(nRad);
         float3 nDir    = (nLen > 1e-4) ? (nRad / nLen) : u;
-        float  insideW = smoothstep(rLocal * 1.15, rLocal * 0.15, radDist);
+        float  insideW = (styleMode == 4) ? 0.0 : smoothstep(rLocal * 1.15, rLocal * 0.15, radDist);
         float3 guideR  = relRad + nDir * (insideW * rLocal * 0.95);
         float  theta   = atan2(dot(guideR, v), dot(guideR, u));
         float  omega   = 2.0 * HSL_PI * turns;
 
-        float turnPitch = H / max(turns, 0.5);
+        float turnPitch = ((styleMode == 4) ? R0 : H) / max(turns, 0.5);
         float softR2    = max(turnPitch * 0.48, 0.22);
         softR2 *= softR2;
 
@@ -630,7 +679,7 @@ namespace LumiaStudioLight
                 // Smooth window hits exactly 0.0 at |kCand - kFloat| = 1.5 -> ZERO floor() boundary pop!
                 float winW  = smoothstep(1.50, 0.35, abs(kCand - kFloat));
                 float s     = saturate((theta - phase + 2.0 * HSL_PI * kCand) / max(omega, 1e-4));
-                float3 hp   = EvalHelixPoint(p0, axis, H, u, v, R0, taper, omega, phase, s);
+                float3 hp   = EvalHelixPoint(p0, axis, H, u, v, R0, taper, omega, phase, styleMode, s);
                 float3 d    = hp - p;
                 float  d2   = dot(d, d);
                 float  face = lerp(1.0, 0.30 + 0.70 * saturate(dot(normalize(d + 1e-5), surfN)), insideW);
@@ -644,10 +693,10 @@ namespace LumiaStudioLight
 
         if (sumW > 1e-6)
             return sumPt / sumW;
-        return EvalHelixPoint(p0, axis, H, u, v, R0, taper, omega, worldPhase, sHit);
+        return EvalHelixPoint(p0, axis, H, u, v, R0, taper, omega, worldPhase, styleMode, sHit);
     }
 
-    // O(1) depth-aware closest point on 3D helix to camera ray using Damped Full-Newton (with 2nd-order curvature P''(s)!)
+    // O(1) depth-aware closest point on 3D helix / spindle / flat portal to camera ray using Damped Full-Newton (with 2nd-order curvature P''(s)!)
     // Eliminates elbow starburst/caustic streaks completely (error ~1e-5 right across tangent silhouettes!).
     void ClosestPointOnHelixToRay(
         float3 rayDir, float sceneZ, float occMargin,
@@ -672,25 +721,43 @@ namespace LumiaStudioLight
         float dY = dot(rayDir, v);
         float dZ = dot(rayDir, axis);
 
-        // Exact cone/cylinder surface intersection: (oX+t*dX)^2 + (oY+t*dY)^2 = (R0 + dr*(oZ+t*dZ))^2
-        float dr = R0 * (taper - 1.0) / H;
-        float rO = R0 + dr * oZ;
-        float rD = dr * dZ;
-        float qa = dX * dX + dY * dY - rD * rD;
-        float qb = oX * dX + oY * dY - rO * rD;
-        float qc = oX * oX + oY * oY - rO * rO;
-
-        float tMid = -(oX * dX + oY * dY) / max(dX * dX + dY * dY, 1e-6);
-        float disc = qb * qb - qa * qc;
-
-        float tCand[3] = { -1.0, -1.0, tMid };
-        if (disc > 0.0 && abs(qa) > 1e-5)
+        float tCand[3] = { -1.0, -1.0, -1.0 };
+        if (styleMode == 4)
         {
-            float sd = sqrt(disc);
-            float t1 = (-qb - sd) / qa;
-            float t2 = (-qb + sd) / qa;
-            tCand[0] = min(t1, t2);
-            tCand[1] = max(t1, t2);
+            // Flat Spiral / Portal: exact plane intersection at p0 with normal = axis (+ grazing fallback)
+            float tPlane = (abs(dZ) > 0.03) ? (-oZ / dZ) : max(dot(p0, rayDir), 0.08);
+            tCand[0] = tPlane;
+            // Edge-on fallback seeds near rim when viewing nearly parallel to the disc plane
+            if (abs(dZ) <= 0.12)
+            {
+                float tNear = max(dot(p0, rayDir), 0.08);
+                tCand[1] = max(tNear - R0 * 0.65, 0.08);
+                tCand[2] = tNear + R0 * 0.65;
+            }
+        }
+        else
+        {
+            // Exact cone/cylinder surface intersection (for Spindle style 3, use effective cylinder radius 0.72*R0 + axis)
+            float dr = (styleMode == 3) ? 0.0 : (R0 * (taper - 1.0) / H);
+            float rBase = (styleMode == 3) ? (R0 * 0.72) : R0;
+            float rO = rBase + dr * oZ;
+            float rD = dr * dZ;
+            float qa = dX * dX + dY * dY - rD * rD;
+            float qb = oX * dX + oY * dY - rO * rD;
+            float qc = oX * oX + oY * oY - rO * rO;
+
+            float tMid = -(oX * dX + oY * dY) / max(dX * dX + dY * dY, 1e-6);
+            float disc = qb * qb - qa * qc;
+
+            tCand[2] = tMid;
+            if (disc > 0.0 && abs(qa) > 1e-5)
+            {
+                float sd = sqrt(disc);
+                float t1 = (-qb - sd) / qa;
+                float t2 = (-qb + sd) / qa;
+                tCand[0] = min(t1, t2);
+                tCand[1] = max(t1, t2);
+            }
         }
 
         float visDist2 = 1e12;
@@ -711,15 +778,27 @@ namespace LumiaStudioLight
                 float tH = tCand[ci];
                 if (tH <= 0.02)
                     continue;
-                float sHit  = saturate((oZ + tH * dZ) / H);
-                float theta = atan2(oY + tH * dY, oX + tH * dX);
+                float hx = oX + tH * dX;
+                float hy = oY + tH * dY;
+                float theta = atan2(hy, hx);
+                float sHit;
+                if (styleMode == 4)
+                {
+                    float hole = clamp(taper, 0.02, 0.85);
+                    float rho  = sqrt(hx * hx + hy * hy);
+                    sHit = saturate((rho / max(R0, 1e-4) - hole) / max(1.0 - hole, 0.05));
+                }
+                else
+                {
+                    sHit = saturate((oZ + tH * dZ) / H);
+                }
                 float kCtr  = floor((omega * sHit + phase - theta) / (2.0 * HSL_PI) + 0.5);
 
                 [loop]
                 for (int dk = -1; dk <= 1; ++dk)
                 {
                     float s = saturate((theta - phase + 2.0 * HSL_PI * (kCtr + float(dk))) / max(omega, 1e-4));
-                    float3 hp = EvalHelixPoint(p0, axis, H, u, v, R0, taper, omega, phase, s);
+                    float3 hp = EvalHelixPoint(p0, axis, H, u, v, R0, taper, omega, phase, styleMode, s);
                     float  tR = max(dot(hp, rayDir), 0.0);
                     float3 q  = hp - rayDir * tR;
                     float  curD2 = dot(q, q);
@@ -727,8 +806,8 @@ namespace LumiaStudioLight
                     [loop]
                     for (int it = 0; it < 5; ++it)
                     {
-                        float3 tg   = EvalHelixTangent(axis, H, u, v, R0, taper, omega, phase, s);
-                        float3 acc  = EvalHelixAccel(u, v, R0, taper, omega, phase, s);
+                        float3 tg   = EvalHelixTangent(axis, H, u, v, R0, taper, omega, phase, styleMode, s);
+                        float3 acc  = EvalHelixAccel(u, v, R0, taper, omega, phase, styleMode, s);
                         float3 tgp  = tg  - rayDir * dot(tg,  rayDir);
                         float3 accp = acc - rayDir * dot(acc, rayDir);
 
@@ -740,7 +819,7 @@ namespace LumiaStudioLight
                         float ds   = clamp(-g1 / hess, -maxStep, maxStep);
 
                         float  sTry  = saturate(s + ds);
-                        float3 hp2   = EvalHelixPoint(p0, axis, H, u, v, R0, taper, omega, phase, sTry);
+                        float3 hp2   = EvalHelixPoint(p0, axis, H, u, v, R0, taper, omega, phase, styleMode, sTry);
                         float  tR2   = max(dot(hp2, rayDir), 0.0);
                         float3 q2    = hp2 - rayDir * tR2;
                         float  d2Try = dot(q2, q2);
@@ -753,7 +832,7 @@ namespace LumiaStudioLight
                         {
                             // Damped fallback prevents any overshoot/oscillation at tangent elbows
                             sTry  = saturate(s + ds * 0.35);
-                            hp2   = EvalHelixPoint(p0, axis, H, u, v, R0, taper, omega, phase, sTry);
+                            hp2   = EvalHelixPoint(p0, axis, H, u, v, R0, taper, omega, phase, styleMode, sTry);
                             tR2   = max(dot(hp2, rayDir), 0.0);
                             q2    = hp2 - rayDir * tR2;
                             d2Try = dot(q2, q2);
@@ -1086,6 +1165,19 @@ namespace LumiaStudioLight
                     emitterPos = smoothPt;
                 }
             }
+            else if (Lgt.type == 10)
+            {
+                // Type 10: 3D Sphere / Neon Orb Light — true spherical disk penumbra proportional to Sphere Radius
+                float sphereR = clamp(Lgt.size, 0.03, 2.50);
+                if (enableProg && perLightPenumbra > 0.002)
+                {
+                    float3 toCenter = normalize(Lgt.viewPos - viewPos + 1e-5);
+                    float3 uS, vS;
+                    BuildChordBasis(toCenter, uS, vS);
+                    float emitterR = sphereR * clamp(perLightPenumbra, 0.10, 1.35);
+                    emitterPos = Lgt.viewPos + (uS * diskSample.x + vS * diskSample.y) * emitterR;
+                }
+            }
             else if (enableProg && perLightPenumbra > 0.002)
             {
                 float3 toCenter  = normalize(Lgt.viewPos - viewPos + 1e-5);
@@ -1275,6 +1367,17 @@ namespace LumiaStudioLight
         return 1.0;
     }
 
+    // Height-Correlated Smith GGX Visibility Function (Heitz 2014 / Frostbite / UE4 PBR)
+    float Vis_SmithGGXCorrelated(float NdotV, float NdotL, float alpha)
+    {
+        float a2   = alpha * alpha;
+        float nv   = max(NdotV, 0.001);
+        float nl   = max(NdotL, 0.001);
+        float ggxV = nl * sqrt(nv * nv * (1.0 - a2) + a2);
+        float ggxL = nv * sqrt(nl * nl * (1.0 - a2) + a2);
+        return 0.5 / max(ggxV + ggxL, 1e-4);
+    }
+
     float3 EvaluateStudioLight(
         float3 viewPos,
         float3 normal,
@@ -1283,6 +1386,7 @@ namespace LumiaStudioLight
         float  skinAffinity,
         float  pixelRoughness,
         float  pixelSpecMult,
+        float  pixelMetallic,
         float  normalVar,
         float  hairEdgeFactor,
         ResolvedLight Lgt,
@@ -1538,6 +1642,32 @@ namespace LumiaStudioLight
             customSpec = true;
             customRadius = tubeR;
         }
+        else if (Lgt.type == 10)
+        {
+            // Type 10: Analytical 3D Sphere Area Light (Karis Representative Point + Spherical Wrap!)
+            float  sphereR    = clamp(Lgt.size, 0.03, 2.50);
+            float3 toSphere   = Lgt.viewPos - viewPos;
+            float  centerDist = length(toSphere);
+            L = toSphere / max(centerDist, 1e-4);
+
+            // Surface distance from outer shell of the sphere prevents harsh clipping right beside the orb
+            dist = max(centerDist - sphereR * 0.72, 0.04);
+            float areaGain  = 1.0 + clamp(sphereR * 0.45, 0.0, 0.85);
+            float invSq     = areaGain / (1.0 + (dist * dist) / (sphereR * sphereR + 1.15));
+            float rangeFade = saturate(1.0 - pow(centerDist / max(Lgt.range, 0.1), 4.0));
+            attenuation     = invSq * rangeFade * rangeFade;
+
+            // Smooth omnidirectional solid-angle wrap proportional to sphere radius
+            areaWrapBoost = saturate(sphereR / max(centerDist + 0.25, 0.25) * 0.68);
+
+            // Karis PBR Sphere Specular Representative Point (crisp round catchlights in eyes & glossy surfaces)
+            float3 centerToRay = dot(toSphere, R) * R - toSphere;
+            float  distToRay   = length(centerToRay);
+            float  tSoft       = sphereR / max(distToRay, sphereR + 1e-4);
+            specL = normalize(toSphere + centerToRay * tSoft + 1e-5);
+            customSpec   = true;
+            customRadius = clamp(sphereR, 0.04, 0.65);
+        }
         else
         {
             float3 diff = Lgt.viewPos - viewPos;
@@ -1621,21 +1751,40 @@ namespace LumiaStudioLight
             areaNorm = (alpha * alpha) / max(alphaPrime * alphaPrime, 1e-4);
         }
 
-        float3 H = normalize(specL + viewDir + 1e-5);
-        float NdotH = saturate(dot(normal, H));
+        float3 H     = normalize(specL + viewDir + 1e-5);
+        float  NdotH = saturate(dot(normal, H));
+        float  VdotH = saturate(dot(viewDir, H));
+        float  LdotH = saturate(dot(specL, H));
+        float  NdotL_spec = saturate(dot(normal, specL));
 
-        float a2 = alphaPrime * alphaPrime;
+        // 1. GGX Microfacet Normal Distribution (D) with Karis Area-Light Normalization
+        float a2    = alphaPrime * alphaPrime;
         float denom = (NdotH * NdotH * (a2 - 1.0) + 1.0);
-        float D = (a2 * areaNorm) / (HSL_PI * denom * denom + 1e-5);
+        float D     = (a2 * areaNorm) / (HSL_PI * denom * denom + 1e-5);
 
-        float F = 0.04 + 0.96 * pow(1.0 - saturate(dot(H, viewDir)), 5.0) * (1.0 - hairEdgeFactor * 0.90);
-        float specMask = smoothstep(-0.15, 0.35, NdotL) * (1.0 - hairEdgeFactor * 0.96);
-        float spec = D * F * (0.25 / max(NdotV + 0.25, 0.25)) * GetSpecularStrength() * pixelSpecMult * specMask;
-        spec = min(spec, 1.85);
+        // 2. Height-Correlated Smith GGX Visibility (V) * cosine irradiance NdotL
+        float V = Vis_SmithGGXCorrelated(NdotV, NdotL_spec, alphaPrime) * NdotL_spec;
 
-        float3 diffuseTerm  = pseudoAlbedo * diffuseFactor;
-        float3 specTint     = lerp(float3(1.0, 1.0, 1.0), saturate(pseudoAlbedo * 1.15), 0.35);
-        float3 specularTerm = specTint * spec;
+        // 3. Schlick Fresnel (F) with Dielectric (0.04) vs G-Buffer Metallic (tinted Albedo) split
+        float3 dielectricF0 = lerp(float3(0.04, 0.04, 0.04), saturate(pseudoAlbedo * 0.12 + 0.03), 0.15);
+        float3 F0           = lerp(dielectricF0, saturate(pseudoAlbedo * 1.18), pixelMetallic);
+        float  fresnel5     = pow(1.0 - VdotH, 5.0);
+        float3 F            = F0 + (1.0 - F0) * fresnel5 * (1.0 - hairEdgeFactor * 0.90);
+
+        float  specMask = smoothstep(-0.12, 0.32, NdotL) * (1.0 - hairEdgeFactor * 0.96);
+        float  specCore = D * V * GetSpecularStrength() * pixelSpecMult * specMask * 1.15;
+        float3 specularTerm = min(F * specCore, float3(2.10, 2.10, 2.10));
+
+        // 4. Energy Conservation (kD = 1 - F) + Disney / Burley Roughness-Aware Diffuse
+        float  Fd90         = 0.5 + 2.0 * rough * LdotH * LdotH;
+        float  lightScatter = 1.0 + (Fd90 - 1.0) * pow(1.0 - saturate(NdotL), 5.0);
+        float  viewScatter  = 1.0 + (Fd90 - 1.0) * pow(1.0 - NdotV, 5.0);
+        float  burleyMod    = clamp(lightScatter * viewScatter, 0.75, 1.32);
+        float  pbrDiffuse   = diffuseFactor * lerp(1.0, burleyMod, 0.65);
+
+        // Retain 28% base diffuse on metals so darkroom GPose scenes without IBL never crush armor black
+        float3 kD          = saturate(1.0 - F) * (1.0 - pixelMetallic * 0.72);
+        float3 diffuseTerm = kD * pseudoAlbedo * pbrDiffuse;
 
         return lightColor * Lgt.intensity * attenuation * backGate * (shadowVis * (diffuseTerm + specularTerm) + sssTerm);
     }
@@ -2298,11 +2447,11 @@ namespace LumiaStudioLight
             for (int st = 0; st < strands; ++st)
             {
                 float ph = worldPhase + ((st == 1) ? HSL_PI : 0.0);
-                float3 prevP = EvalHelixPoint(p0, ax, H, uH, vH, R0, taper, omega, ph, 0.0);
+                float3 prevP = EvalHelixPoint(p0, ax, H, uH, vH, R0, taper, omega, ph, Lgt.gobo, 0.0);
                 [loop]
                 for (int hi = 1; hi <= 48; ++hi)
                 {
-                    float3 curP = EvalHelixPoint(p0, ax, H, uH, vH, R0, taper, omega, ph, float(hi) / 48.0);
+                    float3 curP = EvalHelixPoint(p0, ax, H, uH, vH, R0, taper, omega, ph, Lgt.gobo, float(hi) / 48.0);
                     axisMask = max(axisMask, Segment3DMask(uv, prevP, curP, lineThick * 1.25, sceneZ));
                     prevP = curP;
                 }
@@ -2314,6 +2463,28 @@ namespace LumiaStudioLight
                 {
                     float dE = length((uv - eUV) * float2(BUFFER_ASPECT_RATIO, 1.0));
                     axisMask = max(axisMask, 1.0 - smoothstep(0.005, 0.0085, dE));
+                }
+            }
+        }
+        else if (Lgt.type == 10)
+        {
+            // Type 10: 3D Sphere / Neon Orb wireframe (3 orthogonal great circles matching Sphere Radius)
+            float sphereR = clamp(Lgt.size, 0.03, 2.50);
+            float3 axesA[3] = { float3(1.0, 0.0, 0.0), float3(1.0, 0.0, 0.0), float3(0.0, 1.0, 0.0) };
+            float3 axesB[3] = { float3(0.0, 1.0, 0.0), float3(0.0, 0.0, 1.0), float3(0.0, 0.0, 1.0) };
+            [loop]
+            for (int rIdx = 0; rIdx < 3; ++rIdx)
+            {
+                float3 aU = axesA[rIdx];
+                float3 aV = axesB[rIdx];
+                float3 prevS = lightPos + aU * sphereR;
+                [loop]
+                for (int si = 1; si <= 24; ++si)
+                {
+                    float ang = (float(si) / 24.0) * (2.0 * HSL_PI);
+                    float3 curS = lightPos + (aU * cos(ang) + aV * sin(ang)) * sphereR;
+                    wireMask = max(wireMask, Segment3DMask(uv, prevS, curS, lineThick * 0.95, sceneZ));
+                    prevS = curS;
                 }
             }
         }
@@ -2514,9 +2685,9 @@ namespace LumiaStudioLight
                 float  worldPhase;
                 UnpackSpiralExtra(Lgt.extraParam, tubeR, worldPhase);
 
-                float3 bCtr = 0.5 * (p0 + p1);
-                float  halfH = 0.5 * length(p1 - p0);
-                float  Rmax  = max(R0, R0 * taper);
+                float3 bCtr  = (Lgt.gobo == 4) ? p0 : (0.5 * (p0 + p1));
+                float  halfH = (Lgt.gobo == 4) ? 0.0 : (0.5 * length(p1 - p0));
+                float  Rmax  = (Lgt.gobo == 3 || Lgt.gobo == 4) ? R0 : max(R0, R0 * taper);
                 float  bRad  = sqrt(halfH * halfH + Rmax * Rmax) + ComputeNeonHaloReach(tubeR, false) + 0.08;
                 float  tB    = max(dot(bCtr, rayDir), 0.0);
                 float3 dB    = rayDir * tB - bCtr;
@@ -2526,8 +2697,33 @@ namespace LumiaStudioLight
                 float occMargin = tubeR * 0.35 + max(tubeR * 0.70, 0.020);
                 ClosestPointOnHelixToRay(rayDir, sceneZ, occMargin, p0, p1, R0, taper, turns, Lgt.gobo, worldPhase, bestDist2, bestHitZ);
             }
+            else if (Lgt.type == 10)
+            {
+                // Type 10: O(1) Analytical 3D Sphere / Neon Orb (Solid Neon, Hollow Rim/Plasma, Soft Frosted)
+                float3 ctr     = Lgt.viewPos;
+                float  sphereR = clamp(Lgt.size, 0.03, 2.50);
+                tubeR = sphereR;
+
+                float  bRad = sphereR + ComputeNeonHaloReach(sphereR, false) + 0.08;
+                float  tCtr = max(dot(ctr, rayDir), 0.0);
+                float3 dVec = rayDir * tCtr - ctr;
+                float  d2   = dot(dVec, dVec);
+                if (d2 > bRad * bRad)
+                    continue;
+
+                // Exact front-hemisphere surface depth inside the sphere for razor-accurate hair/hand occlusion
+                float insideChord = (d2 < sphereR * sphereR) ? sqrt(max(sphereR * sphereR - d2, 0.0)) : 0.0;
+                float tHit        = max(tCtr - insideChord, 0.08);
+                float hz          = rayDir.z * tHit;
+                if (hz > 0.08)
+                {
+                    bestDist2 = d2;
+                    bestHitZ  = hz;
+                }
+            }
 
             bool  isPlane     = (Lgt.type == 7);
+            bool  isSphere    = (Lgt.type == 10);
             float bodyR       = isPlane ? 0.0 : tubeR;
             float haloScale   = min(tubeR, 0.14) + max(tubeR - 0.14, 0.0) * 0.25;
             float haloEnd     = max(haloScale * 9.0, 0.55);
@@ -2537,8 +2733,8 @@ namespace LumiaStudioLight
             {
                 float dist     = sqrt(bestDist2);
                 float surfDist = max(dist - bodyR, 0.0);
-                float occSpan  = isPlane ? 0.018 : max(tubeR * 0.70, 0.020);
-                float occBias  = isPlane ? 0.008 : (tubeR * 0.35);
+                float occSpan  = isPlane ? 0.018 : (isSphere ? clamp(tubeR * 0.18, 0.014, 0.055) : max(tubeR * 0.70, 0.020));
+                float occBias  = isPlane ? 0.008 : (isSphere ? clamp(tubeR * 0.08, 0.006, 0.025) : (tubeR * 0.35));
 
                 // Center pixel uses min(rawDepth, Median5) so 1px hair strands block neon cleanly
                 // AND checkerboard dither holes remain sealed without 1px dark outline dilation.
@@ -2559,17 +2755,54 @@ namespace LumiaStudioLight
                 if (occCore > 0.001 || occHalo > 0.001)
                 {
                     float3 neonCol  = SRGBToLinear(saturate(KelvinToRGB(Lgt.kelvin) * Lgt.colorTint));
-                    float3 coreCol  = lerp(neonCol, float3(1.0, 1.0, 1.0), 0.58);
-                    float  coreMask = isPlane
-                        ? (1.0 - smoothstep(0.0, max(tubeR * 0.65, 0.015), dist))
-                        : (1.0 - smoothstep(tubeR * 0.55, tubeR * 1.08, dist));
-                    // Smooth zero-boundary envelope guarantees ZERO hard halo cutoff even at max Tube Radius!
+                    // Smooth zero-boundary envelope guarantees ZERO hard halo cutoff even at max Radius!
                     float  haloEnv  = 1.0 - smoothstep(haloEnd * 0.35, haloEnd, surfDist);
                     float  haloNear = exp(-surfDist / max(haloScale * 1.35, 0.020)) * 0.36 * haloEnv;
                     float  haloFar  = exp(-surfDist / max(haloScale * 3.10, 0.045)) * 0.09 * haloEnv;
 
-                    float3 coreOut = coreCol * (coreMask * 1.65 * occCore);
+                    float3 coreOut;
                     float3 haloOut = neonCol * ((haloNear + haloFar) * occHalo);
+
+                    if (isSphere)
+                    {
+                        float rNorm   = dist / max(tubeR, 1e-4);
+                        float ndotv   = sqrt(saturate(1.0 - rNorm * rNorm));
+                        float aaWidth = max(GetPixelWorldSize(bestHitZ) * 1.35 / max(tubeR, 0.03), 0.015);
+                        float orbMask = 1.0 - smoothstep(1.0 - aaWidth, 1.0 + aaWidth, rNorm);
+
+                        if (Lgt.gobo == 1)
+                        {
+                            // Style 1: Hollow Rim / Plasma Energy Orb
+                            float  rim        = pow(saturate(1.0 - ndotv), 2.15);
+                            float  rimHot     = pow(saturate(1.0 - ndotv), 4.20);
+                            float3 innerGlass = neonCol * (0.14 + 0.16 * (1.0 - ndotv));
+                            float3 rimCol     = lerp(neonCol * 1.35, float3(1.0, 1.0, 1.0), 0.62 * rimHot + 0.22 * rim);
+                            coreOut = (innerGlass + rimCol * (rim * 2.35)) * (orbMask * occCore);
+                        }
+                        else if (Lgt.gobo == 2)
+                        {
+                            // Style 2: Soft Frosted / Moon Lamp Orb
+                            float3 frostCol = lerp(neonCol * 0.72, lerp(neonCol, float3(1.0, 1.0, 1.0), 0.48), pow(ndotv, 0.60));
+                            coreOut = frostCol * (orbMask * 1.28 * occCore);
+                            haloOut = neonCol * ((haloNear * 0.72 + haloFar * 0.90) * occHalo);
+                        }
+                        else
+                        {
+                            // Style 0: Solid Neon Orb (incandescent core + vibrant neon shell + bloom)
+                            float  coreWhite = lerp(0.26, 0.72, pow(ndotv, 0.75));
+                            float3 orbCol    = lerp(neonCol, float3(1.0, 1.0, 1.0), coreWhite);
+                            coreOut = orbCol * (orbMask * 1.65 * occCore);
+                        }
+                    }
+                    else
+                    {
+                        float3 coreCol  = lerp(neonCol, float3(1.0, 1.0, 1.0), 0.58);
+                        float  coreMask = isPlane
+                            ? (1.0 - smoothstep(0.0, max(tubeR * 0.65, 0.015), dist))
+                            : (1.0 - smoothstep(tubeR * 0.55, tubeR * 1.08, dist));
+                        coreOut = coreCol * (coreMask * 1.65 * occCore);
+                    }
+
                     totalGlow += (coreOut + haloOut) * Lgt.visibleGlow;
                 }
             }
@@ -2753,6 +2986,7 @@ namespace LumiaStudioLight
             float skinAffinity   = lerp(0.18, 1.0, skinMask);
             float pixelRoughness = GetSurfaceRoughness();
             float pixelSpecMult  = 1.0;
+            float pixelMetallic  = 0.0;
             float hairZoneMask   = 0.0;
 
             if (hasGbPixel)
@@ -2801,10 +3035,11 @@ namespace LumiaStudioLight
                 float  nDeriv = saturate((length(nR - normal) + length(nD - normal)) * 0.22);
                 pixelRoughness = max(pixelRoughness, lerp(0.0, 0.26, nDeriv));
 
-                // Per-pixel specular reflectance & true Skin SSS mask (gated on surface match so wispy bangs don't glow peach)
+                // Per-pixel specular reflectance, Metallic split & true Skin SSS mask (gated on surface match so wispy bangs don't glow peach)
                 float baseSpec = lerp(0.35, 1.45, gb1.r) * lerp(0.45, 1.0, gameMicroAO);
                 pixelSpecMult  = lerp(baseSpec, 0.55, hairZoneMask);
                 skinAffinity   = smoothstep(0.22, 0.65, gb1.b) * (1.0 - hairZoneMask) * lerp(0.25, 1.0, gbSurfaceMatch);
+                pixelMetallic  = smoothstep(0.55, 0.92, gb1.r) * (1.0 - hairZoneMask) * (1.0 - skinAffinity);
             }
 
             // FOV-invariant 8-neighbor geometric slope guard (works identically from FOV 10° telephoto to 80° wide!)
@@ -2855,7 +3090,7 @@ namespace LumiaStudioLight
                     continue;
 
                 float sv = (RL.shadowSlot >= 0 && RL.shadowSlot < 8) ? shadArr[RL.shadowSlot] : 1.0;
-                studioLight += EvaluateStudioLight(viewPos, normal, viewDir, pseudoAlbedo, skinAffinity, pixelRoughness, pixelSpecMult, normalVar, effHairEdge, RL, sv);
+                studioLight += EvaluateStudioLight(viewPos, normal, viewDir, pseudoAlbedo, skinAffinity, pixelRoughness, pixelSpecMult, pixelMetallic, normalVar, effHairEdge, RL, sv);
             }
 
             studioLight *= exp2(effExpEV);

@@ -1,6 +1,6 @@
 // ============================================================================
-//  Lumia_ColorStudio.fx  (v1.2.1)
-//  @version 1.1.1
+//  Lumia_ColorStudio.fx  (v1.3.3)
+//  @version 1.2.3
 //  Pure Plugin-Driven Universal Camera ISP, Solaris-Class HDR Bloom,
 //  Spectral Chromatic Aberration & 32-Bit Color Grading Engine for FFXIV
 //  100% Controlled by Lumia Studio Dalamud Plugin (/lumia)
@@ -77,9 +77,9 @@ uniform float4 HCB_Prim2          < hidden = true; > = float4(0.0, 0.0, 1.75, 0.
 uniform float4 HCB_WheelLift      < hidden = true; > = float4(0.5, 0.5, 0.5, 0.35);  // liftRGB, wheelsStrength
 uniform float4 HCB_WheelGamma     < hidden = true; > = float4(0.5, 0.5, 0.5, 0.0);   // gammaRGB, vibrance
 uniform float4 HCB_WheelGain      < hidden = true; > = float4(0.5, 0.5, 0.5, 0.0);   // gainRGB, saturation
-uniform int4   HCB_FinishInt      < hidden = true; > = int4(0, 0, 0, 0);             // enableUserHSL, tonemapMode, 0, 0
-uniform float4 HCB_Finish0        < hidden = true; > = float4(1.0, 0.0, 0.0, 0.0);   // tonemapBlend, softLightOpacity, 0, 0
-uniform float4 HCB_Finish1        < hidden = true; > = float4(0.0, 0.0, 1.0, 0.0);   // slShadowProt, slHighlightProt, slChromaCtrl, 0
+uniform int4   HCB_FinishInt      < hidden = true; > = int4(0, 0, 0, 0);             // enableUserHSL, tonemapMode, aaMode (0=Off,1=Crisp,2=Ultra), aaDebugEdges
+uniform float4 HCB_Finish0        < hidden = true; > = float4(1.0, 0.0, 0.85, 0.25); // tonemapBlend, softLightOpacity, aaStrength, aaSharpness
+uniform float4 HCB_Finish1        < hidden = true; > = float4(0.0, 0.0, 1.0, 0.06);  // slShadowProt, slHighlightProt, slChromaCtrl, aaThreshold
 uniform float4 HCB_UserHSL[HCS_CALIB_BANDS] < hidden = true; >;                      // (hue, sat, lum, 0)
 
 // Stage 5 — Baked 65-Step Spline Curve LUT (R, G, B, Master)
@@ -98,6 +98,11 @@ uniform float4 HCB_Bloom0       < hidden = true; > = float4(0.0, 0.35, 0.0, 1.0)
 uniform float4 HCB_Bloom1       < hidden = true; > = float4(1.15, 0.65, 0.0, 0.0); // saturation, softKnee, blendMode (0=FilmicHDR,1=DreamyScreen), showBloomOnly
 uniform float4 HCB_Bloom2       < hidden = true; > = float4(1.0, 1.0, 1.0, 1.0);   // tintR, tintG, tintB, hdrBoost
 uniform float4 HCB_CA0          < hidden = true; > = float4(0.0, 0.0, 0.35, 1.0);  // strength (-1..1), mode (0=RadialPrism,1=Anamorphic,2=ClassicRGB), edgeFalloff, fringeSat
+uniform float4 HCB_Grain0       < hidden = true; > = float4(0.0, 1.35, 0.30, 0.65); // amount, size (0.5..3), colorChroma (0..1), highlightProtect (+10 if 24fps animated)
+uniform float4 HCB_OptFinish0   < hidden = true; > = float4(0.0, 1.0, 0.0, 1.0);    // proMistStrength, proMistSpread, streakStrength, streakLength
+uniform float4 HCB_OptFinish1   < hidden = true; > = float4(0.78, 0.38, 0.70, 1.0); // streakThreshold, streakTintR, streakTintG, streakTintB
+uniform float4 HCB_Leak0        < hidden = true; > = float4(0.0, 0.0, 0.0, 0.55);   // intensity, style (0=Off,1=Edge,2=Corner,3=Prism), angleDeg, spread
+uniform float  HCB_Timer        < source = "timer"; >;
 
 namespace LumiaColorStudio
 {
@@ -138,9 +143,20 @@ namespace LumiaColorStudio
     sampler sBloomU1 { Texture = TexBloomU1; AddressU = CLAMP; AddressV = CLAMP; MagFilter = LINEAR; MinFilter = LINEAR; MipFilter = POINT; };
     sampler sBloomU0 { Texture = TexBloomU0; AddressU = CLAMP; AddressV = CLAMP; MagFilter = LINEAR; MinFilter = LINEAR; MipFilter = POINT; };
 
-    // Post-Grading Intermediate Buffer for Spectral Lens Chromatic Aberration & Split/Dither Finishing
-    texture TexGraded { Width = BUFFER_WIDTH; Height = BUFFER_HEIGHT; Format = RGBA8; };
+    // Post-Grading 16-bit Intermediate Buffer for Edge-Aware AA, Spectral CA & Split/Dither Finishing
+    texture TexGraded { Width = BUFFER_WIDTH; Height = BUFFER_HEIGHT; Format = RGBA16F; };
     sampler sGraded   { Texture = TexGraded; AddressU = CLAMP; AddressV = CLAMP; MagFilter = LINEAR; MinFilter = LINEAR; MipFilter = POINT; };
+
+    // Quarter-Res (1/4) Optical Finish Buffers: 2-Pass Separable Black Pro-Mist & 2-Pass Hierarchical Anamorphic Streak
+    texture TexProMistH { Width = HCS_B1_W; Height = HCS_B1_H; Format = R11G11B10F; };
+    texture TexProMistV { Width = HCS_B1_W; Height = HCS_B1_H; Format = R11G11B10F; };
+    texture TexStreakA  { Width = HCS_B1_W; Height = HCS_B1_H; Format = R11G11B10F; };
+    texture TexStreakB  { Width = HCS_B1_W; Height = HCS_B1_H; Format = R11G11B10F; };
+
+    sampler sProMistH { Texture = TexProMistH; AddressU = CLAMP; AddressV = CLAMP; MagFilter = LINEAR; MinFilter = LINEAR; MipFilter = POINT; };
+    sampler sProMistV { Texture = TexProMistV; AddressU = CLAMP; AddressV = CLAMP; MagFilter = LINEAR; MinFilter = LINEAR; MipFilter = POINT; };
+    sampler sStreakA  { Texture = TexStreakA;  AddressU = CLAMP; AddressV = CLAMP; MagFilter = LINEAR; MinFilter = LINEAR; MipFilter = POINT; };
+    sampler sStreakB  { Texture = TexStreakB;  AddressU = CLAMP; AddressV = CLAMP; MagFilter = LINEAR; MinFilter = LINEAR; MipFilter = POINT; };
 
     texture TexHSHdrScene : HS_HDR_SCENE;
     sampler sHSHdrScene
@@ -1354,6 +1370,488 @@ namespace LumiaColorStudio
         return saturate(centerCol + diff);
     }
 
+    // ========================================================================
+    //  STAGE 10 — LUMA + DEPTH EDGE-AWARE ANTI-ALIASING & ADAPTIVE CAS SHARPEN
+    // ========================================================================
+    float3 ApplyEdgeAwareAAAndCas(float2 uv, float3 centerCol, int aaMode, float aaStrength, float aaThreshold, float aaSharpness, bool debugEdges)
+    {
+        float2 px = ReShade::PixelSize;
+
+        // 4 cardinal taps (shared by AA & CAS)
+        float3 colN = tex2Dlod(sGraded, float4(uv + float2( 0.0, -px.y), 0.0, 0.0)).rgb;
+        float3 colS = tex2Dlod(sGraded, float4(uv + float2( 0.0,  px.y), 0.0, 0.0)).rgb;
+        float3 colW = tex2Dlod(sGraded, float4(uv + float2(-px.x,  0.0), 0.0, 0.0)).rgb;
+        float3 colE = tex2Dlod(sGraded, float4(uv + float2( px.x,  0.0), 0.0, 0.0)).rgb;
+
+        float lumM = Luma(centerCol);
+        float lumN = Luma(colN);
+        float lumS = Luma(colS);
+        float lumW = Luma(colW);
+        float lumE = Luma(colE);
+
+        float lumMin = min(lumM, min(min(lumN, lumS), min(lumW, lumE)));
+        float lumMax = max(lumM, max(max(lumN, lumS), max(lumW, lumE)));
+        float lumRange = lumMax - lumMin;
+
+        // Relative depth discontinuity check (catches hair / Stage Depth / silhouette jaggies even in dark tones)
+        float dM = ReShade::GetLinearizedDepth(uv);
+        float dN = ReShade::GetLinearizedDepth(uv + float2( 0.0, -px.y));
+        float dS = ReShade::GetLinearizedDepth(uv + float2( 0.0,  px.y));
+        float dW = ReShade::GetLinearizedDepth(uv + float2(-px.x,  0.0));
+        float dE = ReShade::GetLinearizedDepth(uv + float2( px.x,  0.0));
+        float dDiff = max(max(abs(dN - dM), abs(dS - dM)), max(abs(dW - dM), abs(dE - dM)));
+        bool isDepthEdge = (dM < 0.995) && ((dDiff / max(dM, 0.0025)) > 0.14) && (lumRange > 0.012);
+
+        float effThresh = max(0.022, lumMax * clamp(aaThreshold, 0.02, 0.25));
+        bool isLumaEdge = (lumRange >= effThresh);
+
+        if (debugEdges)
+        {
+            float3 dimBg = lumM.xxx * 0.28;
+            if (isDepthEdge && !isLumaEdge)
+                return float3(1.00, 0.28, 0.86); // Magenta = depth-assisted silhouette edge
+            if (isDepthEdge && isLumaEdge)
+                return float3(0.55, 0.95, 1.00); // Bright Ice = both luma & depth edge
+            if (isLumaEdge)
+                return float3(0.14, 0.84, 0.96); // Cyan = luma contrast edge
+            return dimBg;
+        }
+
+        float3 outCol = centerCol;
+
+        if ((isLumaEdge || isDepthEdge) && aaStrength > 1e-4)
+        {
+            float lumNW = Luma(tex2Dlod(sGraded, float4(uv + float2(-px.x, -px.y), 0.0, 0.0)).rgb);
+            float lumNE = Luma(tex2Dlod(sGraded, float4(uv + float2( px.x, -px.y), 0.0, 0.0)).rgb);
+            float lumSW = Luma(tex2Dlod(sGraded, float4(uv + float2(-px.x,  px.y), 0.0, 0.0)).rgb);
+            float lumSE = Luma(tex2Dlod(sGraded, float4(uv + float2( px.x,  px.y), 0.0, 0.0)).rgb);
+
+            float lumNS = lumN + lumS;
+            float lumWE = lumW + lumE;
+            float lumLeft = lumNW + lumSW;
+            float lumRight = lumNE + lumSE;
+            float lumTop = lumNW + lumNE;
+            float lumBot = lumSW + lumSE;
+
+            float edgeHorz = abs(-2.0 * lumW + lumLeft) + abs(-2.0 * lumM + lumNS) * 2.0 + abs(-2.0 * lumE + lumRight);
+            float edgeVert = abs(-2.0 * lumN + lumTop)  + abs(-2.0 * lumM + lumWE) * 2.0 + abs(-2.0 * lumS + lumBot);
+            bool isHorz = (edgeHorz >= edgeVert);
+
+            float lum1 = isHorz ? lumN : lumW;
+            float lum2 = isHorz ? lumS : lumE;
+            float grad1 = abs(lum1 - lumM);
+            float grad2 = abs(lum2 - lumM);
+            bool is1Steepest = (grad1 >= grad2);
+
+            float gradScaled = 0.25 * max(grad1, grad2);
+            float stepLen = isHorz ? px.y : px.x;
+            float lumLocalAvg = 0.5 * ((is1Steepest ? lum1 : lum2) + lumM);
+            if (is1Steepest)
+                stepLen = -stepLen;
+
+            float2 curUv = uv;
+            if (isHorz) curUv.y += stepLen * 0.5;
+            else        curUv.x += stepLen * 0.5;
+
+            float2 offset = isHorz ? float2(px.x, 0.0) : float2(0.0, px.y);
+            float2 uv1 = curUv - offset;
+            float2 uv2 = curUv + offset;
+
+            float lumEnd1 = Luma(tex2Dlod(sGraded, float4(uv1, 0.0, 0.0)).rgb) - lumLocalAvg;
+            float lumEnd2 = Luma(tex2Dlod(sGraded, float4(uv2, 0.0, 0.0)).rgb) - lumLocalAvg;
+            bool reached1 = abs(lumEnd1) >= gradScaled;
+            bool reached2 = abs(lumEnd2) >= gradScaled;
+
+            static const float kWalk[9] = { 1.0, 1.0, 1.5, 2.0, 2.0, 2.0, 2.0, 4.0, 8.0 };
+            int maxSteps = (aaMode == 2) ? 9 : 5;
+
+            [loop]
+            for (int step = 0; step < maxSteps; step++)
+            {
+                float mult = kWalk[step];
+                if (!reached1)
+                {
+                    uv1 -= offset * mult;
+                    lumEnd1 = Luma(tex2Dlod(sGraded, float4(uv1, 0.0, 0.0)).rgb) - lumLocalAvg;
+                    reached1 = abs(lumEnd1) >= gradScaled;
+                }
+                if (!reached2)
+                {
+                    uv2 += offset * mult;
+                    lumEnd2 = Luma(tex2Dlod(sGraded, float4(uv2, 0.0, 0.0)).rgb) - lumLocalAvg;
+                    reached2 = abs(lumEnd2) >= gradScaled;
+                }
+            }
+
+            float dist1 = isHorz ? (uv.x - uv1.x) : (uv.y - uv1.y);
+            float dist2 = isHorz ? (uv2.x - uv.x) : (uv2.y - uv.y);
+            bool isDir1 = (dist1 < dist2);
+            float distFinal = min(dist1, dist2);
+            float edgeThick = max(dist1 + dist2, 1e-5);
+
+            bool isLumSmall = lumM < lumLocalAvg;
+            bool correctVar = ((isDir1 ? lumEnd1 : lumEnd2) < 0.0) != isLumSmall;
+            float pixelOffset = correctVar ? (-distFinal / edgeThick + 0.5) : 0.0;
+
+            // Gentle subpixel smoothing (strictly capped to protect eyelashes, iris & skin texture)
+            float lumAvg = (1.0 / 12.0) * (2.0 * (lumNS + lumWE) + lumLeft + lumRight);
+            float sub1 = clamp(abs(lumAvg - lumM) / max(lumRange, 1e-4), 0.0, 1.0);
+            float sub2 = (-2.0 * sub1 + 3.0) * sub1 * sub1;
+            float subCap = (aaMode == 2) ? 0.68 : 0.48;
+            float subOffset = sub2 * sub2 * subCap;
+
+            float finalOff = max(pixelOffset, subOffset);
+            float2 finalUv = uv;
+            if (isHorz) finalUv.y += finalOff * stepLen;
+            else        finalUv.x += finalOff * stepLen;
+
+            float3 aaCol = tex2Dlod(sGraded, float4(saturate(finalUv), 0.0, 0.0)).rgb;
+            outCol = lerp(centerCol, aaCol, saturate(aaStrength) * saturate(HCB_MasterStrength));
+        }
+
+        // Optional Halo-Free Adaptive Micro-Sharpening (FidelityFX CAS-inspired)
+        if (aaSharpness > 1e-3)
+        {
+            float3 mnRGB = min(outCol, min(min(colN, colS), min(colW, colE)));
+            float3 mxRGB = max(outCol, max(max(colN, colS), max(colW, colE)));
+            float3 rcpMx = rcp(max(mxRGB, float3(1e-4, 1e-4, 1e-4)));
+            float3 amp   = sqrt(saturate(min(mnRGB, 2.0 - mxRGB) * rcpMx));
+            float  peak  = -1.0 / lerp(8.0, 5.0, saturate(aaSharpness));
+            float3 w     = amp * peak * saturate(aaSharpness) * saturate(HCB_MasterStrength);
+            float3 sharp = (outCol + (colN + colS + colW + colE) * w) / (1.0 + 4.0 * w);
+            outCol = saturate(sharp);
+        }
+
+        return outCol;
+    }
+
+    // ========================================================================
+    //  STAGE 11 — ORGANIC FILM GRAIN (MULTI-OCTAVE SILVER HALIDE / COLOR DYE)
+    // ========================================================================
+    float GrainHash21(float2 p)
+    {
+        float3 p3 = frac(float3(p.xyx) * 0.1031);
+        p3 += dot(p3, p3.yzx + 33.33);
+        return frac((p3.x + p3.y) * p3.z);
+    }
+
+    float GrainValueNoise(float2 p)
+    {
+        float2 i = floor(p);
+        float2 f = frac(p);
+        float2 u = f * f * (3.0 - 2.0 * f);
+
+        float a = GrainHash21(i);
+        float b = GrainHash21(i + float2(1.0, 0.0));
+        float c = GrainHash21(i + float2(0.0, 1.0));
+        float d = GrainHash21(i + float2(1.0, 1.0));
+        return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
+    }
+
+    // Centered organic 2-octave bell-curve grain sample in [-1, +1]
+    float SampleOrganicGrainOctaves(float2 coord, float2 seedOff)
+    {
+        float fine  = GrainValueNoise(coord * 1.15 + seedOff) - 0.5;
+        float clump = GrainValueNoise(coord * 0.52 - seedOff * 0.73 + float2(17.3, 41.9)) - 0.5;
+        return (fine * 0.65 + clump * 0.35) * 2.0;
+    }
+
+    float3 ApplyOrganicFilmGrain(float3 col, float2 posXY, float amount, float grainSize, float colorChroma, float hiProtectAndAnim)
+    {
+        bool  animated = (hiProtectAndAnim >= 9.5);
+        float hiProt   = saturate(animated ? (hiProtectAndAnim - 10.0) : hiProtectAndAnim);
+
+        // Resolution-independent crystal scale (identical perceived grain at 1080p, 4K & 8K hotsample)
+        float resScale = max(BUFFER_HEIGHT * (1.0 / 1080.0), 0.5);
+        float2 coord   = posXY / (resScale * clamp(grainSize, 0.5, 3.0));
+
+        // 24fps quantized cinema seed (precision-safe wrap) or static seed (Optical Stack safe)
+        float frameStep = animated ? floor(HCB_Timer * 0.024) : 0.0;
+        float2 seedOff  = animated
+            ? float2(frac(frameStep * 0.0618034) * 197.0, frac(frameStep * 0.0381966) * 241.0)
+            : float2(13.7, 29.3);
+
+        // Monochrome silver-halide base grain + optional decorrelated RGB dye-cloud chroma
+        float mono = SampleOrganicGrainOctaves(coord, seedOff);
+        float3 grainRGB = mono.xxx;
+        if (colorChroma > 1e-3)
+        {
+            float gR = SampleOrganicGrainOctaves(coord + float2(31.7, 11.3), seedOff + float2(7.1, 3.7));
+            float gB = SampleOrganicGrainOctaves(coord + float2(59.1, 47.9), seedOff + float2(19.3, 13.1));
+            float3 chromaVec = float3(gR, mono, gB);
+            grainRGB = lerp(mono.xxx, chromaVec, saturate(colorChroma));
+        }
+
+        // Photochemical emulsion luminance response (rich in midtones/upper shadows, clean blacks & highlights)
+        float lum       = Luma(col);
+        float shTaper   = lerp(0.32, 1.0, smoothstep(0.0, 0.16, lum));
+        float hiCurve   = pow(saturate(1.0 - lum), 0.70 + hiProt * 1.50);
+        float hiWeight  = lerp(1.0, hiCurve, 0.35 + 0.65 * hiProt);
+        float response  = shTaper * hiWeight;
+
+        float effAmp = saturate(amount) * 0.155 * response * saturate(HCB_MasterStrength);
+        return saturate(col + grainRGB * effAmp);
+    }
+
+    // ========================================================================
+    //  STAGE 12A: 2-PASS SEPARABLE BLACK PRO-MIST DIFFUSION (169-Tap Effective)
+    // ========================================================================
+    float4 PS_ProMistH(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
+    {
+        if (HCB_Active != 1 || HCB_MasterStrength <= 1e-4 || HCB_OptFinish0.x <= 1e-4 ||
+            HCB_Bloom1.w >= 0.5 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0))
+            discard;
+
+        float spread   = clamp(HCB_OptFinish0.y, 0.25, 2.0);
+        float resScale = clamp(float(BUFFER_HEIGHT) * (1.0 / 1080.0), 0.75, 2.25);
+        float stepX    = (1.0 / float(HCS_B1_W)) * (1.15 * spread * resScale);
+        float vOff     = ReShade::PixelSize.y * 1.25;
+
+        float3 sum  = float3(0.0, 0.0, 0.0);
+        float  wSum = 0.0;
+
+        [loop]
+        for (int i = -6; i <= 6; ++i)
+        {
+            float fi = (float)i;
+            float w  = exp(-0.5 * (fi * fi) * (1.0 / 7.84)); // sigma = 2.8
+            float ux = saturate(uv.x + fi * stepX);
+
+            // 2-tap vertical anti-alias box on sGraded so thin specular glints diffuse smoothly
+            float3 s0 = tex2Dlod(sGraded, float4(ux, saturate(uv.y - vOff), 0.0, 0.0)).rgb;
+            float3 s1 = tex2Dlod(sGraded, float4(ux, saturate(uv.y + vOff), 0.0, 0.0)).rgb;
+            float3 s  = (s0 + s1) * 0.5;
+
+            float  l      = Luma(s);
+            float  hiMask = smoothstep(0.32, 0.94, l);
+
+            sum  += s * (hiMask * w);
+            wSum += w;
+        }
+
+        return float4(max(sum / max(wSum, 1e-4), 0.0), 1.0);
+    }
+
+    float4 PS_ProMistV(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
+    {
+        if (HCB_Active != 1 || HCB_MasterStrength <= 1e-4 || HCB_OptFinish0.x <= 1e-4 ||
+            HCB_Bloom1.w >= 0.5 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0))
+            discard;
+
+        float spread   = clamp(HCB_OptFinish0.y, 0.25, 2.0);
+        float resScale = clamp(float(BUFFER_HEIGHT) * (1.0 / 1080.0), 0.75, 2.25);
+        float stepY    = (1.0 / float(HCS_B1_H)) * (1.15 * spread * resScale);
+
+        float3 sum  = float3(0.0, 0.0, 0.0);
+        float  wSum = 0.0;
+
+        [loop]
+        for (int i = -6; i <= 6; ++i)
+        {
+            float fi = (float)i;
+            float w  = exp(-0.5 * (fi * fi) * (1.0 / 7.84));
+            float3 s = tex2Dlod(sProMistH, float4(uv.x, saturate(uv.y + fi * stepY), 0.0, 0.0)).rgb;
+            sum  += s * w;
+            wSum += w;
+        }
+
+        return float4(max(sum / max(wSum, 1e-4), 0.0), 1.0);
+    }
+
+    float3 ApplyBlackProMist(float2 uv, float3 baseCol, float strength)
+    {
+        float3 veil = tex2Dlod(sProMistV, float4(uv, 0.0, 0.0)).rgb;
+
+        // Signature Black Pro-Mist: protects deep blacks/shadows while softening bright skin & lights
+        float baseLum    = Luma(baseCol);
+        float shadowKeep = lerp(0.22, 1.0, smoothstep(0.04, 0.38, baseLum));
+        float amt        = saturate(strength) * 0.72 * shadowKeep * saturate(HCB_MasterStrength);
+
+        float3 diffused = 1.0 - (1.0 - saturate(baseCol)) * (1.0 - saturate(veil * amt));
+        return saturate(diffused);
+    }
+
+    // ========================================================================
+    //  STAGE 12B: 2-PASS HIERARCHICAL ANAMORPHIC LENS STREAK (255-Tap Smooth)
+    // ========================================================================
+    float3 SampleAnamorphicPeak(float2 uv, float thr)
+    {
+        // Vertical 2-tap box average prevents 1px vertical shimmer while keeping streak razor-thin
+        float vOff = ReShade::PixelSize.y * 1.25;
+        float3 s0  = tex2Dlod(sGraded, float4(uv.x, saturate(uv.y - vOff), 0.0, 0.0)).rgb;
+        float3 s1  = tex2Dlod(sGraded, float4(uv.x, saturate(uv.y + vOff), 0.0, 0.0)).rgb;
+        float3 sc  = (s0 + s1) * 0.5;
+
+        float pk = max(sc.r, max(sc.g, sc.b));
+        float hp = 0.0;
+        if (HCB_HasHdrScene != 0)
+        {
+            float3 h = SampleSafeHdrScene(uv);
+            hp = min(max(max(h.r, max(h.g, h.b)) - 1.0, 0.0), 8.0) * 0.55;
+        }
+
+        // Smooth quadratic soft-knee extraction normalized to unit SDR peak (+ HDR headroom)
+        float br     = pk + hp;
+        float knee   = 0.08;
+        float rq     = clamp(br - thr + knee, 0.0, 2.0 * knee);
+        rq = (rq * rq) / (4.0 * knee + 1e-5);
+        float rawEx  = max(rq, br - thr);
+        float normEx = rawEx / max(1.0 - min(thr, 0.92), 0.12);
+        return max(sc * (normEx / max(pk, 0.08)), 0.0);
+    }
+
+    float4 PS_StreakH1(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
+    {
+        if (HCB_Active != 1 || HCB_MasterStrength <= 1e-4 || HCB_OptFinish0.z <= 1e-4 ||
+            HCB_Bloom1.w >= 0.5 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0))
+            discard;
+
+        float lenNorm = clamp(HCB_OptFinish0.w, 0.20, 2.0);
+        float thr     = clamp(HCB_OptFinish1.x, 0.35, 1.25);
+
+        // Tight gap-free 15-tap contiguous horizontal blur (bar width ~14-21 quarter-res texels)
+        float len1 = lerp(0.65, 1.25, saturate((lenNorm - 0.20) / 1.80));
+        float dx1  = (1.0 / float(HCS_B1_W)) * (1.05 * len1);
+
+        float3 acc  = float3(0.0, 0.0, 0.0);
+        float  wSum = 0.0;
+
+        [loop]
+        for (int i = -7; i <= 7; ++i)
+        {
+            float fi = (float)i;
+            float ux = uv.x + fi * dx1;
+            float w  = 1.0 - abs(fi) * (0.70 / 8.0);
+            if (ux >= 0.0 && ux <= 1.0)
+                acc += SampleAnamorphicPeak(float2(ux, uv.y), thr) * w;
+            wSum += w;
+        }
+
+        // Peak-preserving normalization keeps bright point lamps luminous instead of diluting to grey
+        return float4(min(max(acc / max(wSum * 0.45, 1e-4), 0.0), 12.0), 1.0);
+    }
+
+    float4 PS_StreakH2(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
+    {
+        if (HCB_Active != 1 || HCB_MasterStrength <= 1e-4 || HCB_OptFinish0.z <= 1e-4 ||
+            HCB_Bloom1.w >= 0.5 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0))
+            discard;
+
+        float lenNorm = clamp(HCB_OptFinish0.w, 0.20, 2.0);
+        float len1    = lerp(0.65, 1.25, saturate((lenNorm - 0.20) / 1.80));
+        float len2    = lerp(0.80, 1.40, saturate((lenNorm - 0.20) / 1.80));
+
+        // 50%-overlapping macro step across Pass 1 bars -> 15 x 17 = 255 gap-free cinema streak samples!
+        float dx2 = (1.0 / float(HCS_B1_W)) * (6.2 * len1 * len2);
+
+        float3 acc  = float3(0.0, 0.0, 0.0);
+        float  wSum = 0.0;
+
+        [loop]
+        for (int i = -8; i <= 8; ++i)
+        {
+            float fi = (float)i;
+            float ux = uv.x + fi * dx2;
+            float w  = exp(-abs(fi) * 0.28);
+            if (ux >= 0.0 && ux <= 1.0)
+                acc += tex2Dlod(sStreakA, float4(ux, uv.y, 0.0, 0.0)).rgb * w;
+            wSum += w;
+        }
+
+        return float4(min(max(acc / max(wSum * 0.45, 1e-4), 0.0), 12.0), 1.0);
+    }
+
+    float3 ApplyAnamorphicStreak(float2 uv, float3 baseCol, float strength, float3 tintRGB)
+    {
+        float3 sTail = tex2Dlod(sStreakB, float4(uv, 0.0, 0.0)).rgb;
+        float3 sCore = tex2Dlod(sStreakA, float4(uv, 0.0, 0.0)).rgb;
+
+        // Two-tier Panavision flare: crisp luminous inner bar + long saturated coated horizontal tails
+        float3 tint   = max(tintRGB, 0.0);
+        float3 tailC  = sTail * tint;
+        float3 coreC  = sCore * lerp(tint, float3(1.0, 1.0, 1.0), 0.55);
+        float3 streak = (tailC * 0.90 + coreC * 0.45) * (clamp(strength, 0.0, 1.5) * 1.35 * saturate(HCB_MasterStrength));
+
+        float3 softStreak = 1.0 - exp(-max(streak, 0.0));
+        return saturate(1.0 - (1.0 - saturate(baseCol)) * (1.0 - softStreak));
+    }
+
+    // ========================================================================
+    //  STAGE 13: PROCEDURAL ANALOG LIGHT LEAKS & CRYSTAL PRISM (Zero VRAM)
+    // ========================================================================
+    float3 ApplyAnalogLightLeaks(float2 uv, float3 baseCol, float intensity, float styleF, float angleDeg, float spreadNorm)
+    {
+        int   style  = int(floor(styleF + 0.5));
+        float rad    = angleDeg * 0.0174532925;
+        float s      = sin(rad);
+        float c      = cos(rad);
+
+        // Rotate centered UV so the leak can enter cleanly from any side or corner (Landscape & Vertical GPose)
+        float2 p     = uv - 0.5;
+        float2 rp    = float2(p.x * c - p.y * s, p.x * s + p.y * c);
+        float  span  = lerp(0.24, 0.88, saturate(spreadNorm));
+
+        float3 leakRgb = float3(0.0, 0.0, 0.0);
+
+        if (style == 1)
+        {
+            // Style 1: Warm 35mm Edge Burn (organic wavy film-gate crimson -> orange -> golden tail)
+            float wave  = 0.075 * sin(rp.y * 4.4 + 0.65) + 0.040 * cos(rp.y * 8.9 - 1.15);
+            float edgeD = max(rp.x + 0.52 + wave, 0.0);
+            float burn  = exp(-pow(edgeD / max(span, 0.08), 1.55) * 2.55);
+
+            // Asymmetric bright 35mm sprocket/gate hotspot along the entry edge
+            float2 dHot = rp - float2(-0.46, -0.14);
+            float  hot  = exp(-(dHot.x * dHot.x) / max(span * span * 0.34, 0.01) - (dHot.y * dHot.y) * 5.2);
+
+            float3 colOuter = float3(1.00, 0.16, 0.04); // Burnt crimson-red at edge
+            float3 colMid   = float3(1.00, 0.48, 0.10); // Classic Kodak orange-amber
+            float3 colInner = float3(1.00, 0.82, 0.44); // Soft golden-peach tail
+
+            float tRamp = saturate(edgeD / max(span * 0.85, 0.08));
+            float3 ramp = lerp(lerp(colOuter, colMid, smoothstep(0.0, 0.45, tRamp)), colInner, smoothstep(0.35, 1.0, tRamp));
+            leakRgb = ramp * (burn * 0.92) + float3(1.00, 0.86, 0.52) * (hot * 0.55);
+        }
+        else if (style == 2)
+        {
+            // Style 2: Golden Corner Sun Flare (luminous corner core + elongated halo + diagonal ghost)
+            float2 dCor = rp - float2(0.46, -0.44);
+            float  rCor = length(dCor * float2(1.0, 1.18));
+            float  core = exp(-(rCor * rCor) / max(span * span * 0.24, 0.01));
+            float  halo = exp(-rCor / max(span * 0.55, 0.08));
+
+            // Subtle diagonal warm lens ghost across the frame
+            float2 dGh  = rp - float2(-0.16, 0.16);
+            float  gh   = exp(-dot(dGh, dGh) / max(span * span * 0.18, 0.01)) * 0.22;
+
+            float3 coreCol = float3(1.00, 0.94, 0.74);
+            float3 haloCol = float3(1.00, 0.62, 0.22);
+            float3 ghCol   = float3(0.96, 0.42, 0.18);
+
+            leakRgb = coreCol * (core * 0.85) + haloCol * (halo * 0.62) + ghCol * gh;
+        }
+        else
+        {
+            // Style 3: Crystal Prism Rainbow (curved glass refraction caustic + spectral dispersion bands)
+            float2 dPr  = rp - float2(-0.42, -0.22);
+            float  rPr  = length(dPr * float2(0.92, 1.22));
+            float  env  = exp(-pow(rPr / max(span * 0.88, 0.10), 1.65) * 1.95);
+            float  edgeMask = smoothstep(0.58, -0.48, rp.x + 0.18 * rp.y);
+
+            float  caustic = 0.78 + 0.22 * sin(rp.y * 9.5 + rp.x * 6.0);
+            float  phase   = (rp.x + 0.48) * (2.6 / max(span, 0.20)) + 0.22 * sin(rp.y * 4.8 + 0.5);
+            float3 rainbow = 0.52 + 0.48 * cos(6.2831853 * (phase * 0.48 + float3(0.00, 0.28, 0.58)));
+
+            // Bright crisp glass-bevel highlight glint near the prism corner
+            float  glint   = exp(-dot(dPr, dPr) / max(span * span * 0.12, 0.008)) * 0.48;
+            leakRgb = rainbow * (env * edgeMask * caustic * 0.92) + float3(1.00, 0.95, 0.88) * glint;
+        }
+
+        float3 effLeak  = max(leakRgb, 0.0) * (saturate(intensity) * 1.15 * saturate(HCB_MasterStrength));
+        float3 softLeak = 1.0 - exp(-effLeak);
+        return saturate(1.0 - (1.0 - saturate(baseCol)) * (1.0 - softLeak));
+    }
+
     float4 PS_LensFinish(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
         float3 origSRGB = tex2Dlod(ReShade::BackBuffer, float4(uv, 0.0, 0.0)).rgb;
@@ -1397,9 +1895,38 @@ namespace LumiaColorStudio
 
         float3 finalCol = tex2Dlod(sGraded, float4(uv, 0.0, 0.0)).rgb;
 
+        // Stage 10: Edge-Aware Anti-Aliasing (Luma + Depth) & Halo-Free Micro-Sharpening (CAS)
+        int   aaMode      = HCB_FinishInt.z;
+        bool  aaDebug     = (HCB_FinishInt.w != 0);
+        float aaStrength  = HCB_Finish0.z;
+        float aaSharpness = HCB_Finish0.w;
+        float aaThreshold = HCB_Finish1.w;
+        if (aaMode > 0 && HCB_Bloom1.w < 0.5)
+        {
+            finalCol = ApplyEdgeAwareAAAndCas(uv, finalCol, aaMode, aaStrength, aaThreshold, aaSharpness, aaDebug);
+            if (aaDebug)
+                return float4(finalCol, 1.0);
+        }
+
         // Spectral Prism Chromatic Aberration (skipped completely when CA == 0 or Bloom Debug is active)
         if (abs(HCB_CA0.x) > 1e-4 && HCB_Bloom1.w < 0.5)
             finalCol = ApplySpectralChromaticAberration(uv, finalCol);
+
+        // Stage 12A: Black Pro-Mist Diffusion (2-pass smooth Gaussian; 0% cost when Strength == 0)
+        if (HCB_OptFinish0.x > 1e-4 && HCB_Bloom1.w < 0.5)
+            finalCol = ApplyBlackProMist(uv, finalCol, HCB_OptFinish0.x);
+
+        // Stage 12B: Anamorphic Lens Streak (2-pass 255-tap continuous flare; 0% cost when Strength == 0)
+        if (HCB_OptFinish0.z > 1e-4 && HCB_Bloom1.w < 0.5)
+            finalCol = ApplyAnamorphicStreak(uv, finalCol, HCB_OptFinish0.z, HCB_OptFinish1.yzw);
+
+        // Stage 13: Procedural Analog Light Leaks & Crystal Prism (applied before Film Grain; 0% cost when Off)
+        if (HCB_Leak0.x > 1e-4 && HCB_Leak0.y > 0.5 && HCB_Bloom1.w < 0.5)
+            finalCol = ApplyAnalogLightLeaks(uv, finalCol, HCB_Leak0.x, HCB_Leak0.y, HCB_Leak0.z, HCB_Leak0.w);
+
+        // Stage 11: Organic Film Grain (applied after AA, CA, Optical Finish & Light Leaks so grain stays crisp; 0% cost when Amount == 0)
+        if (HCB_Grain0.x > 1e-4 && HCB_Bloom1.w < 0.5)
+            finalCol = ApplyOrganicFilmGrain(finalCol, pos.xy, HCB_Grain0.x, HCB_Grain0.y, HCB_Grain0.z, HCB_Grain0.w);
 
         // Single 8-bit Triangular IGN Dithering pass at the very end of the 32-bit pipeline
         if (HCB_DiagFloat.w > 0.5)
@@ -1428,7 +1955,7 @@ namespace LumiaColorStudio
 //  TECHNIQUE
 // ============================================================================
 technique Lumia_ColorStudio <
-    ui_label = "Lumia Color Studio v1.1.1 (Plugin-Driven + Solaris HDR Bloom + Spectral CA)";
+    ui_label = "Lumia Color Studio v1.2.0 (Plugin-Driven + Solaris HDR Bloom + Pro-Mist + Anamorphic + Grain)";
     ui_tooltip = "100% Plugin-Driven Universal Camera ISP, Solaris-Class 6-Mip HDR Bloom, 7-Tap Spectral Chromatic Aberration & 32-bit Color Grading Engine controlled via /lumia. Supports Native Pre-Tonemap HDR, Object Masking, and zero-cost passthrough when disabled.";
 >
 {
@@ -1515,6 +2042,30 @@ technique Lumia_ColorStudio <
         VertexShader = PostProcessVS;
         PixelShader  = LumiaColorStudio::PS_ColorStudio;
         RenderTarget = LumiaColorStudio::TexGraded;
+    }
+    pass ProMistH
+    {
+        VertexShader = PostProcessVS;
+        PixelShader  = LumiaColorStudio::PS_ProMistH;
+        RenderTarget = LumiaColorStudio::TexProMistH;
+    }
+    pass ProMistV
+    {
+        VertexShader = PostProcessVS;
+        PixelShader  = LumiaColorStudio::PS_ProMistV;
+        RenderTarget = LumiaColorStudio::TexProMistV;
+    }
+    pass StreakH1
+    {
+        VertexShader = PostProcessVS;
+        PixelShader  = LumiaColorStudio::PS_StreakH1;
+        RenderTarget = LumiaColorStudio::TexStreakA;
+    }
+    pass StreakH2
+    {
+        VertexShader = PostProcessVS;
+        PixelShader  = LumiaColorStudio::PS_StreakH2;
+        RenderTarget = LumiaColorStudio::TexStreakB;
     }
     pass LensFinish
     {

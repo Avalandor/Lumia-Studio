@@ -16,6 +16,7 @@ public unsafe struct HSDBridgeDataV1
     public fixed float Transform0[4]; // scale, offsetX, offsetY, rotRad
     public fixed float Color0[4];     // solidR, solidG, solidB, gradientStrength
     public fixed float Color1[4];     // reserved, blurRadius, vignette, reserved
+    public fixed float Wrap0[4];      // lightWrapStrength, lightWrapRadius, bokehHighlight, showWrapPreview
     public fixed int ModesInt[4];     // backdropMode, fitMode, blendMode, flags (bit0=invert, bit1=debugMask)
     public fixed char ImagePathW[260];
 }
@@ -37,9 +38,9 @@ public struct HSDBridgeStatusV1
 
 public sealed unsafe class StageDepthBridgeIpc : BridgeChannelBase<HSDBridgeDataV1, HSDBridgeStatusV1>
 {
-    public const uint IpcMagic = 0x48534431u;     // 'HSD1'
-    public const uint IpcVersion = 1u;
-    public static string IpcName { get; } = $@"Local\LumiaStageDepthIPC_v1_{Environment.ProcessId}";
+    public const uint IpcMagic = 0x48534432u;     // 'HSD2'
+    public const uint IpcVersion = 2u;
+    public static string IpcName { get; } = $@"Local\LumiaStageDepthIPC_v2_{Environment.ProcessId}";
 
     public const uint StatusMagic = 0x48535331u;  // 'HSS1'
     public const uint StatusVersion = 1u;
@@ -104,9 +105,14 @@ public sealed unsafe class StageDepthBridgeIpc : BridgeChannelBase<HSDBridgeData
         data.Color0[3] = Math.Clamp(s.SolidGradient, 0f, 1f);
 
         data.Color1[0] = 0f;
-        data.Color1[1] = Math.Clamp(s.BlurRadius, 0f, 6f);
+        data.Color1[1] = Math.Clamp(s.BlurRadius, 0f, 10f);
         data.Color1[2] = Math.Clamp(s.Vignette, 0f, 1f);
         data.Color1[3] = 0f;
+
+        data.Wrap0[0] = Math.Clamp(s.LightWrapStrength, 0f, 1f);
+        data.Wrap0[1] = Math.Clamp(s.LightWrapRadius, 0f, 1f);
+        data.Wrap0[2] = Math.Clamp(s.BokehHighlight, 0f, 1f);
+        data.Wrap0[3] = s.ShowLightWrapPreview ? 1f : 0f;
 
         int flags = (s.InvertMask ? 1 : 0) | (s.DebugMask ? 2 : 0);
         data.ModesInt[0] = Math.Clamp(s.BackdropMode, 0, 1);

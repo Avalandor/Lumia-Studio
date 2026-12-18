@@ -590,7 +590,7 @@ public sealed partial class Plugin
             Range = l.Range,
             SpotAngle = spotAngle,
             SpotSoftness = spotSoftness,
-            VisibleGlow = ((l.Type >= 4 && l.Type <= 7) || l.Type == 9) ? Math.Clamp(l.VisibleGlow, 0f, 5f) : 0f,
+            VisibleGlow = ((l.Type >= 4 && l.Type <= 7) || l.Type == 9 || l.Type == 10) ? Math.Clamp(l.VisibleGlow, 0f, 5f) : 0f,
             ShadowStrength = l.ShadowStrength,
             ShadowSoftness = l.ShadowSoftness,
             WrapSoftness = l.WrapSoftness,

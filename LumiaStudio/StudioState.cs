@@ -237,7 +237,7 @@ public sealed class StudioState
         return MathF.Atan2(uy, ux) * (180f / MathF.PI);
     }
 
-    public static bool HasDirectionalOrientation(StudioLight l) => l.Type != 2;
+    public static bool HasDirectionalOrientation(StudioLight l) => l.Type != 2 && l.Type != 10;
 
     /// <summary>
     /// Computes the true 3D World-Space rotation quaternion of a light directly from its live
@@ -247,7 +247,7 @@ public sealed class StudioState
     /// </summary>
     public static Quaternion ComputeLightWorldRotation(StudioLight l)
     {
-        if (l.Type == 2)
+        if (l.Type == 2 || l.Type == 10)
             return Quaternion.Identity;
 
         Vector3 r, u, f;
@@ -434,6 +434,7 @@ public sealed class StudioState
             7 => $"Plane Light {idx + 1}",
             8 => $"IES Light {idx + 1}",
             9 => $"Spiral Neon {idx + 1}",
+            10 => $"Sphere Neon {idx + 1}",
             _ => $"Studio Light {idx + 1}",
         };
 
@@ -448,9 +449,10 @@ public sealed class StudioState
             7 => 1.25f,  // Plane width
             8 => 0.25f,  // IES emitter size
             9 => 0.65f,  // Spiral radius
+            10 => 0.22f, // Sphere Neon Orb radius
             _ => 0.45f,
         };
-        float defaultGlow = (lightType == 4 || lightType == 6 || lightType == 9) ? 0.95f : 0.0f;
+        float defaultGlow = (lightType == 4 || lightType == 6 || lightType == 9 || lightType == 10) ? 1.00f : 0.0f;
 
         if (lightType == 4)
         {
@@ -483,6 +485,14 @@ public sealed class StudioState
             targetPos = subjectChestWorld + up * 1.15f;
             midPos    = subjectChestWorld;
         }
+        else if (lightType == 10)
+        {
+            // Spawn a floating glowing 3D Neon Orb beside/above the subject's shoulder
+            float sideSign = (idx % 2 == 0) ? -1f : 1f;
+            pos       = subjectChestWorld + right * (sideSign * 0.95f) + fwd * 0.45f + up * 0.42f;
+            targetPos = subjectChestWorld;
+            midPos    = pos;
+        }
 
         var newLight = new StudioLight
         {
@@ -493,7 +503,8 @@ public sealed class StudioState
             Tint = lightType == 4
                 ? ((idx % 2 == 0) ? new Vector3(1.00f, 0.74f, 0.34f) : new Vector3(0.32f, 0.92f, 0.96f))
                 : (lightType == 6 ? new Vector3(0.95f, 0.55f, 1.00f)
-                : (lightType == 9 ? new Vector3(0.45f, 0.88f, 1.00f) : Vector3.One)),
+                : (lightType == 9 ? new Vector3(0.45f, 0.88f, 1.00f)
+                : (lightType == 10 ? ((idx % 2 == 0) ? new Vector3(0.38f, 0.86f, 1.00f) : new Vector3(1.00f, 0.44f, 0.78f)) : Vector3.One))),
             Intensity = lightType == 1 ? 2.4f : (lightType >= 4 ? 2.0f : 1.8f),
             WorldPos = pos,
             WorldTarget = targetPos,
@@ -505,8 +516,8 @@ public sealed class StudioState
             Gobo = 0,
             CastShadow = Lights.Count(l => l.CastShadow) < 3,
             ShadowStrength = 0.95f,
-            ShadowSoftness = (lightType == 0 || (lightType >= 4 && lightType <= 7) || lightType == 9) ? 1.20f : (lightType == 1 || lightType == 8 ? 0.35f : 0.25f),
-            WrapSoftness = (lightType == 0 || (lightType >= 4 && lightType <= 7) || lightType == 9) ? 0.70f : 0.25f,
+            ShadowSoftness = (lightType == 0 || (lightType >= 4 && lightType <= 7) || lightType == 9 || lightType == 10) ? 1.20f : (lightType == 1 || lightType == 8 ? 0.35f : 0.25f),
+            WrapSoftness = (lightType == 0 || (lightType >= 4 && lightType <= 7) || lightType == 9 || lightType == 10) ? 0.70f : 0.25f,
             VisibleGlow = defaultGlow,
             TubeThickness = lightType == 9 ? 0.035f : 0.045f,
             PlaneHeight = 0.85f,

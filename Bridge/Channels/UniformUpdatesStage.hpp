@@ -158,9 +158,14 @@ static void UpdateStageDepthChannel(effect_runtime *runtime, uint32_t frameTick)
         SafeFloat(snap.color0[3], 0.0f, 1.0f, 0.35f));
     SetFloat4(runtime, g_sdu.color1,
         texAspect,
-        SafeFloat(snap.color1[1], 0.0f, 6.0f, 0.0f),
+        SafeFloat(snap.color1[1], 0.0f, 10.0f, 0.0f),
         SafeFloat(snap.color1[2], 0.0f, 1.0f, 0.25f),
         0.0f);
+    SetFloat4(runtime, g_sdu.wrap0,
+        SafeFloat(snap.wrap0[0], 0.0f, 1.0f, 0.0f),
+        SafeFloat(snap.wrap0[1], 0.0f, 1.0f, 0.35f),
+        SafeFloat(snap.wrap0[2], 0.0f, 1.0f, 0.35f),
+        SafeFloat(snap.wrap0[3], 0.0f, 1.0f, 0.0f));
     SetInt4(runtime, g_sdu.modesInt,
         backdropMode,
         SafeInt(snap.modesInt[1], 0, 2),

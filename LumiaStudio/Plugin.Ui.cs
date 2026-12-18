@@ -55,7 +55,7 @@ public sealed partial class Plugin
             ImGui.SetNextWindowSizeConstraints(new Vector2(460, 420), new Vector2(1400, 1400));
             ImGui.SetNextWindowSize(new Vector2(580, 790), ImGuiCond.FirstUseEver);
             var winFlags = ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse;
-            bool open = ImGui.Begin("Lumia Studio v1.1.0###LumiaStudio", ref _windowOpen, winFlags);
+            bool open = ImGui.Begin(MainWindowTitle, ref _windowOpen, winFlags);
             try
             {
                 if (open)
@@ -71,7 +71,7 @@ public sealed partial class Plugin
                     bool stageLive = _stageDepthState.Enabled || _particlesState.Enabled || _config.ViewfinderEnabled || _config.StickersEnabled || _config.VerticalPreviewEnabled;
 
                     int prevMode = _workspaceMode;
-                    _workspaceMode = StudioIconButtons.DrawWorkspaceSwitcher(_workspaceMode, lightLive, colorLive, stageLive);
+                    _workspaceMode = StudioIconButtons.DrawWorkspaceSwitcher(_workspaceMode, lightLive, colorLive, stageLive, HasUnreadPatchNotes());
                     if (_workspaceMode != prevMode && _workspaceMode <= 2)
                     {
                         _config.LastWorkspaceMode = _workspaceMode;
@@ -268,6 +268,8 @@ public sealed partial class Plugin
         }
 
         // First-run Welcome & Quick Setup Popup (appears once after login; re-openable via /lumia welcome or Settings)
+        _presetProfileWindow.Draw(_config.WindowBgAlpha);
+
         if (_welcomePopupPending && _clientState.IsLoggedIn)
             OpenWelcomePopup();
 
@@ -617,7 +619,12 @@ public sealed partial class Plugin
             ImGui.Spacing();
 
             // Hub Sub-Tabs: Full Scene Presets | User Guide | Patch Notes
-            _hubSubTab = StudioIconButtons.DrawHubSubTabs(_hubSubTab);
+            _hubSubTab = StudioIconButtons.DrawHubSubTabs(_hubSubTab, HasUnreadPatchNotes());
+            if (_hubSubTab == 2 && HasUnreadPatchNotes())
+            {
+                _config.LastSeenPatchNotesVersion = GetCurrentPluginVersion();
+                SaveConfig();
+            }
             ImGui.Spacing();
 
             switch (_hubSubTab)
@@ -632,29 +639,63 @@ public sealed partial class Plugin
 
     private void DrawHubFullScenePresets(float availW)
     {
-        ImGui.TextUnformatted("Save & Load Your Entire Studio Setup (Lights, GI, GodRays, Stage, Particles, DoF & Color):");
-        ImGui.SetNextItemWidth(MathF.Max(180f, availW - 224f));
+        ImGui.TextUnformatted("Full-Scene Presets (Complete Studio Setup):");
+
+        float btnSz = MathF.Max(PresetGroupUi.IconBtnSize, ImGui.GetFrameHeight());
+        const float gap = 4f;
+        float grpW = Math.Clamp(availW * 0.24f, 96f, 128f);
+
+        // Row 1: [Group ▼] [Folder+] [Enter preset name...] [Save] [Open Folder]
+        PresetGroupUi.DrawGroupSelectorInline(
+            "scene", _scenePresetDir, _sceneStore.Groups,
+            ref _selectedSceneGroup, ref _newSceneGroup,
+            _config, SaveConfig, RefreshScenePresetList, s => _sceneToast = s, grpW);
+
+        ImGui.SameLine(0, gap);
+        float nameW = MathF.Max(110f, availW - grpW - btnSz * 3f - gap * 4f);
+        ImGui.SetNextItemWidth(nameW);
         bool enterSave = ImGui.InputTextWithHint("##fullSceneName", "Enter full scene preset name...", ref _newSceneName, 64, ImGuiInputTextFlags.EnterReturnsTrue);
 
-        ImGui.SameLine();
+        ImGui.SameLine(0, gap);
         bool canSave = !string.IsNullOrWhiteSpace(_newSceneName);
-        ImGui.BeginDisabled(!canSave);
-        if (ImGui.Button("Save Scene") || (enterSave && canSave))
+        if (PresetGroupUi.DrawSaveIconButton("##saveScnBtn", canSave, "Save Full-Scene Preset\nSaves your current studio setup into the selected group.")
+            || (enterSave && canSave))
         {
-            SaveFullScenePreset(_newSceneName);
+            SaveFullScenePreset(_newSceneName, _selectedSceneGroup);
             _newSceneName = string.Empty;
         }
-        ImGui.EndDisabled();
 
-        ImGui.SameLine();
-        if (ImGui.Button("Open Folder"))
+        ImGui.SameLine(0, gap);
+        if (PresetGroupUi.DrawOpenFolderIconButton("##openScnDir", "Open Scene Presets Folder in Windows Explorer"))
         {
             if (!SafeShellHelper.TryOpenDirectory(_scenePresetDir, createIfMissing: true, out string err))
                 _sceneToast = $"Could not open folder: {err}";
         }
 
-        // Clipboard Shareable Preset Code (LUMIA1:...) + Quick Update
-        if (ImGui.SmallButton("Copy Scene Code##cp_scn"))
+        // Row 2: [Filter...] [X] (N) [Copy Code] [Paste Code] [Update Active?] [Refresh] — exact pixel-flush right edge with Row 1
+        bool hasActiveScene = !string.IsNullOrEmpty(_lastLoadedSceneName);
+        int rightBtns = hasActiveScene ? 4 : 3;
+        float countTxtW = ImGui.CalcTextSize($"({_sceneStore.Entries.Count})").X;
+        float clearTotalW = string.IsNullOrEmpty(_sceneSearch)
+            ? 0f
+            : (3f + ImGui.CalcTextSize("X").X + ImGui.GetStyle().FramePadding.X * 2f);
+        float rightBtnsW = rightBtns * btnSz + (rightBtns - 1) * gap;
+        float searchW = MathF.Max(100f, availW - clearTotalW - 6f - countTxtW - 6f - rightBtnsW);
+        ImGui.SetNextItemWidth(searchW);
+        ImGui.InputTextWithHint("##fullSceneSearch", "Filter saved scenes or groups...", ref _sceneSearch, 48);
+        if (!string.IsNullOrEmpty(_sceneSearch))
+        {
+            ImGui.SameLine(0, 3);
+            if (ImGui.SmallButton("X##clr_scn_search"))
+                _sceneSearch = string.Empty;
+        }
+
+        ImGui.SameLine(0, 6);
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextDisabled($"({_sceneStore.Entries.Count})");
+
+        ImGui.SameLine(0, 6);
+        if (PresetGroupUi.DrawCopyCodeIconButton("##cp_scn", "Copy Scene Share Code (LUMIA1:...)\nCopies your entire studio setup to clipboard for Discord sharing."))
         {
             try
             {
@@ -664,17 +705,17 @@ public sealed partial class Plugin
                     cFwd = Vector3.UnitZ;
                 }
                 string code = FullScenePresetDto.ExportToClipboardCode(
-                    _studioState, _ssgiState, _godRaysState, _colorState, cPos, cFwd, _stageDepthState, _particlesState);
+                    _studioState, _ssgiState, _godRaysState, _colorState, cPos, cFwd, _stageDepthState, _particlesState,
+                    _config.ViewfinderEnabled, CaptureViewfinderPreset(),
+                    _config.StickersEnabled, CaptureStickersPreset());
                 ImGui.SetClipboardText(code);
                 _sceneToast = "Copied shareable Full-Scene code (LUMIA1:...) to clipboard!";
             }
             catch (Exception ex) { _sceneToast = $"Copy failed: {ex.Message}"; }
         }
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Copies a compact LUMIA1:... code containing your entire studio setup to share on Discord.");
 
-        ImGui.SameLine(0, 6);
-        if (ImGui.SmallButton("Paste Scene Code##ps_scn"))
+        ImGui.SameLine(0, gap);
+        if (PresetGroupUi.DrawPasteCodeIconButton("##ps_scn", "Paste Scene Share Code (LUMIA1:...)\nImports a Full-Scene preset from your clipboard."))
         {
             try
             {
@@ -685,7 +726,8 @@ public sealed partial class Plugin
                     cFwd = Vector3.UnitZ;
                 }
                 if (FullScenePresetDto.ImportFromClipboardCode(
-                    clip, _studioState, _ssgiState, _godRaysState, _colorState, cPos, cFwd, _stageDepthState, _particlesState))
+                    clip, _studioState, _ssgiState, _godRaysState, _colorState, cPos, cFwd, _stageDepthState, _particlesState,
+                    ApplyViewfinderPreset, ApplyStickersPreset))
                 {
                     _lastLoadedSceneName = string.Empty;
                     _sceneToast = "Imported Full-Scene preset from clipboard!";
@@ -698,112 +740,251 @@ public sealed partial class Plugin
             catch (Exception ex) { _sceneToast = $"Paste failed: {ex.Message}"; }
         }
 
-        if (!string.IsNullOrEmpty(_lastLoadedSceneName))
+        if (hasActiveScene)
         {
-            ImGui.SameLine(0, 8);
-            if (ImGui.SmallButton($"Update '{_lastLoadedSceneName}'##upd_scn"))
-                SaveFullScenePreset(_lastLoadedSceneName);
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip($"Overwrite '{_lastLoadedSceneName}.json' with your current studio setup.");
+            ImGui.SameLine(0, gap);
+            if (PresetGroupUi.DrawUpdateActiveIconButton("##upd_scn", $"Update '{_lastLoadedSceneName}'\nOverwrite '{_lastLoadedSceneName}.json' with your current studio setup."))
+                SaveFullScenePresetByKey(_lastLoadedSceneName);
         }
 
-        ImGui.Spacing();
+        ImGui.SameLine(0, gap);
+        if (PresetGroupUi.DrawRefreshIconButton("##ref_scn", "Refresh Saved Scenes & Groups"))
+            RefreshScenePresetList();
 
-        // Filter / Search Bar + Refresh
-        float searchW = MathF.Max(140f, availW - 185f);
-        ImGui.SetNextItemWidth(searchW);
-        ImGui.InputTextWithHint("##fullSceneSearch", "Filter saved scenes...", ref _sceneSearch, 48);
-        if (!string.IsNullOrEmpty(_sceneSearch))
-        {
-            ImGui.SameLine(0, 4);
-            if (ImGui.SmallButton("X##clr_scn_search"))
-                _sceneSearch = string.Empty;
-        }
-        ImGui.SameLine(0, 8);
-        ImGui.TextDisabled($"({_sceneFiles.Length})");
-        ImGui.SameLine(0, 6);
-        if (ImGui.SmallButton("Refresh##scn")) RefreshScenePresetList();
+        PresetGroupUi.DrawSelectionStatusBar("scene", _sceneSelection);
 
         if (ImGui.BeginChild("FullSceneListChild", new Vector2(0, MathF.Max(130f, ImGui.GetContentRegionAvail().Y - 36f)), true))
         {
-            if (_sceneFiles.Length == 0)
+            string filter = _sceneSearch.Trim();
+            bool hasFilter = filter.Length > 0;
+            bool Matches(UserPresetEntry e) => !hasFilter
+                || e.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                || e.Group.Contains(filter, StringComparison.OrdinalIgnoreCase);
+
+            var visibleKeys = new List<string>();
+            if (_sceneStore.Groups.Count == 0)
             {
-                ImGui.TextDisabled("No full scenes saved yet. Set up your studio and click Save Scene!");
+                foreach (var e in _sceneStore.Entries)
+                    if (Matches(e)) visibleKeys.Add(e.RelativeKey);
             }
             else
             {
-                string filter = _sceneSearch.Trim();
-                int shown = 0;
-                foreach (string file in _sceneFiles)
+                foreach (string grp in _sceneStore.Groups)
                 {
-                    string name = Path.GetFileNameWithoutExtension(file);
-                    if (!string.IsNullOrEmpty(filter) && !name.Contains(filter, StringComparison.OrdinalIgnoreCase))
-                        continue;
+                    if (_collapsedSceneGroups.Contains(grp)) continue;
+                    foreach (var e in _sceneStore.Entries)
+                        if (string.Equals(e.Group, grp, StringComparison.OrdinalIgnoreCase) && Matches(e))
+                            visibleKeys.Add(e.RelativeKey);
+                }
+                if (!_collapsedSceneGroups.Contains("__ungrouped__"))
+                {
+                    foreach (var e in _sceneStore.Entries)
+                        if (string.IsNullOrEmpty(e.Group) && Matches(e))
+                            visibleKeys.Add(e.RelativeKey);
+                }
+            }
 
-                    shown++;
-                    bool isCurrent = !string.IsNullOrEmpty(_lastLoadedSceneName)
-                                  && string.Equals(name, _lastLoadedSceneName, StringComparison.OrdinalIgnoreCase);
+            void DrawSceneRow(UserPresetEntry entry, bool indented)
+            {
+                bool isCurrent = !string.IsNullOrEmpty(_lastLoadedSceneName)
+                              && string.Equals(entry.RelativeKey, _lastLoadedSceneName, StringComparison.OrdinalIgnoreCase);
+                bool isSelected = _sceneSelection.Contains(entry.RelativeKey);
 
-                    if (isCurrent)
-                        ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(0.32f, 0.94f, 0.62f, 1f));
+                if (isCurrent)
+                    ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(0.32f, 0.94f, 0.62f, 1f));
 
-                    string display = isCurrent ? $"* {name}" : name;
-                    if (ImGui.Selectable($"{display}##scn_{name}", isCurrent, ImGuiSelectableFlags.AllowDoubleClick))
+                string prefix = indented ? "    " : string.Empty;
+                string display = isCurrent ? $"{prefix}* {entry.Name}" : $"{prefix}{entry.Name}";
+                if (ImGui.Selectable($"{display}##scn_{entry.RelativeKey}", isSelected, ImGuiSelectableFlags.AllowDoubleClick))
+                {
+                    if (ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left))
                     {
-                        if (ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left))
-                            LoadFullScenePreset(file);
+                        LoadFullScenePreset(entry.FullPath);
                     }
+                    else
+                    {
+                        var io = ImGui.GetIO();
+                        _sceneSelection.HandleClick(visibleKeys, entry.RelativeKey, io.KeyCtrl, io.KeyShift);
+                    }
+                }
 
-                    if (isCurrent)
-                        ImGui.PopStyleColor();
+                if (isCurrent)
+                    ImGui.PopStyleColor();
 
-                    if (ImGui.BeginPopupContextItem($"scn_ctx_{name}"))
+                if (ImGui.IsItemClicked(ImGuiMouseButton.Right))
+                    _sceneSelection.EnsureContextSelection(entry.RelativeKey);
+
+                if (ImGui.BeginPopupContextItem($"scn_ctx_{entry.RelativeKey}"))
+                {
+                    bool isBatch = _sceneSelection.Count > 1 && _sceneSelection.Contains(entry.RelativeKey);
+                    if (isBatch)
+                    {
+                        var batch = _sceneSelection.GetSelectedEntries(_sceneStore.Entries);
+                        ImGui.TextDisabled($"{batch.Count} scenes selected");
+                        ImGui.Separator();
+
+                        PresetGroupUi.DrawBatchMoveToGroupMenu(
+                            "scene", _scenePresetDir, batch, _sceneStore.Groups,
+                            ref _moveSceneNewGroup, _config,
+                            moved =>
+                            {
+                                foreach (var (oldEntry, newPath) in moved)
+                                {
+                                    if (!string.IsNullOrEmpty(_lastLoadedSceneName) &&
+                                        string.Equals(oldEntry.RelativeKey, _lastLoadedSceneName, StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        _lastLoadedSceneName = UserPresetStore.GetRelativeKey(_scenePresetDir, newPath);
+                                    }
+                                }
+                                _sceneSelection.Clear();
+                                RefreshScenePresetList();
+                            },
+                            s => _sceneToast = s);
+
+                        ImGui.Separator();
+                        if (ImGui.MenuItem($"Delete {batch.Count} Selected Scenes"))
+                        {
+                            int deleted = 0;
+                            foreach (var item in batch)
+                            {
+                                try
+                                {
+                                    File.Delete(item.FullPath);
+                                    deleted++;
+                                    if (!string.IsNullOrEmpty(_lastLoadedSceneName) &&
+                                        string.Equals(item.RelativeKey, _lastLoadedSceneName, StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        _lastLoadedSceneName = string.Empty;
+                                    }
+                                }
+                                catch { }
+                            }
+                            _sceneSelection.Clear();
+                            RefreshScenePresetList();
+                            _sceneToast = $"Deleted {deleted} scene(s).";
+                        }
+                    }
+                    else
                     {
                         if (ImGui.MenuItem("Load Full Scene"))
-                            LoadFullScenePreset(file);
+                            LoadFullScenePreset(entry.FullPath);
+
+                        if (ImGui.MenuItem("View Preset Profile"))
+                            _presetProfileWindow.OpenFullScene(entry, LoadFullScenePreset);
 
                         if (ImGui.MenuItem("Overwrite with Current Setup"))
-                            SaveFullScenePreset(name);
+                            SaveFullScenePreset(entry.Name, entry.Group);
 
                         if (ImGui.MenuItem("Copy Share Code (LUMIA1)"))
                         {
                             try
                             {
-                                if (SafeShellHelper.TryReadBoundedText(file, SafeShellHelper.MaxPresetJsonBytes, out string json))
+                                if (SafeShellHelper.TryReadBoundedText(entry.FullPath, SafeShellHelper.MaxPresetJsonBytes, out string json))
                                 {
                                     byte[] raw = System.Text.Encoding.UTF8.GetBytes(json);
                                     using var ms = new MemoryStream();
                                     using (var gz = new System.IO.Compression.GZipStream(ms, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true))
                                         gz.Write(raw, 0, raw.Length);
                                     ImGui.SetClipboardText("LUMIA1:" + Convert.ToBase64String(ms.ToArray()));
-                                    _sceneToast = $"Copied LUMIA1 share code for '{name}'!";
+                                    _sceneToast = $"Copied LUMIA1 share code for '{entry.Name}'!";
                                 }
                             }
                             catch (Exception ex) { _sceneToast = $"Copy code failed: {ex.Message}"; }
                         }
+
+                        PresetGroupUi.DrawMoveToGroupMenu(
+                            "scene", _scenePresetDir, entry, _sceneStore.Groups,
+                            ref _moveSceneNewGroup, _config,
+                            newPath =>
+                            {
+                                if (isCurrent)
+                                    _lastLoadedSceneName = UserPresetStore.GetRelativeKey(_scenePresetDir, newPath);
+                                _sceneSelection.Clear();
+                                RefreshScenePresetList();
+                            },
+                            s => _sceneToast = s);
 
                         ImGui.Separator();
                         if (ImGui.MenuItem("Delete Scene"))
                         {
                             try
                             {
-                                File.Delete(file);
+                                File.Delete(entry.FullPath);
                                 if (isCurrent) _lastLoadedSceneName = string.Empty;
+                                _sceneSelection.Clear();
                                 RefreshScenePresetList();
-                                _sceneToast = $"Deleted scene: {name}";
+                                _sceneToast = $"Deleted scene: {entry.Name}";
                             }
                             catch (Exception ex) { _sceneToast = ex.Message; }
                         }
-                        ImGui.EndPopup();
+                    }
+                    ImGui.EndPopup();
+                }
+            }
+
+            if (_sceneStore.Entries.Count == 0 && _sceneStore.Groups.Count == 0)
+            {
+                ImGui.TextDisabled("No full scenes saved yet. Set up your studio and click Save Scene!");
+            }
+            else if (_sceneStore.Groups.Count == 0)
+            {
+                int shown = 0;
+                foreach (var entry in _sceneStore.Entries)
+                {
+                    if (!Matches(entry)) continue;
+                    shown++;
+                    DrawSceneRow(entry, indented: false);
+                }
+                if (shown == 0 && hasFilter)
+                    ImGui.TextDisabled($"No saved scenes match '{filter}'.");
+            }
+            else
+            {
+                int shown = 0;
+                foreach (string grp in _sceneStore.Groups)
+                {
+                    var items = _sceneStore.Entries
+                        .Where(e => string.Equals(e.Group, grp, StringComparison.OrdinalIgnoreCase) && Matches(e))
+                        .ToList();
+                    if (hasFilter && items.Count == 0) continue;
+
+                    bool open = PresetGroupUi.DrawCollapsibleGroupHeader(
+                        "scene", _scenePresetDir, grp, items.Count, _collapsedSceneGroups,
+                        _config, SaveConfig, RefreshScenePresetList, s => _sceneToast = s);
+                    if (open)
+                    {
+                        foreach (var entry in items)
+                        {
+                            shown++;
+                            DrawSceneRow(entry, indented: true);
+                        }
                     }
                 }
 
-                if (shown == 0)
+                var ungrouped = _sceneStore.Entries
+                    .Where(e => string.IsNullOrEmpty(e.Group) && Matches(e))
+                    .ToList();
+                if (ungrouped.Count > 0)
+                {
+                    bool open = PresetGroupUi.DrawCollapsibleGroupHeader(
+                        "scene", _scenePresetDir, string.Empty, ungrouped.Count, _collapsedSceneGroups,
+                        _config, SaveConfig, RefreshScenePresetList, s => _sceneToast = s);
+                    if (open)
+                    {
+                        foreach (var entry in ungrouped)
+                        {
+                            shown++;
+                            DrawSceneRow(entry, indented: true);
+                        }
+                    }
+                }
+
+                if (shown == 0 && hasFilter)
                     ImGui.TextDisabled($"No saved scenes match '{filter}'.");
             }
         }
         ImGui.EndChild();
-        ImGui.TextDisabled("Double-click to load, or right-click to Load / Overwrite / Copy Share Code / Delete.");
+        ImGui.TextDisabled("Double-click to load. Ctrl/Shift+Click to multi-select, right-click to Move / Delete, or right-click folder to color.");
 
         if (!string.IsNullOrEmpty(_sceneToast))
         {
@@ -898,6 +1079,31 @@ public sealed partial class Plugin
 
         if (ImGui.BeginChild("HubPatchNotesChild", Vector2.Zero, true))
         {
+            ImGui.TextColored(verCol, "v1.2.0 - True PBR Studio Lighting, Cinema Optics, Social Overlays & Preset Groups");
+            ImGui.Spacing();
+
+            ImGui.TextColored(subCol, "True PBR Lighting, Neon Sphere Orb & New Spiral Shapes");
+            DrawWrappedBullet("Upgraded True PBR Shading: Studio lights now balance skin, matte fabric, and metallic armor far more naturally — reducing plastic grazing glare on skin while giving gold, silver, and metal armor richer, true-to-material reflections.");
+            DrawWrappedBullet("New Sphere Light (3D Neon Orb): Spawn glowing 360° neon orbs with 3 built-in styles (Solid Neon, Hollow Rim / Plasma, and Soft Frosted Moon), crisp circular eye catchlights, and accurate hair/body occlusion.");
+            DrawWrappedBullet("Expanded Spiral Light Shapes: Added Spindle Coil (tapered energy barrel) and Flat Spiral / Portal (tilting 3D magic disc) alongside Single Helix, Double DNA, and Tapered Vortex.");
+            DrawWrappedBullet("Depth-Aware Atmospheric Mist & Haze: Blend dreamy morning fog, warm golden haze, or gothic depth mist smoothly behind your character with sky protection and sun scatter.");
+
+            ImGui.Spacing();
+            ImGui.TextColored(subCol, "Cinema Optics, Vintage Bokeh & 4-Season Starter Looks");
+            DrawWrappedBullet("Black Pro-Mist & Anamorphic Streak: Add soft cinematic highlight bloom and wide blue/gold/neutral horizontal cinema flares with smooth, streak-free diffusion.");
+            DrawWrappedBullet("Swirly Vintage Bokeh & Analog Light Leaks: Recreate classic Helios 44-2, Petzval, and soap-bubble bokeh swirl in Optical DoF, plus organic film Edge Burn, Golden Corner, and Crystal Prism light leaks.");
+            DrawWrappedBullet("20 New 4-Season Starter Looks (68 Total) & Preset Groups: Explore curated Spring, Summer, Autumn, and Winter looks, organize your own Lighting, Color, and Full-Scene presets into custom colored folders, and inspect any saved preset's details before loading.");
+
+            ImGui.Spacing();
+            ImGui.TextColored(subCol, "Social Live & Feed Overlays, Stage Bokeh & Polish");
+            DrawWrappedBullet("Social Live Broadcast & Feed Overlays: Renamed Viewfinder to Overlay and added Instagram Live, TikTok Live, YouTube Live, Twitch (with Viewer/Creator PoV, custom profile avatars, and up to 10 editable chat lines), plus 2025/2026 Instagram Reels and TikTok FYP overlays with crisp vector icons.");
+            DrawWrappedBullet("Stage Depth Optical Bokeh & Edge Light Wrap: Backdrops now blur with circular lens bokeh highlights and gently wrap ambient backdrop light around your character's silhouette for seamless compositing.");
+            DrawWrappedBullet("Camera-Matched Typography & UI Polish: Screenshot burn-in fonts now match each camera's personality, REC/LIVE modes adapt to real frame resolution, and compact icon toolbars streamline the Hub and Preset managers.");
+
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
+
             ImGui.TextColored(verCol, "v1.1.1 - Optical Stack Particle Bokeh, Viewfinder Polish & Auto-Crop Safety");
             ImGui.Spacing();
 
@@ -1232,14 +1438,23 @@ public sealed partial class Plugin
         }
     }
 
-    private void SaveFullScenePreset(string rawName)
+    private void SaveFullScenePresetByKey(string relativeKey)
+    {
+        int slash = relativeKey.LastIndexOf('/');
+        if (slash > 0)
+            SaveFullScenePreset(relativeKey[(slash + 1)..], relativeKey[..slash]);
+        else
+            SaveFullScenePreset(relativeKey, null);
+    }
+
+    private void SaveFullScenePreset(string rawName, string? groupName = null)
     {
         try
         {
-            string safe = SafeShellHelper.SanitizePresetName(rawName, "Lumia_Scene");
-            if (!SafeShellHelper.TryResolveContainedPath(_scenePresetDir, $"{safe}.json", out string path))
+            if (!UserPresetStore.TryResolveSavePath(_scenePresetDir, groupName, rawName, "Lumia_Scene",
+                out string path, out string safeGroup, out string safeName))
             {
-                _sceneToast = "Invalid scene preset name.";
+                _sceneToast = "Invalid scene preset or group name.";
                 return;
             }
             if (!_cam.TryGetSubjectTransform(_studioState.SpawnAnchorMode, _targetManager, _objectTable, out var cPos, out var cFwd))
@@ -1247,10 +1462,12 @@ public sealed partial class Plugin
                 cPos = Vector3.Zero;
                 cFwd = Vector3.UnitZ;
             }
-            FullScenePresetDto.SaveToFile(path, _studioState, _ssgiState, _godRaysState, _colorState, cPos, cFwd, _stageDepthState, _particlesState);
-            _lastLoadedSceneName = safe;
+            FullScenePresetDto.SaveToFile(path, _studioState, _ssgiState, _godRaysState, _colorState, cPos, cFwd, _stageDepthState, _particlesState,
+                _config.ViewfinderEnabled, CaptureViewfinderPreset(),
+                _config.StickersEnabled, CaptureStickersPreset());
+            _lastLoadedSceneName = string.IsNullOrEmpty(safeGroup) ? safeName : $"{safeGroup}/{safeName}";
             RefreshScenePresetList();
-            _sceneToast = $"Saved full scene: {safe}.json";
+            _sceneToast = $"Saved full scene: {_lastLoadedSceneName}.json";
         }
         catch (Exception ex) { _sceneToast = $"Save error: {ex.Message}"; }
     }
@@ -1262,13 +1479,103 @@ public sealed partial class Plugin
             cPos = Vector3.Zero;
             cFwd = Vector3.UnitZ;
         }
-        if (FullScenePresetDto.LoadFromFile(path, _studioState, _ssgiState, _godRaysState, _colorState, cPos, cFwd, _stageDepthState, _particlesState))
+        if (FullScenePresetDto.LoadFromFile(path, _studioState, _ssgiState, _godRaysState, _colorState, cPos, cFwd, _stageDepthState, _particlesState,
+            ApplyViewfinderPreset, ApplyStickersPreset))
         {
-            _lastLoadedSceneName = Path.GetFileNameWithoutExtension(path);
+            _lastLoadedSceneName = UserPresetStore.GetRelativeKey(_scenePresetDir, path);
             _sceneToast = $"Loaded full scene: {_lastLoadedSceneName}";
         }
         else
             _sceneToast = "Failed to load full scene preset.";
+    }
+
+    private ViewfinderPresetDto CaptureViewfinderPreset() => new()
+    {
+        GposeOnly = _config.ViewfinderGposeOnly,
+        Style = _config.ViewfinderStyle,
+        CaptureMode = _config.ViewfinderMode,
+        Opacity = _config.ViewfinderOpacity,
+        Scale = _config.ViewfinderScale,
+        ShowGrid = _config.ViewfinderShowGrid,
+        ShowFocusBox = _config.ViewfinderShowFocusBox,
+        ShowHorizon = _config.ViewfinderShowHorizon,
+        ShowTelemetry = _config.ViewfinderShowTelemetry,
+        ShowDateStamp = _config.ViewfinderShowDateStamp,
+        CinemaMatte = _config.ViewfinderCinemaMatte,
+        CustomCameraLabel = _config.ViewfinderCustomCameraLabel,
+        LiveViewers = _config.ViewfinderLiveViewers,
+        LiveLikes = _config.ViewfinderLiveLikes,
+        LiveAvatarFile = _config.ViewfinderLiveAvatarFile,
+        LiveMaxComments = _config.ViewfinderLiveMaxComments,
+        LiveComments = (_config.ViewfinderLiveComments ?? []).Take(10).Select(c => c.Clone()).ToList(),
+        SocialCaption = _config.ViewfinderSocialCaption,
+        SocialAudio = _config.ViewfinderSocialAudio,
+        SocialComments = _config.ViewfinderSocialComments,
+        SocialBookmarks = _config.ViewfinderSocialBookmarks,
+        SocialShares = _config.ViewfinderSocialShares,
+    };
+
+    private void ApplyViewfinderPreset(bool enabled, ViewfinderPresetDto v)
+    {
+        _config.ViewfinderEnabled = enabled;
+        _config.ViewfinderGposeOnly = v.GposeOnly;
+        _config.ViewfinderStyle = v.Style;
+        _config.ViewfinderMode = v.CaptureMode;
+        _config.ViewfinderOpacity = v.Opacity;
+        _config.ViewfinderScale = v.Scale;
+        _config.ViewfinderShowGrid = v.ShowGrid;
+        _config.ViewfinderShowFocusBox = v.ShowFocusBox;
+        _config.ViewfinderShowHorizon = v.ShowHorizon;
+        _config.ViewfinderShowTelemetry = v.ShowTelemetry;
+        _config.ViewfinderShowDateStamp = v.ShowDateStamp;
+        _config.ViewfinderCinemaMatte = v.CinemaMatte;
+        _config.ViewfinderCustomCameraLabel = v.CustomCameraLabel;
+        _config.ViewfinderLiveViewers = v.LiveViewers;
+        _config.ViewfinderLiveLikes = v.LiveLikes;
+        _config.ViewfinderLiveAvatarFile = v.LiveAvatarFile;
+        _config.ViewfinderLiveMaxComments = v.LiveMaxComments;
+        if (v.LiveComments != null)
+            _config.ViewfinderLiveComments = v.LiveComments.Take(10).Select(c => c.Clone()).ToList();
+        _config.ViewfinderSocialCaption = v.SocialCaption;
+        _config.ViewfinderSocialAudio = v.SocialAudio;
+        _config.ViewfinderSocialComments = v.SocialComments;
+        _config.ViewfinderSocialBookmarks = v.SocialBookmarks;
+        _config.ViewfinderSocialShares = v.SocialShares;
+        SaveConfig();
+    }
+
+    private StickersPresetDto CaptureStickersPreset() => new()
+    {
+        GposeOnly = _config.StickersGposeOnly,
+        AboveViewfinder = _config.StickersAboveViewfinder,
+        Layers = (_config.StickerLayers ?? []).Select(l => new StickerLayerPresetDto
+        {
+            Enabled = l.Enabled,
+            FileName = l.FileName,
+            PosX = l.PosX,
+            PosY = l.PosY,
+            Scale = l.Scale,
+            Opacity = l.Opacity,
+            RotationDeg = l.RotationDeg,
+        }).ToList(),
+    };
+
+    private void ApplyStickersPreset(bool enabled, StickersPresetDto s)
+    {
+        _config.StickersEnabled = enabled;
+        _config.StickersGposeOnly = s.GposeOnly;
+        _config.StickersAboveViewfinder = s.AboveViewfinder;
+        _config.StickerLayers = s.Layers.Select(l => new StickerLayerConfig
+        {
+            Enabled = l.Enabled,
+            FileName = l.FileName,
+            PosX = l.PosX,
+            PosY = l.PosY,
+            Scale = l.Scale,
+            Opacity = l.Opacity,
+            RotationDeg = l.RotationDeg,
+        }).ToList();
+        SaveConfig();
     }
 
     private string BuildSupportReport(string shaderTargetDir)
@@ -1323,14 +1630,18 @@ public sealed partial class Plugin
         return SupportReportBuilder.Build(input);
     }
 
+    private static readonly string MainWindowTitle = $"Lumia Studio v{GetCurrentPluginVersion()}###LumiaStudio";
+
+    private static string GetCurrentPluginVersion()
+        => typeof(Plugin).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
+
+    private bool HasUnreadPatchNotes()
+        => !string.Equals(_config.LastSeenPatchNotesVersion, GetCurrentPluginVersion(), StringComparison.OrdinalIgnoreCase);
+
     private void RefreshScenePresetList()
     {
-        try
-        {
-            _sceneFiles = Directory.Exists(_scenePresetDir)
-                ? Directory.GetFiles(_scenePresetDir, "*.json").OrderBy(Path.GetFileName).ToArray()
-                : [];
-        }
-        catch { _sceneFiles = []; }
+        _sceneStore = UserPresetStore.Scan(_scenePresetDir);
+        _sceneFiles = _sceneStore.Entries.Select(e => e.FullPath).ToArray();
+        _sceneSelection.Prune(_sceneStore.Entries.Select(e => e.RelativeKey));
     }
 }

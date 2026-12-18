@@ -347,7 +347,7 @@ public static partial class StudioIconButtons
     // ========================================================================
     //  STUDIO v2.0 — PERSISTENT WORKSPACE SWITCHER (HUB | LIGHTING | COLOR | STAGE | SETTINGS)
     // ========================================================================
-    public static int DrawWorkspaceSwitcher(int activeMode, bool lightingLive, bool colorLive, bool stageLive = false)
+    public static int DrawWorkspaceSwitcher(int activeMode, bool lightingLive, bool colorLive, bool stageLive = false, bool hasUnreadPatchNotes = false)
     {
         float availW = ImGui.GetContentRegionAvail().X;
         const float gap = 4f;
@@ -373,7 +373,7 @@ public static partial class StudioIconButtons
 
         // 0: Hub (Icon-only Home button)
         if (DrawSwitcherHomeButton("##ws_hub", new Vector2(hubW, h), activeMode == 0,
-            new Vector4(0.72f, 0.78f, 0.96f, 1f), dl))
+            new Vector4(0.72f, 0.78f, 0.96f, 1f), dl, hasUnreadPatchNotes))
             activeMode = 0;
 
         ImGui.SameLine(0, gap);
@@ -404,7 +404,7 @@ public static partial class StudioIconButtons
     }
 
     private static bool DrawSwitcherHomeButton(
-        string id, Vector2 size, bool active, Vector4 accent, ImDrawListPtr dl)
+        string id, Vector2 size, bool active, Vector4 accent, ImDrawListPtr dl, bool hasUnreadPatchNotes = false)
     {
         size = new Vector2(MathF.Max(28f, size.X), MathF.Max(22f, size.Y));
         Vector2 origin = ImGui.GetCursorScreenPos();
@@ -432,13 +432,41 @@ public static partial class StudioIconButtons
         uint uFg = ImGui.ColorConvertFloat4ToU32(fg);
 
         Vector2 ic = new(origin.X + size.X * 0.5f, origin.Y + size.Y * 0.5f - (active ? 0.5f : 0f));
-        // Clean centered vector House icon
-        dl.AddLine(new Vector2(ic.X - 6.0f, ic.Y - 0.2f), new Vector2(ic.X, ic.Y - 5.8f), uFg, 1.6f);
-        dl.AddLine(new Vector2(ic.X, ic.Y - 5.8f), new Vector2(ic.X + 6.0f, ic.Y - 0.2f), uFg, 1.6f);
-        dl.AddRect(new Vector2(ic.X - 4.4f, ic.Y - 0.4f), new Vector2(ic.X + 4.4f, ic.Y + 5.2f), uFg, 1f, ImDrawFlags.None, 1.45f);
+        // Clean centered 2x2 Studio Hub Grid icon (top-left solid, 3 crisp duotone tiles)
+        const float tile = 4.8f;
+        const float gap2 = 1.8f;
+        float halfSpan = tile + gap2 * 0.5f;
+        float x0 = ic.X - halfSpan;
+        float y0 = ic.Y - halfSpan;
+        float x1 = ic.X + gap2 * 0.5f;
+        float y1 = ic.Y + gap2 * 0.5f;
+        uint uFillSoft = ImGui.ColorConvertFloat4ToU32(new Vector4(fg.X, fg.Y, fg.Z, active ? 0.20f : 0.14f));
+
+        // Top-left solid accent tile
+        dl.AddRectFilled(new Vector2(x0, y0), new Vector2(x0 + tile, y0 + tile), uFg, 1.4f);
+        // Top-right, bottom-left, bottom-right crisp outlined tiles
+        dl.AddRectFilled(new Vector2(x1, y0), new Vector2(x1 + tile, y0 + tile), uFillSoft, 1.4f);
+        dl.AddRect(new Vector2(x1, y0), new Vector2(x1 + tile, y0 + tile), uFg, 1.4f, ImDrawFlags.None, 1.35f);
+        dl.AddRectFilled(new Vector2(x0, y1), new Vector2(x0 + tile, y1 + tile), uFillSoft, 1.4f);
+        dl.AddRect(new Vector2(x0, y1), new Vector2(x0 + tile, y1 + tile), uFg, 1.4f, ImDrawFlags.None, 1.35f);
+        dl.AddRectFilled(new Vector2(x1, y1), new Vector2(x1 + tile, y1 + tile), uFillSoft, 1.4f);
+        dl.AddRect(new Vector2(x1, y1), new Vector2(x1 + tile, y1 + tile), uFg, 1.4f, ImDrawFlags.None, 1.35f);
+
+        if (hasUnreadPatchNotes && !active)
+        {
+            float pulse = 0.5f + 0.5f * MathF.Sin((float)ImGui.GetTime() * 3.2f);
+            Vector2 dot = new(maxPos.X - 5.5f, origin.Y + 5.5f);
+            dl.AddCircleFilled(dot, 4.4f + pulse * 1.2f, U32(1.00f, 0.78f, 0.24f, 0.22f + pulse * 0.22f), 14);
+            dl.AddCircleFilled(dot, 2.5f, U32(1.00f, 0.84f, 0.30f, 0.96f), 12);
+        }
 
         if (hov)
-            ImGui.SetTooltip("Studio Hub\nQuick Module Launcher, Full Scene Presets, User Guide & Patch Notes.");
+        {
+            string tip = hasUnreadPatchNotes
+                ? "Studio Hub\nNew Patch Notes available! Open Studio Hub -> Patch Notes to read what's new."
+                : "Studio Hub\nQuick Module Launcher, Full Scene Presets, User Guide & Patch Notes.";
+            ImGui.SetTooltip(tip);
+        }
 
         return clicked;
     }
@@ -712,10 +740,11 @@ public static partial class StudioIconButtons
     // ========================================================================
     //  STUDIO HUB SUB-TABS (Full Scenes | User Guide | Patch Notes)
     // ========================================================================
-    public static int DrawHubSubTabs(int activeSubTab)
+    public static int DrawHubSubTabs(int activeSubTab, bool highlightPatchNotes = false)
     {
         string[] labels = ["Full Scene Presets", "User Guide", "Patch Notes"];
         Vector4 hubAccent = new(0.72f, 0.78f, 0.96f, 1f); // Uniform Studio Hub Lavender
+        Vector4 glowGold  = new(1.00f, 0.82f, 0.32f, 1f);
         Vector4[] accents =
         [
             hubAccent,
@@ -728,6 +757,7 @@ public static partial class StudioIconButtons
         float tabW = MathF.Max(80f, MathF.Floor((availW - gap * 2f) / 3f));
         const float tabH = 26f;
         var dl = ImGui.GetWindowDrawList();
+        float pulse = highlightPatchNotes ? (0.5f + 0.5f * MathF.Sin((float)ImGui.GetTime() * 3.2f)) : 0f;
 
         for (int i = 0; i < 3; i++)
         {
@@ -741,16 +771,31 @@ public static partial class StudioIconButtons
 
             bool isAct = activeSubTab == i;
             bool hov   = ImGui.IsItemHovered();
+            bool isGlowing = i == 2 && highlightPatchNotes && !isAct;
 
             Vector4 bg = isAct
                 ? new Vector4(0.19f, 0.20f, 0.25f, 1f)
-                : (hov ? new Vector4(0.15f, 0.16f, 0.20f, 1f) : new Vector4(0.11f, 0.11f, 0.14f, 0.94f));
+                : (isGlowing
+                    ? new Vector4(0.17f + pulse * 0.08f, 0.14f + pulse * 0.06f, 0.09f + pulse * 0.02f, 0.98f)
+                    : (hov ? new Vector4(0.15f, 0.16f, 0.20f, 1f) : new Vector4(0.11f, 0.11f, 0.14f, 0.94f)));
             Vector4 border = isAct
                 ? new Vector4(accents[i].X, accents[i].Y, accents[i].Z, 0.70f)
-                : new Vector4(0.28f, 0.29f, 0.34f, hov ? 0.80f : 0.45f);
+                : (isGlowing
+                    ? new Vector4(glowGold.X, glowGold.Y, glowGold.Z, 0.55f + pulse * 0.42f)
+                    : new Vector4(0.28f, 0.29f, 0.34f, hov ? 0.80f : 0.45f));
+
+            if (isGlowing)
+            {
+                // Soft outer breathing aura behind the Patch Notes tab
+                dl.AddRectFilled(
+                    origin - new Vector2(1.5f, 1.5f),
+                    maxPos + new Vector2(1.5f, 1.5f),
+                    ImGui.ColorConvertFloat4ToU32(new Vector4(glowGold.X, glowGold.Y, glowGold.Z, 0.10f + pulse * 0.14f)),
+                    6f);
+            }
 
             dl.AddRectFilled(origin, maxPos, ImGui.ColorConvertFloat4ToU32(bg), 4.5f);
-            dl.AddRect(origin, maxPos, ImGui.ColorConvertFloat4ToU32(border), 4.5f);
+            dl.AddRect(origin, maxPos, ImGui.ColorConvertFloat4ToU32(border), 4.5f, ImDrawFlags.None, isGlowing ? 1.4f : 1.0f);
 
             if (isAct)
             {
@@ -759,8 +804,26 @@ public static partial class StudioIconButtons
                     new Vector2(maxPos.X - 5f, maxPos.Y),
                     ImGui.ColorConvertFloat4ToU32(accents[i]), 1.2f);
             }
+            else if (isGlowing)
+            {
+                dl.AddRectFilled(
+                    new Vector2(origin.X + 8f, maxPos.Y - 2.0f),
+                    new Vector2(maxPos.X - 8f, maxPos.Y),
+                    ImGui.ColorConvertFloat4ToU32(new Vector4(glowGold.X, glowGold.Y, glowGold.Z, 0.45f + pulse * 0.45f)), 1.2f);
 
-            Vector4 fg = isAct ? accents[i] : (hov ? new Vector4(0.92f, 0.94f, 0.98f, 1f) : new Vector4(0.70f, 0.73f, 0.80f, 0.92f));
+                Vector2 dot = new(maxPos.X - 7.5f, origin.Y + 7.0f);
+                dl.AddCircleFilled(dot, 4.2f + pulse * 1.3f, U32(1.00f, 0.80f, 0.25f, 0.20f + pulse * 0.24f), 14);
+                dl.AddCircleFilled(dot, 2.4f, U32(1.00f, 0.88f, 0.36f, 0.98f), 12);
+
+                if (hov)
+                    ImGui.SetTooltip("New update! Click to read the latest Patch Notes.");
+            }
+
+            Vector4 fg = isAct
+                ? accents[i]
+                : (isGlowing
+                    ? new Vector4(1.00f, 0.90f + pulse * 0.08f, 0.56f + pulse * 0.14f, 1f)
+                    : (hov ? new Vector4(0.92f, 0.94f, 0.98f, 1f) : new Vector4(0.70f, 0.73f, 0.80f, 0.92f)));
             Vector2 ts = ImGui.CalcTextSize(labels[i]);
             dl.AddText(new Vector2(origin.X + (tabW - ts.X) * 0.5f, origin.Y + (tabH - ts.Y) * 0.5f - (isAct ? 0.5f : 0f)),
                 ImGui.ColorConvertFloat4ToU32(fg), labels[i]);

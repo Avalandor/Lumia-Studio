@@ -168,7 +168,7 @@ public sealed partial class LightingView
         ImGui.SetCursorPos(new Vector2(baseX, lightingTextY));
         ImGui.TextUnformatted("Lighting:");
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip($"Spawn Studio & 3D Neon Lights ({_studio.Lights.Count}/{StudioState.MaxLights})\nTop Row: Non-Visible Studio Lights (Softbox, Spot, Point, Sun, IES)\nBottom Row: Visible 3D Neon Lights (Tube, Ring, Spline, Plane, Spiral)");
+            ImGui.SetTooltip($"Spawn Studio & 3D Neon Lights ({_studio.Lights.Count}/{StudioState.MaxLights})\nTop Row: Non-Visible Studio Lights (Softbox, Spot, Point, Sun, IES)\nBottom Row: Visible 3D Neon Lights (Tube, Ring, Spline, Plane, Spiral, Sphere Orb)");
 
         // Row B1: Non-Visible Studio Lights (Softbox, Spotlight, Point, Sun, IES)
         ImGui.SetCursorPos(new Vector2(iconColX, spRowY));
@@ -203,6 +203,9 @@ public sealed partial class LightingView
         ImGui.SameLine(0, 4); ImGui.SetCursorPosY(neonRowY);
         if (StudioIconButtons.DrawSpawnSpiralLightButton("##sp_spiral", canSpawn, spBtn, "Spawn +3D Spiral / Helix Neon\nSupports Visible 3D Neon (Single / Double DNA / Tapered Vortex)."))
             SpawnNewLight(9);
+        ImGui.SameLine(0, 4); ImGui.SetCursorPosY(neonRowY);
+        if (StudioIconButtons.DrawSpawnSphereLightButton("##sp_sphere", canSpawn, spBtn, "Spawn +Sphere Light (3D Neon Orb)\nOmnidirectional area sphere with Visible 3D Neon (Solid / Hollow Rim / Soft Frosted)."))
+            SpawnNewLight(10);
 
         // Far-right isolated Clear All trash icon aligned with the bottom (3D Neon) row
         ImGui.SameLine(0, 8);
@@ -497,9 +500,9 @@ public sealed partial class LightingView
             else if (light.Type == 4 || light.Type == 9)
             {
                 int dragMode = _studio.GizmoWholeObject ? -1 : (_studio.GizmoHandleMode == 1 ? 1 : 0);
-                string wholeLbl = light.Type == 9 ? "Whole Spiral" : "Whole Tube";
-                string ptALbl   = light.Type == 9 ? "Base" : "End A";
-                string ptBLbl   = light.Type == 9 ? "Top"  : "End B";
+                string wholeLbl = light.Type == 9 ? (light.Gobo == 4 ? "Whole Portal" : "Whole Spiral") : "Whole Tube";
+                string ptALbl   = light.Type == 9 ? (light.Gobo == 4 ? "Center" : "Base") : "End A";
+                string ptBLbl   = light.Type == 9 ? (light.Gobo == 4 ? "Aim (+)" : "Top") : "End B";
                 if (ImGui.RadioButton(wholeLbl, ref dragMode, -1)) { _studio.GizmoWholeObject = true; }
                 ImGui.SameLine();
                 if (ImGui.RadioButton(ptALbl, ref dragMode, 0)) { _studio.GizmoWholeObject = false; _studio.GizmoHandleMode = 0; _studio.GizmoOperationMode = 0; }
@@ -543,6 +546,12 @@ public sealed partial class LightingView
                     light.SpotSoftness = Math.Clamp(light.SpotSoftness, 0.15f, 2.0f);
                     if (light.VisibleGlow < 0.05f) light.VisibleGlow = 0.95f;
                 }
+                if (type == 10)
+                {
+                    light.Size = Math.Clamp(light.Size, 0.05f, 1.00f);
+                    light.Gobo = Math.Clamp(light.Gobo, 0, SphereStyleTypes.Length - 1);
+                    if (light.VisibleGlow < 0.05f) light.VisibleGlow = 1.00f;
+                }
             }
 
             float kelvin = light.Kelvin;
@@ -577,23 +586,70 @@ public sealed partial class LightingView
             }
             else if (light.Type == 9)
             {
-                int style = Math.Clamp(light.Gobo, 0, SpiralStyleTypes.Length - 1);
+                int prevStyle = Math.Clamp(light.Gobo, 0, SpiralStyleTypes.Length - 1);
+                int style = prevStyle;
                 if (ImGui.Combo("Spiral Style", ref style, SpiralStyleTypes, SpiralStyleTypes.Length))
                 {
                     PushUndo();
                     light.Gobo = style;
                     if (style == 2 && light.SpotSoftness > 0.75f)
                         light.SpotSoftness = 0.25f;
+                    else if (style == 3)
+                    {
+                        // Style 3: Spindle / Barrel Coil (pinched tips, full center bulge)
+                        light.Size = 0.36f;
+                        light.SpotAngle = 6.0f;
+                        light.SpotSoftness = 0.14f;
+                        light.TubeThickness = 0.038f;
+                    }
+                    else if (style == 4)
+                    {
+                        // Style 4: Flat Archimedean Spiral / Portal Disc
+                        light.Size = 0.85f;
+                        light.SpotAngle = 4.0f;
+                        light.SpotSoftness = 0.06f;
+                        light.TubeThickness = 0.032f;
+                    }
+                    else if ((prevStyle == 3 || prevStyle == 4) && (style == 0 || style == 1))
+                    {
+                        light.Size = 0.65f;
+                        light.SpotAngle = 3.0f;
+                        light.SpotSoftness = 1.0f;
+                        light.TubeThickness = 0.035f;
+                    }
                     else if (style != 2 && MathF.Abs(light.SpotSoftness - 0.25f) < 0.05f)
                         light.SpotSoftness = 1.0f;
                 }
                 if (SliderWithUndo("Spiral Radius (m)", ref size, 0.10f, 3.00f, "%.2f m")) light.Size = size;
                 float turns = Math.Clamp(light.SpotAngle, 0.5f, 8.0f);
                 if (SliderWithUndo("Spiral Turns", ref turns, 0.5f, 8.0f, "%.1f turns")) light.SpotAngle = turns;
-                float taper = Math.Clamp(light.SpotSoftness, 0.05f, 2.50f);
-                if (SliderWithUndo("Top Taper Ratio", ref taper, 0.05f, 2.50f, "%.2fx")) light.SpotSoftness = taper;
+                if (style == 3)
+                {
+                    float pinch = Math.Clamp(light.SpotSoftness, 0.05f, 0.95f);
+                    if (SliderWithUndo("End Pinch Ratio", ref pinch, 0.05f, 0.95f, "%.2fx")) light.SpotSoftness = pinch;
+                }
+                else if (style == 4)
+                {
+                    float hole = Math.Clamp(light.SpotSoftness, 0.02f, 0.85f);
+                    if (SliderWithUndo("Inner Hole Ratio", ref hole, 0.02f, 0.85f, "%.2fx")) light.SpotSoftness = hole;
+                }
+                else
+                {
+                    float taper = Math.Clamp(light.SpotSoftness, 0.05f, 2.50f);
+                    if (SliderWithUndo("Top Taper Ratio", ref taper, 0.05f, 2.50f, "%.2fx")) light.SpotSoftness = taper;
+                }
                 float thick = light.TubeThickness;
                 if (SliderWithUndo("Neon Tube Thickness", ref thick, 0.012f, 0.25f, "%.3f m")) light.TubeThickness = thick;
+            }
+            else if (light.Type == 10)
+            {
+                int orbStyle = Math.Clamp(light.Gobo, 0, SphereStyleTypes.Length - 1);
+                if (ImGui.Combo("Orb Style", ref orbStyle, SphereStyleTypes, SphereStyleTypes.Length))
+                {
+                    PushUndo();
+                    light.Gobo = orbStyle;
+                }
+                if (SliderWithUndo("Sphere Radius (m)", ref size, 0.03f, 2.50f, "%.2f m")) light.Size = size;
             }
             else
             {
@@ -626,13 +682,13 @@ public sealed partial class LightingView
                 DrawIesInspectorSection(light);
             }
 
-            if ((light.Type >= 4 && light.Type <= 7) || light.Type == 9)
+            if ((light.Type >= 4 && light.Type <= 7) || light.Type == 9 || light.Type == 10)
             {
                 float vGlow = light.VisibleGlow;
                 if (SliderWithUndo("Visible 3D Neon (0=Off)", ref vGlow, 0f, 4f, "%.2f"))
                     light.VisibleGlow = vGlow;
                 if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip("0.00 = Invisible studio light (lighting & reflections only).\n> 0.00 = Renders a glowing depth-occluded 3D neon tube/ring/spline/plane right in the frame!");
+                    ImGui.SetTooltip("0.00 = Invisible studio light (lighting & reflections only).\n> 0.00 = Renders a glowing depth-occluded 3D neon tube/ring/spline/plane/spiral/orb right in the frame!");
             }
 
             int activeShadows = _studio.Lights.Count(l => _studio.IsLightEffectivelyEnabled(l) && l.CastShadow);
@@ -805,8 +861,8 @@ public sealed partial class LightingView
             }
             else if (selGroup.Count == 1)
             {
-                float minSz = gl.Type == 5 ? 0.15f : 0.05f;
-                float maxSz = gl.Type == 5 ? 2.50f : 4.00f;
+                float minSz = gl.Type == 5 ? 0.15f : (gl.Type == 10 ? 0.03f : 0.05f);
+                float maxSz = (gl.Type == 5 || gl.Type == 10) ? 2.50f : 4.00f;
                 gl.Size = Math.Clamp(gl.Size * uRatio, minSz, maxSz);
             }
             else
@@ -815,7 +871,7 @@ public sealed partial class LightingView
                 gl.WorldTarget = pivot + (gl.WorldTarget - pivot) * ratio;
                 gl.WorldMid    = pivot + (gl.WorldMid - pivot) * ratio;
                 if (gl.Type != 4 && gl.Type != 6)
-                    gl.Size = Math.Clamp(gl.Size * uRatio, gl.Type == 5 ? 0.15f : 0.05f, gl.Type == 5 ? 2.50f : 4.00f);
+                    gl.Size = Math.Clamp(gl.Size * uRatio, gl.Type == 5 ? 0.15f : (gl.Type == 10 ? 0.03f : 0.05f), (gl.Type == 5 || gl.Type == 10) ? 2.50f : 4.00f);
             }
         }
     }

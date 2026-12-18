@@ -31,9 +31,13 @@ public sealed class StageDepthState
 
     // Compositing & Studio Cyclorama Color
     public float Opacity { get; set; } = 1.0f;
-    public float Exposure { get; set; } = 0.0f;       // -2.0 .. +2.0 EV
-    public float BlurRadius { get; set; } = 0.0f;     // 0.0 .. 5.0 px
-    public float Vignette { get; set; } = 0.18f;      // 0.0 .. 1.0
+    public float Exposure { get; set; } = 0.0f;         // -2.0 .. +2.0 EV
+    public float BlurRadius { get; set; } = 0.0f;       // 0.0 .. 10.0 px (Vogel-disc optical bokeh)
+    public float BokehHighlight { get; set; } = 0.35f;  // 0.0 .. 1.0 (specular bokeh orb pop)
+    public float LightWrapStrength { get; set; } = 0.0f;// 0.0 .. 1.0 (backdrop spill around foreground silhouette)
+    public float LightWrapRadius { get; set; } = 0.35f; // 0.0 .. 1.0 (2 .. 28 px @ 1080p)
+    public bool ShowLightWrapPreview { get; set; } = false; // Debug amber rim overlay
+    public float Vignette { get; set; } = 0.18f;        // 0.0 .. 1.0
     public int BlendMode { get; set; } = 0;           // 0=Normal, 1=Screen, 2=Multiply, 3=SoftLight, 4=Add
     public Vector3 SolidColor { get; set; } = new(0.14f, 0.15f, 0.18f);
     public float SolidGradient { get; set; } = 0.35f;
@@ -142,6 +146,10 @@ public sealed class StageDepthState
         Opacity = 1.0f;
         Exposure = 0.0f;
         BlurRadius = 0.0f;
+        BokehHighlight = 0.35f;
+        LightWrapStrength = 0.0f;
+        LightWrapRadius = 0.35f;
+        ShowLightWrapPreview = false;
         Vignette = 0.18f;
         BlendMode = 0;
         SolidColor = new Vector3(0.14f, 0.15f, 0.18f);

@@ -214,14 +214,14 @@ public sealed class StickerOverlay
 
         // Top quick options
         bool aboveVf = cfg.StickersAboveViewfinder;
-        if (ImGui.Checkbox("Draw Above Viewfinder##stk_above", ref aboveVf))
+        if (ImGui.Checkbox("Draw Above Overlay##stk_above", ref aboveVf))
         {
             recordUndo?.Invoke();
             cfg.StickersAboveViewfinder = aboveVf;
             saveConfig();
         }
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("ON: Stickers appear on top of Camera Viewfinder HUD.\nOFF: Stickers sit behind Camera Viewfinder HUD for layered depth.");
+            ImGui.SetTooltip("ON: Stickers appear on top of Frame Overlay HUD.\nOFF: Stickers sit behind Frame Overlay HUD for layered depth.");
 
         ImGui.SameLine(0, 14);
         bool stamp = cfg.StickersStampToScreenshot;

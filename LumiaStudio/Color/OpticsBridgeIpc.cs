@@ -37,9 +37,9 @@ public struct HOBridgeStatusV1
 
 public sealed unsafe class OpticsBridgeIpc : BridgeChannelBase<HOBridgeDataV1, HOBridgeStatusV1>
 {
-    private const uint IpcMagic = 0x484F4432u;     // 'HOD2'
-    private const uint IpcVersion = 2u;
-    private static readonly string IpcMapName = $@"Local\LumiaOpticsIPC_v2_{Environment.ProcessId}";
+    public const uint IpcMagic = 0x484F4432u;     // 'HOD2'
+    public const uint IpcVersion = 2u;
+    public static string IpcMapName { get; } = $@"Local\LumiaOpticsIPC_v2_{Environment.ProcessId}";
 
     private const uint StatusMagic = 0x484F5332u;  // 'HOS2'
     private const uint StatusVersion = 2u;
@@ -70,7 +70,17 @@ public sealed unsafe class OpticsBridgeIpc : BridgeChannelBase<HOBridgeDataV1, H
         data.RequestEnableSeq = requestEnableSeq;
 
         bool useAutoFocus = opt.FocusMode != 2;
-        int packedStack = unchecked((int)((stackMode & 3u) | ((stackEpoch & 0xFFFFFFu) << 4)));
+        // Zero-ABI-break bit packing in BokehInt[3] (bit 31 stays 0 for 100% FXC-safe signed->uint unpack):
+        // bits 0..1  = stackMode (0..2)
+        // bits 4..17 = stackEpoch (14-bit, 0..16383)
+        // bits 18..24 = SwirlStrength (0..100 -> 0.00..1.00)
+        // bits 25..30 = SwirlSafeZone (0..60  -> 0.00..1.00)
+        uint swirlQ = (uint)Math.Clamp((int)MathF.Round(opt.SwirlStrength * 100f), 0, 100);
+        uint safeQ  = (uint)Math.Clamp((int)MathF.Round(opt.SwirlSafeZone * 60f), 0, 60);
+        int packedStack = unchecked((int)((stackMode & 3u)
+                                        | ((stackEpoch & 0x3FFFu) << 4)
+                                        | ((swirlQ & 0x7Fu) << 18)
+                                        | ((safeQ & 0x3Fu) << 25)));
 
         // Portrait Auto-Blur zero-ABI-break packing (Focus0[3] + Pad0)
         float portraitZoneM = opt.PortraitAutoBlur ? Math.Clamp(opt.PortraitSubjectZone, 0.15f, 5.0f) : 0f;

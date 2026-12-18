@@ -40,6 +40,10 @@ public sealed class OpticsDofSettings
     public float CatEye { get; set; } = 0.22f;
     public float ChromaticAberration { get; set; } = 0.08f;
 
+    // Swirly Vintage Bokeh (Helios 44-2 / Petzval Tangential Astigmatism)
+    public float SwirlStrength { get; set; } = 0.0f;  // 0.0 .. 1.0 (0 = OFF)
+    public float SwirlSafeZone { get; set; } = 0.35f; // 0.0 .. 1.0 (center round-bokeh safe zone)
+
     // Portrait Auto-Blur (Smartphone-style Subject Keep-Sharp + Max Background Blur)
     public bool PortraitAutoBlur { get; set; } = false;
     public float PortraitSubjectZone { get; set; } = 0.75f;  // Meters around focus depth kept 100% sharp (0.15..5.0)
@@ -79,6 +83,8 @@ public sealed class OpticsDofSettings
         EdgeBright         = ClampFinite(EdgeBright, 0.0f, 1.0f, 0.14f);
         CatEye             = ClampFinite(CatEye, 0.0f, 1.0f, 0.22f);
         ChromaticAberration = ClampFinite(ChromaticAberration, 0.0f, 1.0f, 0.08f);
+        SwirlStrength      = ClampFinite(SwirlStrength, 0.0f, 1.0f, 0.0f);
+        SwirlSafeZone      = ClampFinite(SwirlSafeZone, 0.0f, 1.0f, 0.35f);
         PortraitSubjectZone = ClampFinite(PortraitSubjectZone, 0.15f, 5.0f, 0.75f);
         PortraitBgFalloff   = ClampFinite(PortraitBgFalloff, 0.10f, 4.0f, 0.65f);
     }
@@ -172,6 +178,8 @@ public static class OpticsPresetCatalog
         target.EdgeBright          = src.EdgeBright;
         target.CatEye              = src.CatEye;
         target.ChromaticAberration = src.ChromaticAberration;
+        target.SwirlStrength       = src.SwirlStrength;
+        target.SwirlSafeZone       = src.SwirlSafeZone;
     }
 
     private static OpticsDofSettings Make(

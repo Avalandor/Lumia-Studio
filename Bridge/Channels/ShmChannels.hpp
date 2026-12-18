@@ -113,7 +113,11 @@ struct ColorUniforms
     effect_uniform_variable bloom0 = { 0 };        // Solaris Bloom: (intensity, threshold, exposure, radius)
     effect_uniform_variable bloom1 = { 0 };        // Solaris Bloom: (saturation, softKnee, blendMode, showBloomOnly)
     effect_uniform_variable bloom2 = { 0 };        // Solaris Bloom: (tintR, tintG, tintB, hdrBoost)
-    effect_uniform_variable ca0    = { 0 };        // Spectral CA:   (strength, mode, edgeFalloff, fringeSat)
+    effect_uniform_variable ca0        = { 0 };    // Spectral CA:   (strength, mode, edgeFalloff, fringeSat)
+    effect_uniform_variable grain0     = { 0 };    // Film Grain:    (amount, size, colorChroma, highlightProtect + 10*anim)
+    effect_uniform_variable optFinish0 = { 0 };    // Optical Finish:(proMistStr, proMistSpread, streakStr, streakLen)
+    effect_uniform_variable optFinish1 = { 0 };    // Optical Finish:(streakThresh, streakTintR, streakTintG, streakTintB)
+    effect_uniform_variable leak0      = { 0 };    // Light Leaks:   (intensity, style, angleDeg, spread)
 
     bool resolved = false;
 };
@@ -213,6 +217,8 @@ struct GodRaysUniforms
     effect_uniform_variable thresh0  = { 0 };
     effect_uniform_variable depth0   = { 0 };
     effect_uniform_variable flagsInt = { 0 };
+    effect_uniform_variable mist0    = { 0 };
+    effect_uniform_variable mist1    = { 0 };
     bool resolved = false;
 };
 
@@ -268,6 +274,7 @@ struct StageDepthUniforms
     effect_uniform_variable transform0 = { 0 };
     effect_uniform_variable color0     = { 0 };
     effect_uniform_variable color1     = { 0 };
+    effect_uniform_variable wrap0      = { 0 };
     effect_uniform_variable modesInt   = { 0 };
     bool resolved = false;
 };
@@ -434,7 +441,7 @@ static bool TryOpenColorSharedMemory()
 
     g_cCurveDirty = true;
     reshade::log_message(reshade::log_level::info,
-        "LumiaUnifiedBridge v1.2.0: Connected to Channel 2 (LumiaColor IPC v2).");
+        "LumiaUnifiedBridge: Connected to Channel 2 (LumiaColor IPC v6).");
     return true;
 }
 
@@ -650,7 +657,7 @@ static bool TryOpenGodRaysSharedMemory()
     }
 
     reshade::log_message(reshade::log_level::info,
-        "LumiaUnifiedBridge v1.3.0: Connected to Channel 5 (LumiaGodRays IPC v1).");
+        "LumiaUnifiedBridge: Connected to Channel 5 (LumiaGodRays & Mist IPC v2).");
     return true;
 }
 
@@ -794,7 +801,7 @@ static bool TryOpenStageDepthSharedMemory()
     }
 
     reshade::log_message(reshade::log_level::info,
-        "LumiaUnifiedBridge: Connected to Channel 7 (LumiaStageDepth IPC v1).");
+        "LumiaUnifiedBridge: Connected to Channel 7 (LumiaStageDepth IPC v2).");
     return true;
 }
 

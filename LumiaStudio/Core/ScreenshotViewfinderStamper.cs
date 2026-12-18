@@ -137,6 +137,9 @@ public sealed class ScreenshotViewfinderStamper : IDisposable
     private static extern int GdipFillEllipse(nint graphics, nint brush, float x, float y, float width, float height);
 
     [DllImport("gdiplus.dll", ExactSpelling = true)]
+    private static extern unsafe int GdipFillPolygon(nint graphics, nint brush, float* points, int count, int fillMode);
+
+    [DllImport("gdiplus.dll", ExactSpelling = true)]
     private static extern int GdipCreatePath(int brushMode, out nint path);
 
     [DllImport("gdiplus.dll", ExactSpelling = true)]
@@ -144,6 +147,15 @@ public sealed class ScreenshotViewfinderStamper : IDisposable
 
     [DllImport("gdiplus.dll", ExactSpelling = true)]
     private static extern int GdipAddPathArc(nint path, float x, float y, float width, float height, float startAngle, float sweepAngle);
+
+    [DllImport("gdiplus.dll", ExactSpelling = true)]
+    private static extern int GdipAddPathEllipse(nint path, float x, float y, float width, float height);
+
+    [DllImport("gdiplus.dll", ExactSpelling = true)]
+    private static extern int GdipSetClipPath(nint graphics, nint path, int combineMode);
+
+    [DllImport("gdiplus.dll", ExactSpelling = true)]
+    private static extern int GdipResetClip(nint graphics);
 
     [DllImport("gdiplus.dll", ExactSpelling = true)]
     private static extern int GdipClosePathFigure(nint path);
@@ -586,7 +598,7 @@ public sealed class ScreenshotViewfinderStamper : IDisposable
 
             if (snap.RenderViewfinder)
             {
-                using var canvas = new GdiViewfinderCanvas(graphics, w, h);
+                using var canvas = new GdiViewfinderCanvas(graphics, w, h, snap.Style);
                 ViewfinderRenderer.Render(canvas, snap);
             }
 
@@ -697,17 +709,38 @@ public sealed class ScreenshotViewfinderStamper : IDisposable
         public float Width { get; }
         public float Height { get; }
 
-        public GdiViewfinderCanvas(nint graphics, float width, float height)
+        public GdiViewfinderCanvas(nint graphics, float width, float height, int style = 0)
         {
             _g = graphics;
             Width = width;
             Height = height;
 
-            if (GdipCreateFontFamilyFromName("Consolas", 0, out _monoFamily) != 0 || _monoFamily == 0)
-                GdipGetGenericFontFamilyMonospace(out _monoFamily);
+            // Per-camera native Windows font pairing (with safe fallbacks)
+            (string monoPrimary, string monoFallback, string sansPrimary, string sansFallback) = style switch
+            {
+                1 => ("Bahnschrift", "Consolas",    "Bahnschrift", "Segoe UI"),    // Rangefinder (Leica M DIN)
+                2 => ("Consolas",    "Consolas",    "Bahnschrift", "Segoe UI"),    // Cinema (ARRI / RED OSD)
+                3 => ("Lucida Console", "Courier New", "Courier New", "Consolas"), // Retro Analog 35mm / Camcorder
+                4 => ("Segoe UI",    "Segoe UI",    "Segoe UI",    "Segoe UI"),    // iPhone (iOS SF-Pro feel)
+                5 => ("Consolas",    "Consolas",    "Segoe UI",    "Segoe UI"),    // Android Pro
+                >= 6 and <= 11 => ("Segoe UI", "Segoe UI", "Segoe UI", "Segoe UI"), // Instagram, TikTok, YouTube, Twitch Live & Reels/FYP
+                _ => ("Consolas",    "Consolas",    "Segoe UI",    "Segoe UI"),    // Modern Mirrorless
+            };
 
-            if (GdipCreateFontFamilyFromName("Segoe UI", 0, out _sansFamily) != 0 || _sansFamily == 0)
-                GdipGetGenericFontFamilySansSerif(out _sansFamily);
+            _monoFamily = CreateFontFamilyWithFallback(monoPrimary, monoFallback, isMono: true);
+            _sansFamily = CreateFontFamilyWithFallback(sansPrimary, sansFallback, isMono: false);
+        }
+
+        private static nint CreateFontFamilyWithFallback(string primary, string fallback, bool isMono)
+        {
+            if (GdipCreateFontFamilyFromName(primary, 0, out nint fam) == 0 && fam != 0)
+                return fam;
+            if (!string.Equals(primary, fallback, StringComparison.OrdinalIgnoreCase) &&
+                GdipCreateFontFamilyFromName(fallback, 0, out fam) == 0 && fam != 0)
+                return fam;
+            if (isMono) GdipGetGenericFontFamilyMonospace(out fam);
+            else GdipGetGenericFontFamilySansSerif(out fam);
+            return fam;
         }
 
         public void DrawLine(float x1, float y1, float x2, float y2, uint argb, float thickness)
@@ -791,6 +824,19 @@ public sealed class ScreenshotViewfinderStamper : IDisposable
             }
         }
 
+        public unsafe void FillTriangle(float x1, float y1, float x2, float y2, float x3, float y3, uint argb)
+        {
+            if (GdipCreateSolidFill(argb, out nint brush) == 0 && brush != 0)
+            {
+                float* pts = stackalloc float[6];
+                pts[0] = x1; pts[1] = y1;
+                pts[2] = x2; pts[3] = y2;
+                pts[4] = x3; pts[5] = y3;
+                GdipFillPolygon(_g, brush, pts, 3, FillModeAlternate);
+                GdipDeleteBrush(brush);
+            }
+        }
+
         public void DrawText(string text, float x, float y, float fontSize, uint argb, bool bold = false, int alignH = 0, int alignV = 0, bool monospace = true)
         {
             if (string.IsNullOrEmpty(text))
@@ -831,6 +877,65 @@ public sealed class ScreenshotViewfinderStamper : IDisposable
                 if (fmt != 0) GdipDeleteStringFormat(fmt);
                 if (brush != 0) GdipDeleteBrush(brush);
                 GdipDeleteFont(font);
+            }
+        }
+
+        public unsafe bool DrawCircleImage(string imagePath, float cx, float cy, float radius, float alpha)
+        {
+            if (string.IsNullOrWhiteSpace(imagePath) || radius <= 1f || alpha <= 0.01f || !File.Exists(imagePath))
+                return false;
+
+            nint bmp = 0;
+            nint path = 0;
+            nint imgAttr = 0;
+            bool clipped = false;
+            try
+            {
+                if (GdipCreateBitmapFromFile(imagePath, out bmp) != 0 || bmp == 0)
+                    return false;
+
+                GdipGetImageWidth(bmp, out uint bw);
+                GdipGetImageHeight(bmp, out uint bh);
+                if (bw == 0 || bh == 0)
+                    return false;
+
+                if (GdipCreatePath(FillModeAlternate, out path) != 0 || path == 0)
+                    return false;
+
+                GdipAddPathEllipse(path, cx - radius, cy - radius, radius * 2f, radius * 2f);
+                if (GdipSetClipPath(_g, path, 0 /* CombineModeReplace */) != 0)
+                    return false;
+                clipped = true;
+
+                // Center-crop square source region so portrait/landscape avatars never stretch
+                int side = (int)Math.Min(bw, bh);
+                int sx = ((int)bw - side) / 2;
+                int sy = ((int)bh - side) / 2;
+
+                int dx = (int)MathF.Round(cx - radius);
+                int dy = (int)MathF.Round(cy - radius);
+                int dSize = Math.Max(2, (int)MathF.Round(radius * 2f));
+
+                if (alpha < 0.999f && GdipCreateImageAttributes(out imgAttr) == 0 && imgAttr != 0)
+                {
+                    float* cm = stackalloc float[25];
+                    cm[0] = 1f; cm[6] = 1f; cm[12] = 1f; cm[18] = Math.Clamp(alpha, 0f, 1f); cm[24] = 1f;
+                    GdipSetImageAttributesColorMatrix(imgAttr, 1 /* Bitmap */, true, cm, null, 0);
+                }
+
+                GdipDrawImageRectRectI(_g, bmp, dx, dy, dSize, dSize, sx, sy, side, side, UnitPixel, imgAttr, 0, 0);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                if (clipped) GdipResetClip(_g);
+                if (imgAttr != 0) GdipDisposeImageAttributes(imgAttr);
+                if (path != 0) GdipDeletePath(path);
+                if (bmp != 0) GdipDisposeImage(bmp);
             }
         }
 

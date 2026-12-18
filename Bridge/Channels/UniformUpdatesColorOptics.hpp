@@ -125,9 +125,20 @@ static void UpdateColorChannel(effect_runtime *runtime, uint32_t frameTick)
         SafeFloat(snap.wheelGain[2], 0.0f, 1.0f, 0.5f),
         SafeFloat(snap.wheelGain[3], -2.0f, 2.0f, 0.0f));
 
-    SetInt4  (runtime, g_cu.finishInt, SafeInt(snap.enableUserHSL, 0, 1), SafeInt(snap.tonemapMode, 0, 4), 0, 0);
-    SetFloat4(runtime, g_cu.finish0,   SafeFloat(snap.tonemapBlend, 0.0f, 1.0f, 1.0f), SafeFloat(snap.softLightOpacity, 0.0f, 1.0f, 0.0f), 0.0f, 0.0f);
-    SetFloat4Sanitized(runtime, g_cu.finish1, snap.softLightCfg, 0.0f, 2.0f, 0.0f);
+    // Stage 10: Edge-Aware Anti-Aliasing & CAS Micro-Sharpening (zero-ABI-break packed in camCalib[0..4][3])
+    const int32_t aaMode       = SafeInt(static_cast<int32_t>(std::lround(SafeFloat(snap.camCalib[0][3], 0.0f, 2.0f, 0.0f))), 0, 2);
+    const float   aaStrength   = SafeFloat(snap.camCalib[1][3], 0.0f, 1.0f, 0.85f);
+    const float   aaThreshold  = SafeFloat(snap.camCalib[2][3], 0.02f, 0.25f, 0.06f);
+    const float   aaSharpness  = SafeFloat(snap.camCalib[3][3], 0.0f, 1.0f, 0.25f);
+    const int32_t aaDebugEdges = (SafeFloat(snap.camCalib[4][3], 0.0f, 1.0f, 0.0f) >= 0.5f) ? 1 : 0;
+
+    SetInt4  (runtime, g_cu.finishInt, SafeInt(snap.enableUserHSL, 0, 1), SafeInt(snap.tonemapMode, 0, 4), aaMode, aaDebugEdges);
+    SetFloat4(runtime, g_cu.finish0,   SafeFloat(snap.tonemapBlend, 0.0f, 1.0f, 1.0f), SafeFloat(snap.softLightOpacity, 0.0f, 1.0f, 0.0f), aaStrength, aaSharpness);
+    SetFloat4(runtime, g_cu.finish1,
+        SafeFloat(snap.softLightCfg[0], 0.0f, 2.0f, 0.0f),
+        SafeFloat(snap.softLightCfg[1], 0.0f, 2.0f, 0.0f),
+        SafeFloat(snap.softLightCfg[2], 0.0f, 2.0f, 1.0f),
+        aaThreshold);
 
     // Object / Subject Masking (zero-ABI-break packed in pad0, softLightCfg[3], and userHSL[0..4][3])
     const float rawMaskFlags = SafeFloat(snap._pad0, 0.0f, 30.0f, 0.0f);
@@ -163,6 +174,32 @@ static void UpdateColorChannel(effect_runtime *runtime, uint32_t frameTick)
         SafeFloat(snap.ca0[1],  0.0f, 2.0f, 0.0f),
         SafeFloat(snap.ca0[2],  0.0f, 1.0f, 0.35f),
         SafeFloat(snap.ca0[3],  0.5f, 2.0f, 1.0f));
+
+    // Stage 7: Organic Film Grain
+    SetFloat4(runtime, g_cu.grain0,
+        SafeFloat(snap.grain0[0], 0.0f,  1.0f, 0.0f),
+        SafeFloat(snap.grain0[1], 0.5f,  3.0f, 1.35f),
+        SafeFloat(snap.grain0[2], 0.0f,  1.0f, 0.30f),
+        SafeFloat(snap.grain0[3], 0.0f, 12.0f, 0.65f));
+
+    // Stage 8: Cinematic Optical Finish (Black Pro-Mist & Anamorphic Lens Streak)
+    SetFloat4(runtime, g_cu.optFinish0,
+        SafeFloat(snap.optFinish0[0], 0.0f,  1.0f, 0.0f),
+        SafeFloat(snap.optFinish0[1], 0.25f, 2.0f, 1.0f),
+        SafeFloat(snap.optFinish0[2], 0.0f,  1.5f, 0.0f),
+        SafeFloat(snap.optFinish0[3], 0.20f, 2.0f, 1.0f));
+    SetFloat4(runtime, g_cu.optFinish1,
+        SafeFloat(snap.optFinish1[0], 0.35f, 1.25f, 0.78f),
+        SafeFloat(snap.optFinish1[1], 0.0f,  2.0f,  0.38f),
+        SafeFloat(snap.optFinish1[2], 0.0f,  2.0f,  0.70f),
+        SafeFloat(snap.optFinish1[3], 0.0f,  2.0f,  1.00f));
+
+    // Stage 9: Procedural Analog Light Leaks & Crystal Prism
+    SetFloat4(runtime, g_cu.leak0,
+        SafeFloat(snap.leak0[0], 0.0f,   1.0f,   0.0f),
+        SafeFloat(snap.leak0[1], 0.0f,   3.0f,   0.0f),
+        SafeFloat(snap.leak0[2], 0.0f, 360.0f,   0.0f),
+        SafeFloat(snap.leak0[3], 0.15f,  1.0f,   0.55f));
 
     if (g_cu.userHSL.handle != 0)
     {

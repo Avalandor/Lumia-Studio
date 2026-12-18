@@ -84,7 +84,8 @@ public sealed class StudioConfig : IPluginConfiguration
     // --- 7. Camera Viewfinder Overlay & Screenshot Stamper ---
     public bool ViewfinderEnabled { get; set; } = false;
     public bool ViewfinderGposeOnly { get; set; } = true;
-    public int ViewfinderStyle { get; set; } = 0; // 0=Mirrorless, 1=Rangefinder, 2=Cinema, 3=Retro 35mm, 4=iPhone Camera, 5=Android Pro
+    public int ViewfinderStyle { get; set; } = 0; // 0=Mirrorless..5=Android, 6=IG Live, 7=TT Live, 8=YT Live, 9=Twitch, 10=IG Reels, 11=TT FYP
+    public int ViewfinderMode { get; set; } = 0;  // 0=Photo, 1=Video (REC), 2=Broadcast (LIVE)
     public float ViewfinderOpacity { get; set; } = 0.88f; // 0.20 .. 1.00
     public float ViewfinderScale { get; set; } = 1.00f;   // 0.65 .. 1.50
     public bool ViewfinderShowGrid { get; set; } = true;
@@ -98,6 +99,21 @@ public sealed class StudioConfig : IPluginConfiguration
     public bool ViewfinderAutoHideLiveOnScreenshot { get; set; } = true;
     public string ViewfinderScreenshotDir { get; set; } = string.Empty;
     public string ViewfinderCustomCameraLabel { get; set; } = string.Empty;
+
+    // --- 7A. Social Live Broadcast HUD (Instagram Live & TikTok Live) ---
+    public string ViewfinderLiveViewers { get; set; } = "1.4K";
+    public string ViewfinderLiveLikes { get; set; } = "12.4K";
+    public string ViewfinderLiveAvatarFile { get; set; } = string.Empty; // Filename inside LiveAvatars\ (or full path)
+    public int ViewfinderLiveMaxComments { get; set; } = 6; // 0 .. 10 visible chat lines
+    // Keep null by default so Newtonsoft.Json does not append saved entries onto a pre-populated list on reload
+    public List<LiveChatEntry>? ViewfinderLiveComments { get; set; }
+
+    // --- 7A2. Social Feed Overlays (Instagram Reels & TikTok FYP) ---
+    public string ViewfinderSocialCaption { get; set; } = "Golden hour vibes in Eorzea #ffxiv #gpose";
+    public string ViewfinderSocialAudio { get; set; } = "Original Audio · Lumia Studio";
+    public string ViewfinderSocialComments { get; set; } = "1,747";
+    public string ViewfinderSocialBookmarks { get; set; } = "90.1K";
+    public string ViewfinderSocialShares { get; set; } = "85.8K";
 
     // Legacy single-overlay fields kept for automatic one-time migration to StickerLayers
     public bool ViewfinderCustomPngEnabled { get; set; } = false;
@@ -117,8 +133,10 @@ public sealed class StudioConfig : IPluginConfiguration
     // --- 8. QoL Preferences (Favorites, Compact Mini Bar & First-Run Welcome) ---
     public bool CompactBarMode { get; set; } = false;
     public bool HasSeenWelcomePopup { get; set; } = false;
+    public string LastSeenPatchNotesVersion { get; set; } = string.Empty;
     public List<string> FavoriteCameraProfiles { get; set; } = [];
     public List<string> FavoriteStarterLooks { get; set; } = [];
+    public Dictionary<string, string> PresetGroupColors { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public void ResetToDefaults()
     {
@@ -172,6 +190,7 @@ public sealed class StudioConfig : IPluginConfiguration
         ViewfinderEnabled = false;
         ViewfinderGposeOnly = true;
         ViewfinderStyle = 0;
+        ViewfinderMode = 0;
         ViewfinderOpacity = 0.88f;
         ViewfinderScale = 1.00f;
         ViewfinderShowGrid = true;
@@ -185,6 +204,16 @@ public sealed class StudioConfig : IPluginConfiguration
         ViewfinderAutoHideLiveOnScreenshot = true;
         ViewfinderScreenshotDir = string.Empty;
         ViewfinderCustomCameraLabel = string.Empty;
+        ViewfinderLiveViewers = "1.4K";
+        ViewfinderLiveLikes = "12.4K";
+        ViewfinderLiveAvatarFile = string.Empty;
+        ViewfinderLiveMaxComments = 6;
+        ViewfinderLiveComments = LiveChatEntry.CreateDefaults();
+        ViewfinderSocialCaption = "Golden hour vibes in Eorzea #ffxiv #gpose";
+        ViewfinderSocialAudio = "Original Audio · Lumia Studio";
+        ViewfinderSocialComments = "1,747";
+        ViewfinderSocialBookmarks = "90.1K";
+        ViewfinderSocialShares = "85.8K";
         ViewfinderCustomPngEnabled = false;
         ViewfinderCustomPngFile = string.Empty;
         ViewfinderCustomPngPosX = 0.50f;

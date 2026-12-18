@@ -87,6 +87,9 @@ public sealed class StageHistory
         public float SdOpacity;
         public float SdExposure;
         public float SdBlurRadius;
+        public float SdBokehHighlight;
+        public float SdLightWrapStrength;
+        public float SdLightWrapRadius;
         public float SdVignette;
         public int SdBlendMode;
         public Vector3 SdSolidColor;
@@ -123,6 +126,7 @@ public sealed class StageHistory
         public bool VfEnabled;
         public bool VfGposeOnly;
         public int VfStyle;
+        public int VfMode;
         public float VfOpacity;
         public float VfScale;
         public bool VfShowGrid;
@@ -131,6 +135,16 @@ public sealed class StageHistory
         public bool VfShowDateStamp;
         public bool VfCinemaMatte;
         public string VfCustomCameraLabel = string.Empty;
+        public string VfLiveViewers = "1.4K";
+        public string VfLiveLikes = "12.4K";
+        public string VfLiveAvatarFile = string.Empty;
+        public int VfLiveMaxComments = 6;
+        public List<LiveChatEntry> VfLiveComments = [];
+        public string VfSocialCaption = string.Empty;
+        public string VfSocialAudio = string.Empty;
+        public string VfSocialComments = "1,747";
+        public string VfSocialBookmarks = "90.1K";
+        public string VfSocialShares = "85.8K";
 
         // Stickers
         public bool StEnabled;
@@ -181,6 +195,9 @@ public sealed class StageHistory
             SdOpacity = stage.Opacity,
             SdExposure = stage.Exposure,
             SdBlurRadius = stage.BlurRadius,
+            SdBokehHighlight = stage.BokehHighlight,
+            SdLightWrapStrength = stage.LightWrapStrength,
+            SdLightWrapRadius = stage.LightWrapRadius,
             SdVignette = stage.Vignette,
             SdBlendMode = stage.BlendMode,
             SdSolidColor = stage.SolidColor,
@@ -215,6 +232,7 @@ public sealed class StageHistory
             VfEnabled = cfg.ViewfinderEnabled,
             VfGposeOnly = cfg.ViewfinderGposeOnly,
             VfStyle = cfg.ViewfinderStyle,
+            VfMode = cfg.ViewfinderMode,
             VfOpacity = cfg.ViewfinderOpacity,
             VfScale = cfg.ViewfinderScale,
             VfShowGrid = cfg.ViewfinderShowGrid,
@@ -223,6 +241,16 @@ public sealed class StageHistory
             VfShowDateStamp = cfg.ViewfinderShowDateStamp,
             VfCinemaMatte = cfg.ViewfinderCinemaMatte,
             VfCustomCameraLabel = cfg.ViewfinderCustomCameraLabel ?? string.Empty,
+            VfLiveViewers = cfg.ViewfinderLiveViewers ?? "1.4K",
+            VfLiveLikes = cfg.ViewfinderLiveLikes ?? "12.4K",
+            VfLiveAvatarFile = cfg.ViewfinderLiveAvatarFile ?? string.Empty,
+            VfLiveMaxComments = cfg.ViewfinderLiveMaxComments,
+            VfLiveComments = (cfg.ViewfinderLiveComments ?? []).Select(c => c.Clone()).ToList(),
+            VfSocialCaption = cfg.ViewfinderSocialCaption ?? string.Empty,
+            VfSocialAudio = cfg.ViewfinderSocialAudio ?? string.Empty,
+            VfSocialComments = cfg.ViewfinderSocialComments ?? "1,747",
+            VfSocialBookmarks = cfg.ViewfinderSocialBookmarks ?? "90.1K",
+            VfSocialShares = cfg.ViewfinderSocialShares ?? "85.8K",
 
             StEnabled = cfg.StickersEnabled,
             StGposeOnly = cfg.StickersGposeOnly,
@@ -263,6 +291,9 @@ public sealed class StageHistory
         stage.Opacity = s.SdOpacity;
         stage.Exposure = s.SdExposure;
         stage.BlurRadius = s.SdBlurRadius;
+        stage.BokehHighlight = s.SdBokehHighlight;
+        stage.LightWrapStrength = s.SdLightWrapStrength;
+        stage.LightWrapRadius = s.SdLightWrapRadius;
         stage.Vignette = s.SdVignette;
         stage.BlendMode = s.SdBlendMode;
         stage.SolidColor = s.SdSolidColor;
@@ -299,6 +330,7 @@ public sealed class StageHistory
         cfg.ViewfinderEnabled = s.VfEnabled;
         cfg.ViewfinderGposeOnly = s.VfGposeOnly;
         cfg.ViewfinderStyle = s.VfStyle;
+        cfg.ViewfinderMode = s.VfMode;
         cfg.ViewfinderOpacity = s.VfOpacity;
         cfg.ViewfinderScale = s.VfScale;
         cfg.ViewfinderShowGrid = s.VfShowGrid;
@@ -307,6 +339,16 @@ public sealed class StageHistory
         cfg.ViewfinderShowDateStamp = s.VfShowDateStamp;
         cfg.ViewfinderCinemaMatte = s.VfCinemaMatte;
         cfg.ViewfinderCustomCameraLabel = s.VfCustomCameraLabel;
+        cfg.ViewfinderLiveViewers = s.VfLiveViewers;
+        cfg.ViewfinderLiveLikes = s.VfLiveLikes;
+        cfg.ViewfinderLiveAvatarFile = s.VfLiveAvatarFile;
+        cfg.ViewfinderLiveMaxComments = s.VfLiveMaxComments;
+        cfg.ViewfinderLiveComments = s.VfLiveComments.Select(c => c.Clone()).ToList();
+        cfg.ViewfinderSocialCaption = s.VfSocialCaption;
+        cfg.ViewfinderSocialAudio = s.VfSocialAudio;
+        cfg.ViewfinderSocialComments = s.VfSocialComments;
+        cfg.ViewfinderSocialBookmarks = s.VfSocialBookmarks;
+        cfg.ViewfinderSocialShares = s.VfSocialShares;
 
         cfg.StickersEnabled = s.StEnabled;
         cfg.StickersGposeOnly = s.StGposeOnly;
@@ -337,7 +379,9 @@ public sealed class StageHistory
             a.SdOffsetX != b.SdOffsetX || a.SdOffsetY != b.SdOffsetY ||
             a.SdRotationDeg != b.SdRotationDeg || a.SdFollowVerticalRoll != b.SdFollowVerticalRoll ||
             a.SdOpacity != b.SdOpacity || a.SdExposure != b.SdExposure ||
-            a.SdBlurRadius != b.SdBlurRadius || a.SdVignette != b.SdVignette ||
+            a.SdBlurRadius != b.SdBlurRadius || a.SdBokehHighlight != b.SdBokehHighlight ||
+            a.SdLightWrapStrength != b.SdLightWrapStrength || a.SdLightWrapRadius != b.SdLightWrapRadius ||
+            a.SdVignette != b.SdVignette ||
             a.SdBlendMode != b.SdBlendMode || a.SdSolidColor != b.SdSolidColor ||
             a.SdSolidGradient != b.SdSolidGradient ||
             !string.Equals(a.SdSelectedImagePath, b.SdSelectedImagePath, StringComparison.OrdinalIgnoreCase))
@@ -357,11 +401,29 @@ public sealed class StageHistory
             return false;
 
         if (a.VfEnabled != b.VfEnabled || a.VfGposeOnly != b.VfGposeOnly || a.VfStyle != b.VfStyle ||
+            a.VfMode != b.VfMode ||
             a.VfOpacity != b.VfOpacity || a.VfScale != b.VfScale || a.VfShowGrid != b.VfShowGrid ||
             a.VfShowHorizon != b.VfShowHorizon || a.VfShowTelemetry != b.VfShowTelemetry ||
             a.VfShowDateStamp != b.VfShowDateStamp || a.VfCinemaMatte != b.VfCinemaMatte ||
-            !string.Equals(a.VfCustomCameraLabel, b.VfCustomCameraLabel, StringComparison.Ordinal))
+            !string.Equals(a.VfCustomCameraLabel, b.VfCustomCameraLabel, StringComparison.Ordinal) ||
+            !string.Equals(a.VfLiveViewers, b.VfLiveViewers, StringComparison.Ordinal) ||
+            !string.Equals(a.VfLiveLikes, b.VfLiveLikes, StringComparison.Ordinal) ||
+            !string.Equals(a.VfLiveAvatarFile, b.VfLiveAvatarFile, StringComparison.OrdinalIgnoreCase) ||
+            a.VfLiveMaxComments != b.VfLiveMaxComments ||
+            a.VfLiveComments.Count != b.VfLiveComments.Count ||
+            !string.Equals(a.VfSocialCaption, b.VfSocialCaption, StringComparison.Ordinal) ||
+            !string.Equals(a.VfSocialAudio, b.VfSocialAudio, StringComparison.Ordinal) ||
+            !string.Equals(a.VfSocialComments, b.VfSocialComments, StringComparison.Ordinal) ||
+            !string.Equals(a.VfSocialBookmarks, b.VfSocialBookmarks, StringComparison.Ordinal) ||
+            !string.Equals(a.VfSocialShares, b.VfSocialShares, StringComparison.Ordinal))
             return false;
+
+        for (int i = 0; i < a.VfLiveComments.Count; i++)
+        {
+            if (!string.Equals(a.VfLiveComments[i].Username, b.VfLiveComments[i].Username, StringComparison.Ordinal) ||
+                !string.Equals(a.VfLiveComments[i].Message, b.VfLiveComments[i].Message, StringComparison.Ordinal))
+                return false;
+        }
 
         if (a.StEnabled != b.StEnabled || a.StGposeOnly != b.StGposeOnly ||
             a.StAboveViewfinder != b.StAboveViewfinder || a.StStampToScreenshot != b.StStampToScreenshot ||

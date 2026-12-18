@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Textures;
+using Dalamud.Plugin.Services;
 
 namespace LumiaStudio.UI;
 
@@ -20,12 +22,75 @@ public sealed class CameraViewfinderOverlay : IDisposable
     private static extern short GetAsyncKeyState(int vKey);
 
     private readonly ScreenshotViewfinderStamper _stamper;
+    private readonly string _avatarDir;
+    private readonly ITextureProvider _textureProvider;
+    private readonly List<string> _avatarFiles = [];
+    private readonly Dictionary<string, ISharedImmediateTexture> _avatarTexCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly long _sessionStartMs = Environment.TickCount64;
     private long _hiddenUntilMs;
 
-    public CameraViewfinderOverlay(string reshadeBasePath)
+    public CameraViewfinderOverlay(string reshadeBasePath, string configRoot, ITextureProvider textureProvider)
     {
         _stamper = new ScreenshotViewfinderStamper(reshadeBasePath);
+        _avatarDir = Path.Combine(configRoot, "LiveAvatars");
+        _textureProvider = textureProvider;
+        try { Directory.CreateDirectory(_avatarDir); } catch { }
+        RefreshAvatarList();
+    }
+
+    public void RefreshAvatarList()
+    {
+        _avatarFiles.Clear();
+        _avatarTexCache.Clear();
+        if (!Directory.Exists(_avatarDir))
+            return;
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(_avatarDir)
+                .Where(f =>
+                {
+                    string ext = Path.GetExtension(f);
+                    return ext.Equals(".png", StringComparison.OrdinalIgnoreCase)
+                        || ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
+                        || ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
+                        || ext.Equals(".bmp", StringComparison.OrdinalIgnoreCase);
+                })
+                .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase))
+            {
+                _avatarFiles.Add(Path.GetFileName(file));
+            }
+        }
+        catch { }
+    }
+
+    private string ResolveAvatarFullPath(string? fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName))
+            return string.Empty;
+        string trimmed = fileName.Trim();
+        if (Path.IsPathRooted(trimmed) && File.Exists(trimmed))
+            return trimmed;
+        return SafeShellHelper.TryResolveContainedPath(_avatarDir, trimmed, out string fullPath) && File.Exists(fullPath)
+            ? fullPath
+            : string.Empty;
+    }
+
+    private ISharedImmediateTexture? GetOrLoadAvatarTexture(string fullPath)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath) || !File.Exists(fullPath))
+            return null;
+        if (_avatarTexCache.TryGetValue(fullPath, out var cached))
+            return cached;
+        try
+        {
+            var tex = _textureProvider.GetFromFile(fullPath);
+            _avatarTexCache[fullPath] = tex;
+            return tex;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public bool IsStamperWatching => _stamper.IsWatching;
@@ -67,7 +132,7 @@ public sealed class CameraViewfinderOverlay : IDisposable
 
         string cameraLabel = !string.IsNullOrWhiteSpace(cfg.ViewfinderCustomCameraLabel)
             ? cfg.ViewfinderCustomCameraLabel.Trim()
-            : BuildDefaultCameraLabel(look.Camera, cfg.ViewfinderStyle);
+            : BuildDefaultCameraLabel(look.Camera, cfg.ViewfinderStyle, cam);
 
         string brandLabel = string.IsNullOrWhiteSpace(look.Camera.Brand) ? "LUMIA" : look.Camera.Brand.ToUpperInvariant();
 
@@ -161,7 +226,18 @@ public sealed class CameraViewfinderOverlay : IDisposable
             TimecodeText: tc,
             RenderViewfinder: renderViewfinder,
             StickersAboveViewfinder: cfg.StickersAboveViewfinder,
-            StickerLayers: stickerLayers);
+            StickerLayers: stickerLayers,
+            CaptureMode: Math.Clamp(cfg.ViewfinderMode, 0, ViewfinderRenderer.CaptureModeNames.Length - 1),
+            LiveViewers: string.IsNullOrWhiteSpace(cfg.ViewfinderLiveViewers) ? "1.4K" : cfg.ViewfinderLiveViewers.Trim(),
+            LiveLikes: string.IsNullOrWhiteSpace(cfg.ViewfinderLiveLikes) ? "12.4K" : cfg.ViewfinderLiveLikes.Trim(),
+            LiveAvatarFullPath: ResolveAvatarFullPath(cfg.ViewfinderLiveAvatarFile),
+            LiveMaxComments: Math.Clamp(cfg.ViewfinderLiveMaxComments, 0, 10),
+            LiveComments: (cfg.ViewfinderLiveComments ?? []).Take(10).Select(c => c.Clone()).ToList(),
+            SocialCaption: string.IsNullOrWhiteSpace(cfg.ViewfinderSocialCaption) ? "Golden hour vibes in Eorzea #ffxiv #gpose" : cfg.ViewfinderSocialCaption.Trim(),
+            SocialAudio: string.IsNullOrWhiteSpace(cfg.ViewfinderSocialAudio) ? $"Original Audio · {cameraLabel}" : cfg.ViewfinderSocialAudio.Trim(),
+            SocialComments: string.IsNullOrWhiteSpace(cfg.ViewfinderSocialComments) ? "1,747" : cfg.ViewfinderSocialComments.Trim(),
+            SocialBookmarks: string.IsNullOrWhiteSpace(cfg.ViewfinderSocialBookmarks) ? "90.1K" : cfg.ViewfinderSocialBookmarks.Trim(),
+            SocialShares: string.IsNullOrWhiteSpace(cfg.ViewfinderSocialShares) ? "85.8K" : cfg.ViewfinderSocialShares.Trim());
     }
 
     public void OnAutoCroppedScreenshot(string croppedPath)
@@ -282,7 +358,7 @@ public sealed class CameraViewfinderOverlay : IDisposable
         if (vfActive)
         {
             var snap = BuildSnapshot(cfg, cam, colorState, effectiveFocalMm, effectiveFocusUv, liveUvRotMode);
-            var canvas = new ImGuiViewfinderCanvas(dl, drawPos, drawSize);
+            var canvas = new ImGuiViewfinderCanvas(dl, drawPos, drawSize, GetOrLoadAvatarTexture);
             ViewfinderRenderer.Render(canvas, snap);
         }
 
@@ -300,7 +376,7 @@ public sealed class CameraViewfinderOverlay : IDisposable
         float ctrlW = compactPopup ? 235f : 270f;
 
         bool enabled = cfg.ViewfinderEnabled;
-        if (ImGui.Checkbox("Enable Camera Viewfinder", ref enabled))
+        if (ImGui.Checkbox("Enable Overlay", ref enabled))
         {
             cfg.ViewfinderEnabled = enabled;
             saveConfig();
@@ -315,16 +391,43 @@ public sealed class CameraViewfinderOverlay : IDisposable
 
         if (cfg.ViewfinderEnabled && cfg.ViewfinderGposeOnly && !inGpose)
         {
-            ImGui.TextColored(new Vector4(0.95f, 0.78f, 0.34f, 1f), "Waiting for GPose (/gpose) to display viewfinder.");
+            ImGui.TextColored(new Vector4(0.95f, 0.78f, 0.34f, 1f), "Waiting for GPose (/gpose) to display overlay.");
         }
 
         ImGui.Spacing();
         ImGui.SetNextItemWidth(ctrlW);
         int style = Math.Clamp(cfg.ViewfinderStyle, 0, ViewfinderRenderer.StyleNames.Length - 1);
-        if (ImGui.Combo("Camera Style##vf_style", ref style, ViewfinderRenderer.StyleNames, ViewfinderRenderer.StyleNames.Length))
+        if (ImGui.Combo("Overlay Style##vf_style", ref style, ViewfinderRenderer.StyleNames, ViewfinderRenderer.StyleNames.Length))
         {
             cfg.ViewfinderStyle = style;
             saveConfig();
+        }
+
+        bool isSocialLive = style is >= 6 and <= 9;
+        bool isSocialFeed = style is 10 or 11;
+        if (isSocialLive)
+        {
+            ImGui.SetNextItemWidth(ctrlW);
+            int pov = cfg.ViewfinderMode == 1 ? 1 : 0;
+            if (ImGui.Combo("Broadcast PoV##vf_pov", ref pov, ViewfinderRenderer.SocialLivePovNames, ViewfinderRenderer.SocialLivePovNames.Length))
+            {
+                cfg.ViewfinderMode = pov;
+                saveConfig();
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Viewer: Subscribe / Follow / Heart / Gift audience screen.\nCreator (Host): Live timer, End/Power & streamer controls.");
+        }
+        else if (!isSocialFeed)
+        {
+            ImGui.SetNextItemWidth(ctrlW);
+            int captureMode = Math.Clamp(cfg.ViewfinderMode, 0, ViewfinderRenderer.CaptureModeNames.Length - 1);
+            if (ImGui.Combo("Capture Mode##vf_mode", ref captureMode, ViewfinderRenderer.CaptureModeNames, ViewfinderRenderer.CaptureModeNames.Length))
+            {
+                cfg.ViewfinderMode = captureMode;
+                saveConfig();
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Switch any Camera / iPhone / Android overlay between Photo, Video (REC), and Broadcast (LIVE) HUD modes.");
         }
 
         ImGui.SetNextItemWidth(ctrlW);
@@ -344,7 +447,7 @@ public sealed class CameraViewfinderOverlay : IDisposable
         }
 
         ImGui.Spacing();
-        ImGui.TextDisabled("Viewfinder Elements:");
+        ImGui.TextDisabled("Overlay Elements:");
 
         bool showGrid = cfg.ViewfinderShowGrid;
         if (ImGui.Checkbox("3x3 Grid##vf_grid", ref showGrid)) { cfg.ViewfinderShowGrid = showGrid; saveConfig(); }
@@ -353,7 +456,10 @@ public sealed class CameraViewfinderOverlay : IDisposable
         if (ImGui.Checkbox("Horizon Level##vf_hor", ref showHorizon)) { cfg.ViewfinderShowHorizon = showHorizon; saveConfig(); }
         ImGui.SameLine(0, 14);
         bool showTel = cfg.ViewfinderShowTelemetry;
-        if (ImGui.Checkbox("Camera HUD / Controls##vf_tel", ref showTel)) { cfg.ViewfinderShowTelemetry = showTel; saveConfig(); }
+        string telLabel = isSocialLive
+            ? "Live Chat / HUD##vf_tel"
+            : (isSocialFeed ? "Feed HUD & Caption##vf_tel" : "Camera HUD / Controls##vf_tel");
+        if (ImGui.Checkbox(telLabel, ref showTel)) { cfg.ViewfinderShowTelemetry = showTel; saveConfig(); }
 
         bool showDate = cfg.ViewfinderShowDateStamp;
         if (ImGui.Checkbox("Retro Date Stamp##vf_date", ref showDate)) { cfg.ViewfinderShowDateStamp = showDate; saveConfig(); }
@@ -366,10 +472,23 @@ public sealed class CameraViewfinderOverlay : IDisposable
 
         ImGui.SetNextItemWidth(ctrlW);
         string customLabel = cfg.ViewfinderCustomCameraLabel ?? string.Empty;
-        if (ImGui.InputTextWithHint("Camera Model##vf_cam", "Auto from Camera Profile", ref customLabel, 48))
+        string camLabelTitle = isSocialLive
+            ? "Host @Username##vf_cam"
+            : (isSocialFeed ? "Creator @Username##vf_cam" : "Camera Model##vf_cam");
+        string camLabelHint = (isSocialLive || isSocialFeed) ? "Auto from Character Name" : "Auto from Camera Profile";
+        if (ImGui.InputTextWithHint(camLabelTitle, camLabelHint, ref customLabel, 48))
         {
             cfg.ViewfinderCustomCameraLabel = customLabel;
             saveConfig();
+        }
+
+        if (isSocialLive)
+        {
+            DrawSocialLiveEditor(cfg, saveConfig, ctrlW, style);
+        }
+        else if (isSocialFeed)
+        {
+            DrawSocialFeedEditor(cfg, saveConfig, ctrlW, style);
         }
 
         ImGui.Spacing();
@@ -379,13 +498,13 @@ public sealed class CameraViewfinderOverlay : IDisposable
         ImGui.TextColored(new Vector4(0.38f, 0.88f, 1.00f, 1f), "Burn-In to Saved Screenshots (Lossless PNG)");
 
         bool stamp = cfg.ViewfinderStampToScreenshot;
-        if (ImGui.Checkbox("Stamp Viewfinder into Saved Screenshots##vf_stamp", ref stamp))
+        if (ImGui.Checkbox("Stamp Overlay into Saved Screenshots##vf_stamp", ref stamp))
         {
             cfg.ViewfinderStampToScreenshot = stamp;
             saveConfig();
         }
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Automatically detects new ReShade / GShade / FFXIV screenshots and burns\nthe exact active viewfinder at full native resolution (1080p / 4K / 8K).");
+            ImGui.SetTooltip("Automatically detects new ReShade / GShade / FFXIV screenshots and burns\nthe exact active overlay at full native resolution (1080p / 4K / 8K).");
 
         if (cfg.ViewfinderStampToScreenshot)
         {
@@ -439,8 +558,346 @@ public sealed class CameraViewfinderOverlay : IDisposable
         }
     }
 
-    private static string BuildDefaultCameraLabel(CameraProfile profile, int style)
+    private void DrawSocialLiveEditor(StudioConfig cfg, Action saveConfig, float ctrlW, int style)
     {
+        cfg.ViewfinderLiveComments ??= LiveChatEntry.CreateDefaults();
+        bool isTikTok = (style == 7);
+
+        ImGui.Spacing();
+        Vector4 accentCol = style switch
+        {
+            7 => new Vector4(0.99f, 0.24f, 0.38f, 1f), // TikTok Pink-Red
+            8 => new Vector4(1.00f, 0.20f, 0.26f, 1f), // YouTube Red
+            9 => new Vector4(0.62f, 0.38f, 1.00f, 1f), // Twitch Purple
+            _ => new Vector4(0.92f, 0.32f, 0.56f, 1f), // Instagram Magenta
+        };
+        if (!StudioTheme.GlassCollapsingHeader($"Live Broadcast Profile & Chat ({cfg.ViewfinderLiveComments.Count}/10)", accentCol, ImGuiTreeNodeFlags.DefaultOpen))
+            return;
+
+        ImGui.Indent(6f);
+
+        // 1. Viewers & Likes
+        float halfW = MathF.Max(80f, (ctrlW - 8f) * 0.5f);
+        ImGui.SetNextItemWidth(isTikTok ? halfW : ctrlW);
+        string viewers = cfg.ViewfinderLiveViewers ?? "1.4K";
+        if (ImGui.InputTextWithHint(isTikTok ? "##vf_lv_v" : "Viewers##vf_lv_v", "1.4K", ref viewers, 16))
+        {
+            cfg.ViewfinderLiveViewers = viewers;
+            saveConfig();
+        }
+        if (isTikTok)
+        {
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Viewer count shown at top-right (e.g. 2.8K)");
+            ImGui.SameLine(0, 8);
+            ImGui.SetNextItemWidth(halfW);
+            string likes = cfg.ViewfinderLiveLikes ?? "12.4K";
+            if (ImGui.InputTextWithHint("Viewers / Likes##vf_lv_l", "12.4K", ref likes, 16))
+            {
+                cfg.ViewfinderLiveLikes = likes;
+                saveConfig();
+            }
+        }
+
+        // 2. Host Profile Avatar (PNG / JPG from LiveAvatars folder)
+        string curAvatar = cfg.ViewfinderLiveAvatarFile ?? string.Empty;
+        string[] avatarOptions = new string[_avatarFiles.Count + 1];
+        avatarOptions[0] = "(Auto Initials)";
+        int selectedIdx = 0;
+        for (int i = 0; i < _avatarFiles.Count; i++)
+        {
+            avatarOptions[i + 1] = _avatarFiles[i];
+            if (string.Equals(_avatarFiles[i], curAvatar, StringComparison.OrdinalIgnoreCase))
+                selectedIdx = i + 1;
+        }
+
+        // Mini live circular thumbnail preview
+        string resolvedAvatar = ResolveAvatarFullPath(curAvatar);
+        var avWrap = GetOrLoadAvatarTexture(resolvedAvatar)?.GetWrapOrDefault();
+        if (avWrap != null && avWrap.Width > 0 && avWrap.Height > 0)
+        {
+            Vector2 p0 = ImGui.GetCursorScreenPos();
+            float thumb = 22f;
+            ImGui.Dummy(new Vector2(thumb, thumb));
+            ComputeSquareCropUv(avWrap.Width, avWrap.Height, out Vector2 uv0, out Vector2 uv1);
+            ImGui.GetWindowDrawList().AddImageRounded(avWrap.Handle, p0, p0 + new Vector2(thumb, thumb), uv0, uv1, 0xFFFFFFFFu, thumb * 0.5f);
+            ImGui.SameLine(0, 6);
+        }
+
+        ImGui.SetNextItemWidth(MathF.Max(110f, ctrlW - (avWrap != null ? 28f : 0f)));
+        if (ImGui.Combo("Profile Avatar##vf_av", ref selectedIdx, avatarOptions, avatarOptions.Length))
+        {
+            cfg.ViewfinderLiveAvatarFile = selectedIdx == 0 ? string.Empty : _avatarFiles[selectedIdx - 1];
+            saveConfig();
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Drop any .png or .jpg into LiveAvatars\\ to use as the circular host profile photo.\nWorks in both Live GPose and 4K/8K Lossless PNG screenshots!");
+
+        if (ImGui.SmallButton("Open LiveAvatars Folder##vf_av_dir"))
+            SafeShellHelper.TryOpenDirectory(_avatarDir, createIfMissing: true, out _);
+        ImGui.SameLine(0, 6);
+        if (ImGui.SmallButton("Refresh##vf_av_ref"))
+            RefreshAvatarList();
+        if (!string.IsNullOrEmpty(curAvatar))
+        {
+            ImGui.SameLine(0, 6);
+            if (ImGui.SmallButton("Clear##vf_av_clr"))
+            {
+                cfg.ViewfinderLiveAvatarFile = string.Empty;
+                saveConfig();
+            }
+        }
+
+        ImGui.Spacing();
+
+        // 3. Visible Comments Slider (0..10) + Quick Actions
+        ImGui.SetNextItemWidth(ctrlW);
+        int maxVis = Math.Clamp(cfg.ViewfinderLiveMaxComments, 0, 10);
+        if (ImGui.SliderInt("Visible Comments##vf_lc_max", ref maxVis, 0, 10, "%d lines"))
+        {
+            cfg.ViewfinderLiveMaxComments = Math.Clamp(maxVis, 0, 10);
+            saveConfig();
+        }
+
+        bool canAdd = cfg.ViewfinderLiveComments.Count < 10;
+        if (!canAdd) ImGui.BeginDisabled();
+        if (ImGui.SmallButton("+ Add Comment##vf_lc_add"))
+        {
+            cfg.ViewfinderLiveComments.Add(new LiveChatEntry
+            {
+                Username = $"viewer_{cfg.ViewfinderLiveComments.Count + 1}",
+                Message = "love this shot!",
+            });
+            if (cfg.ViewfinderLiveMaxComments < cfg.ViewfinderLiveComments.Count)
+                cfg.ViewfinderLiveMaxComments = Math.Min(10, cfg.ViewfinderLiveComments.Count);
+            saveConfig();
+        }
+        if (!canAdd) ImGui.EndDisabled();
+
+        ImGui.SameLine(0, 6);
+        if (ImGui.SmallButton("Reset Defaults##vf_lc_rst"))
+        {
+            cfg.ViewfinderLiveComments = LiveChatEntry.CreateDefaults();
+            cfg.ViewfinderLiveMaxComments = 6;
+            saveConfig();
+        }
+        ImGui.SameLine(0, 6);
+        if (ImGui.SmallButton("Clear All##vf_lc_clr"))
+        {
+            cfg.ViewfinderLiveComments.Clear();
+            saveConfig();
+        }
+
+        // 4. Opsi 1 — Compact 2-Column Editable Table ([Username] [Comment] [x])
+        float tableH = MathF.Min(178f, MathF.Max(54f, cfg.ViewfinderLiveComments.Count * 26f + 10f));
+        if (ImGui.BeginChild("##vf_lc_list", new Vector2(-1f, tableH), true))
+        {
+            float rowAvail = MathF.Max(180f, ImGui.GetContentRegionAvail().X);
+            float delW = 22f;
+            float userW = Math.Clamp(rowAvail * 0.30f, 76f, 118f);
+            float msgW = MathF.Max(80f, rowAvail - userW - delW - 12f);
+
+            int removeIdx = -1;
+            for (int i = 0; i < cfg.ViewfinderLiveComments.Count; i++)
+            {
+                var entry = cfg.ViewfinderLiveComments[i] ?? (cfg.ViewfinderLiveComments[i] = new LiveChatEntry());
+                ImGui.PushID(i);
+
+                string u = entry.Username ?? string.Empty;
+                ImGui.SetNextItemWidth(userW);
+                if (ImGui.InputTextWithHint("##u", "username", ref u, 24))
+                {
+                    entry.Username = u;
+                    saveConfig();
+                }
+
+                ImGui.SameLine(0, 4);
+                string m = entry.Message ?? string.Empty;
+                ImGui.SetNextItemWidth(msgW);
+                if (ImGui.InputTextWithHint("##m", "comment...", ref m, 72))
+                {
+                    entry.Message = m;
+                    saveConfig();
+                }
+
+                ImGui.SameLine(0, 4);
+                if (ImGui.Button("x##del", new Vector2(delW, 0f)))
+                    removeIdx = i;
+
+                ImGui.PopID();
+            }
+
+            if (removeIdx >= 0 && removeIdx < cfg.ViewfinderLiveComments.Count)
+            {
+                cfg.ViewfinderLiveComments.RemoveAt(removeIdx);
+                saveConfig();
+            }
+        }
+        ImGui.EndChild();
+
+        ImGui.Unindent(6f);
+    }
+
+    private void DrawSocialFeedEditor(StudioConfig cfg, Action saveConfig, float ctrlW, int style)
+    {
+        bool isTikTok = (style == 11);
+        ImGui.Spacing();
+        Vector4 accentCol = isTikTok
+            ? new Vector4(0.99f, 0.24f, 0.38f, 1f)  // TikTok Pink-Red
+            : new Vector4(0.92f, 0.32f, 0.56f, 1f); // Instagram Magenta
+        string hdr = isTikTok ? "TikTok FYP Post & Stats" : "Instagram Reels Post & Stats";
+        if (!StudioTheme.GlassCollapsingHeader(hdr, accentCol, ImGuiTreeNodeFlags.DefaultOpen))
+            return;
+
+        ImGui.Indent(6f);
+
+        // 1. Creator Profile Avatar (reuses LiveAvatars\ folder)
+        string curAvatar = cfg.ViewfinderLiveAvatarFile ?? string.Empty;
+        string[] avatarOptions = new string[_avatarFiles.Count + 1];
+        avatarOptions[0] = "(Auto Initials)";
+        int selectedIdx = 0;
+        for (int i = 0; i < _avatarFiles.Count; i++)
+        {
+            avatarOptions[i + 1] = _avatarFiles[i];
+            if (string.Equals(_avatarFiles[i], curAvatar, StringComparison.OrdinalIgnoreCase))
+                selectedIdx = i + 1;
+        }
+
+        string resolvedAvatar = ResolveAvatarFullPath(curAvatar);
+        var avWrap = GetOrLoadAvatarTexture(resolvedAvatar)?.GetWrapOrDefault();
+        if (avWrap != null && avWrap.Width > 0 && avWrap.Height > 0)
+        {
+            Vector2 p0 = ImGui.GetCursorScreenPos();
+            float thumb = 22f;
+            ImGui.Dummy(new Vector2(thumb, thumb));
+            ComputeSquareCropUv(avWrap.Width, avWrap.Height, out Vector2 uv0, out Vector2 uv1);
+            ImGui.GetWindowDrawList().AddImageRounded(avWrap.Handle, p0, p0 + new Vector2(thumb, thumb), uv0, uv1, 0xFFFFFFFFu, thumb * 0.5f);
+            ImGui.SameLine(0, 6);
+        }
+
+        ImGui.SetNextItemWidth(MathF.Max(110f, ctrlW - (avWrap != null ? 28f : 0f)));
+        if (ImGui.Combo("Profile Avatar##vf_sf_av", ref selectedIdx, avatarOptions, avatarOptions.Length))
+        {
+            cfg.ViewfinderLiveAvatarFile = selectedIdx == 0 ? string.Empty : _avatarFiles[selectedIdx - 1];
+            saveConfig();
+        }
+
+        if (ImGui.SmallButton("Open LiveAvatars Folder##vf_sf_dir"))
+            SafeShellHelper.TryOpenDirectory(_avatarDir, createIfMissing: true, out _);
+        ImGui.SameLine(0, 6);
+        if (ImGui.SmallButton("Refresh##vf_sf_ref"))
+            RefreshAvatarList();
+        if (!string.IsNullOrEmpty(curAvatar))
+        {
+            ImGui.SameLine(0, 6);
+            if (ImGui.SmallButton("Clear##vf_sf_clr"))
+            {
+                cfg.ViewfinderLiveAvatarFile = string.Empty;
+                saveConfig();
+            }
+        }
+
+        ImGui.Spacing();
+
+        // 2. Caption & Audio
+        ImGui.SetNextItemWidth(ctrlW);
+        string cap = cfg.ViewfinderSocialCaption ?? string.Empty;
+        if (ImGui.InputTextWithHint("Caption##vf_sf_cap", "Golden hour vibes in Eorzea #ffxiv #gpose", ref cap, 160))
+        {
+            cfg.ViewfinderSocialCaption = cap;
+            saveConfig();
+        }
+
+        ImGui.SetNextItemWidth(ctrlW);
+        string aud = cfg.ViewfinderSocialAudio ?? string.Empty;
+        if (ImGui.InputTextWithHint("Audio Title##vf_sf_aud", "Original Audio · Lumia Studio", ref aud, 80))
+        {
+            cfg.ViewfinderSocialAudio = aud;
+            saveConfig();
+        }
+
+        // 3. Engagement Counters (2x2 compact grid)
+        float halfW = MathF.Max(78f, (ctrlW - 8f) * 0.5f);
+
+        ImGui.SetNextItemWidth(halfW);
+        string likes = cfg.ViewfinderLiveLikes ?? "12.4K";
+        if (ImGui.InputTextWithHint("##vf_sf_likes", "Likes (e.g. 1.4M)", ref likes, 16))
+        {
+            cfg.ViewfinderLiveLikes = likes;
+            saveConfig();
+        }
+        ImGui.SameLine(0, 8);
+        ImGui.SetNextItemWidth(halfW);
+        string comms = cfg.ViewfinderSocialComments ?? "1,747";
+        if (ImGui.InputTextWithHint("Likes / Comm##vf_sf_comm", "Comments", ref comms, 16))
+        {
+            cfg.ViewfinderSocialComments = comms;
+            saveConfig();
+        }
+
+        ImGui.SetNextItemWidth(halfW);
+        string saves = cfg.ViewfinderSocialBookmarks ?? "90.1K";
+        if (ImGui.InputTextWithHint("##vf_sf_save", "Bookmarks", ref saves, 16))
+        {
+            cfg.ViewfinderSocialBookmarks = saves;
+            saveConfig();
+        }
+        ImGui.SameLine(0, 8);
+        ImGui.SetNextItemWidth(halfW);
+        string shares = cfg.ViewfinderSocialShares ?? "85.8K";
+        if (ImGui.InputTextWithHint("Save / Share##vf_sf_shr", "Shares", ref shares, 16))
+        {
+            cfg.ViewfinderSocialShares = shares;
+            saveConfig();
+        }
+
+        if (ImGui.SmallButton("Reset Post Defaults##vf_sf_rst"))
+        {
+            cfg.ViewfinderSocialCaption = "Golden hour vibes in Eorzea #ffxiv #gpose";
+            cfg.ViewfinderSocialAudio = "Original Audio · Lumia Studio";
+            cfg.ViewfinderLiveLikes = isTikTok ? "1.4M" : "7,656";
+            cfg.ViewfinderSocialComments = isTikTok ? "1,747" : "185";
+            cfg.ViewfinderSocialBookmarks = isTikTok ? "90.1K" : "8,535";
+            cfg.ViewfinderSocialShares = isTikTok ? "85.8K" : "1,341";
+            saveConfig();
+        }
+
+        ImGui.Unindent(6f);
+    }
+
+    private static void ComputeSquareCropUv(int texW, int texH, out Vector2 uv0, out Vector2 uv1)
+    {
+        if (texW <= 0 || texH <= 0 || texW == texH)
+        {
+            uv0 = Vector2.Zero;
+            uv1 = Vector2.One;
+            return;
+        }
+        if (texW > texH)
+        {
+            float padU = (1f - (float)texH / texW) * 0.5f;
+            uv0 = new Vector2(padU, 0f);
+            uv1 = new Vector2(1f - padU, 1f);
+        }
+        else
+        {
+            float padV = (1f - (float)texW / texH) * 0.5f;
+            uv0 = new Vector2(0f, padV);
+            uv1 = new Vector2(1f, 1f - padV);
+        }
+    }
+
+    private static string BuildDefaultCameraLabel(CameraProfile profile, int style, SharedCameraTracker? cam = null)
+    {
+        if (style is >= 6 and <= 11)
+        {
+            string rawName = cam?.TrackedSubjectName?.Trim() ?? string.Empty;
+            if (!string.IsNullOrWhiteSpace(rawName))
+            {
+                string slug = rawName.ToLowerInvariant().Replace(' ', '_');
+                return slug.Length > 20 ? slug[..20] : slug;
+            }
+            return style is 10 or 11 ? "lumia_studio" : "lumia_live";
+        }
         if (style == 4) return "iPhone 16 Pro";
         if (style == 5) return "PRO CAMERA";
 
@@ -483,14 +940,16 @@ public sealed class CameraViewfinderOverlay : IDisposable
     {
         private readonly ImDrawListPtr _dl;
         private readonly Vector2 _origin;
+        private readonly Func<string, ISharedImmediateTexture?> _avatarLoader;
 
         public float Width { get; }
         public float Height { get; }
 
-        public ImGuiViewfinderCanvas(ImDrawListPtr dl, Vector2 origin, Vector2 size)
+        public ImGuiViewfinderCanvas(ImDrawListPtr dl, Vector2 origin, Vector2 size, Func<string, ISharedImmediateTexture?> avatarLoader)
         {
             _dl = dl;
             _origin = origin;
+            _avatarLoader = avatarLoader;
             Width = size.X;
             Height = size.Y;
         }
@@ -519,6 +978,9 @@ public sealed class CameraViewfinderOverlay : IDisposable
         public void FillCircle(float cx, float cy, float r, uint argb)
             => _dl.AddCircleFilled(_origin + new Vector2(cx, cy), r, ToImGuiCol(argb), 48);
 
+        public void FillTriangle(float x1, float y1, float x2, float y2, float x3, float y3, uint argb)
+            => _dl.AddTriangleFilled(_origin + new Vector2(x1, y1), _origin + new Vector2(x2, y2), _origin + new Vector2(x3, y3), ToImGuiCol(argb));
+
         public void DrawText(string text, float x, float y, float fontSize, uint argb, bool bold = false, int alignH = 0, int alignV = 0, bool monospace = true)
         {
             if (string.IsNullOrEmpty(text))
@@ -537,6 +999,23 @@ public sealed class CameraViewfinderOverlay : IDisposable
             _dl.AddText(font, clampedSize, pos, col, text);
             if (bold)
                 _dl.AddText(font, clampedSize, pos + new Vector2(0.75f, 0f), col, text);
+        }
+
+        public bool DrawCircleImage(string imagePath, float cx, float cy, float radius, float alpha)
+        {
+            if (string.IsNullOrWhiteSpace(imagePath) || radius <= 1f || alpha <= 0.01f)
+                return false;
+
+            var wrap = _avatarLoader(imagePath)?.GetWrapOrDefault();
+            if (wrap == null || wrap.Width <= 0 || wrap.Height <= 0)
+                return false;
+
+            ComputeSquareCropUv(wrap.Width, wrap.Height, out Vector2 uv0, out Vector2 uv1);
+            Vector2 pMin = _origin + new Vector2(cx - radius, cy - radius);
+            Vector2 pMax = _origin + new Vector2(cx + radius, cy + radius);
+            uint tint = ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 1f, 1f, Math.Clamp(alpha, 0f, 1f)));
+            _dl.AddImageRounded(wrap.Handle, pMin, pMax, uv0, uv1, tint, radius);
+            return true;
         }
     }
 }

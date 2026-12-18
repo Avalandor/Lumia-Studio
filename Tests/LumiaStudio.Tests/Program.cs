@@ -275,9 +275,19 @@ RunTest("FullScenePresetDto: Save/Load JSON + Clipboard Code roundtrip", () =>
         colorA.Current.Contrast = 0.42f;
         var stageA = new StageDepthState(tmpDir, tmpDir) { Enabled = true, DepthPlane = 0.12f, Opacity = 0.88f };
         var partA = new ParticlesState { Enabled = true, Density = 0.64f, ParticleType = 2 };
+        var vfA = new ViewfinderPresetDto
+        {
+            Style = 4, Opacity = 0.92f, Scale = 1.15f, ShowGrid = true, ShowDateStamp = true, CustomCameraLabel = "LUMIA-X"
+        };
+        var stA = new StickersPresetDto
+        {
+            AboveViewfinder = false,
+            Layers = [new StickerLayerPresetDto { Enabled = true, FileName = @"..\..\secret\13_Sakura_Blossom_Cluster.png", PosX = 0.25f, PosY = 0.75f, Scale = 0.40f, Opacity = 0.90f, RotationDeg = 15f }]
+        };
 
         string filePath = Path.Combine(tmpDir, "roundtrip_scene.json");
-        FullScenePresetDto.SaveToFile(filePath, studioA, ssgiA, grA, colorA, new Vector3(0f, 1f, 0f), Vector3.UnitZ, stageA, partA);
+        FullScenePresetDto.SaveToFile(filePath, studioA, ssgiA, grA, colorA, new Vector3(0f, 1f, 0f), Vector3.UnitZ, stageA, partA,
+            viewfinderEnabled: true, viewfinder: vfA, stickersEnabled: true, stickers: stA);
 
         var studioB = new StudioState();
         var ssgiB = new SsgiState();
@@ -285,8 +295,14 @@ RunTest("FullScenePresetDto: Save/Load JSON + Clipboard Code roundtrip", () =>
         var colorB = new ColorState();
         var stageB = new StageDepthState(tmpDir, tmpDir);
         var partB = new ParticlesState();
+        bool vfEnabledB = false;
+        ViewfinderPresetDto? vfB = null;
+        bool stEnabledB = false;
+        StickersPresetDto? stB = null;
 
-        bool ok = FullScenePresetDto.LoadFromFile(filePath, studioB, ssgiB, grB, colorB, new Vector3(0f, 1f, 0f), Vector3.UnitZ, stageB, partB);
+        bool ok = FullScenePresetDto.LoadFromFile(filePath, studioB, ssgiB, grB, colorB, new Vector3(0f, 1f, 0f), Vector3.UnitZ, stageB, partB,
+            (en, v) => { vfEnabledB = en; vfB = v; },
+            (en, s) => { stEnabledB = en; stB = s; });
         Assert(ok, "LoadFromFile should succeed");
         AssertClose(studioB.MasterExposureEV, 0.75, 1e-4, "Loaded MasterExposureEV");
         Assert(studioB.DarkroomEnabled, "Loaded DarkroomEnabled");
@@ -296,17 +312,26 @@ RunTest("FullScenePresetDto: Save/Load JSON + Clipboard Code roundtrip", () =>
         AssertClose(colorB.Current.Exposure, 0.35, 1e-4, "Loaded Color Exposure");
         AssertClose(stageB.DepthPlane, 0.12, 1e-4, "Loaded StageDepth DepthPlane");
         Assert(partB.ParticleType == 2, "Loaded Particles ParticleType");
+        Assert(vfEnabledB && vfB != null && vfB.Style == 4 && vfB.CustomCameraLabel == "LUMIA-X", "Loaded Viewfinder mismatch");
+        Assert(stEnabledB && stB != null && !stB.AboveViewfinder && stB.Layers.Count == 1, "Loaded Stickers mismatch");
+        Assert(stB!.Layers[0].FileName == "13_Sakura_Blossom_Cluster.png", $"Sticker FileName must strip path: {stB.Layers[0].FileName}");
 
         // Clipboard share code roundtrip
-        string code = FullScenePresetDto.ExportToClipboardCode(studioA, ssgiA, grA, colorA, new Vector3(0f, 1f, 0f), Vector3.UnitZ, stageA, partA);
+        string code = FullScenePresetDto.ExportToClipboardCode(studioA, ssgiA, grA, colorA, new Vector3(0f, 1f, 0f), Vector3.UnitZ, stageA, partA,
+            viewfinderEnabled: true, viewfinder: vfA, stickersEnabled: true, stickers: stA);
         Assert(code.StartsWith("LUMIA1:", StringComparison.Ordinal), "Clipboard code must start with LUMIA1:");
         var studioC = new StudioState();
         var ssgiC = new SsgiState();
         var grC = new GodRaysState();
         var colorC = new ColorState();
-        bool codeOk = FullScenePresetDto.ImportFromClipboardCode(code, studioC, ssgiC, grC, colorC, new Vector3(0f, 1f, 0f), Vector3.UnitZ);
+        bool vfEnabledC = false;
+        StickersPresetDto? stC = null;
+        bool codeOk = FullScenePresetDto.ImportFromClipboardCode(code, studioC, ssgiC, grC, colorC, new Vector3(0f, 1f, 0f), Vector3.UnitZ,
+            onApplyViewfinder: (en, _) => vfEnabledC = en,
+            onApplyStickers: (_, s) => stC = s);
         Assert(codeOk, "ImportFromClipboardCode should succeed");
         AssertClose(colorC.Current.Contrast, 0.42, 1e-4, "Imported Clipboard Color Contrast");
+        Assert(vfEnabledC && stC != null && stC.Layers.Count == 1, "Imported Clipboard Viewfinder/Stickers mismatch");
     }
     finally
     {
@@ -357,6 +382,305 @@ RunTest("SupportReportBuilder: Redacts Windows user profile & formats channels",
     Assert(report.Contains("3840x2160 (R10G10B10A2_UNORM)", StringComparison.Ordinal), "Missing swapchain info");
     Assert(report.Contains("Ch1 StudioLight", StringComparison.Ordinal), "Missing Ch1 row");
     Assert(report.Contains("Errors: 2 (last: OpenStatus:", StringComparison.Ordinal), "Missing IPC error detail");
+});
+
+// ----------------------------------------------------------------------------
+// 10. UserPresetStore (Subfolder Grouping, Move, Containment & Folder Colors)
+// ----------------------------------------------------------------------------
+RunTest("UserPresetStore: Create/Scan/Move/Delete groups & hex color roundtrip", () =>
+{
+    string tmpDir = Path.Combine(Path.GetTempPath(), $"LumiaGroupTest_{Guid.NewGuid():N}");
+    Directory.CreateDirectory(tmpDir);
+    try
+    {
+        Assert(UserPresetStore.TryCreateGroup(tmpDir, "Portraits", out string grpA, out _), "Create Portraits group");
+        Assert(grpA == "Portraits", $"Expected Portraits, got {grpA}");
+        Assert(UserPresetStore.TryCreateGroup(tmpDir, "Outdoor", out string grpB, out _), "Create Outdoor group");
+
+        Assert(UserPresetStore.TryResolveSavePath(tmpDir, null, "RootLook", "Fallback", out string rootPath, out string sg0, out string sn0), "Resolve root save");
+        Assert(string.IsNullOrEmpty(sg0) && sn0 == "RootLook", "Root group/name mismatch");
+        File.WriteAllText(rootPath, "{}");
+
+        Assert(UserPresetStore.TryResolveSavePath(tmpDir, "Portraits", "StudioA", "Fallback", out string grpPath, out string sg1, out string sn1), "Resolve grouped save");
+        Assert(sg1 == "Portraits" && sn1 == "StudioA", "Grouped save mismatch");
+        File.WriteAllText(grpPath, "{}");
+
+        var snap = UserPresetStore.Scan(tmpDir);
+        Assert(snap.Groups.Count == 2, $"Expected 2 groups (including empty Outdoor), got {snap.Groups.Count}");
+        Assert(snap.Entries.Count == 2, $"Expected 2 entries, got {snap.Entries.Count}");
+        Assert(snap.Entries.Any(e => e.RelativeKey == "RootLook" && e.Group == string.Empty), "Missing RootLook");
+        Assert(snap.Entries.Any(e => e.RelativeKey == "Portraits/StudioA" && e.Group == "Portraits"), "Missing Portraits/StudioA");
+
+        // Move root preset into Outdoor
+        Assert(UserPresetStore.TryMoveToGroup(tmpDir, rootPath, "Outdoor", out string movedPath, out _), "Move to Outdoor");
+        Assert(UserPresetStore.GetRelativeKey(tmpDir, movedPath) == "Outdoor/RootLook", "RelativeKey after move");
+
+        // Move back to Ungrouped
+        Assert(UserPresetStore.TryMoveToGroup(tmpDir, movedPath, null, out string backPath, out _), "Move back to Ungrouped");
+        Assert(UserPresetStore.GetRelativeKey(tmpDir, backPath) == "RootLook", "RelativeKey after return");
+
+        // Outdoor is now empty -> delete should succeed; Portraits has StudioA -> delete must refuse
+        Assert(UserPresetStore.TryDeleteEmptyGroup(tmpDir, "Outdoor", out _), "Delete empty Outdoor should succeed");
+        Assert(!UserPresetStore.TryDeleteEmptyGroup(tmpDir, "Portraits", out _), "Delete non-empty Portraits must fail");
+
+        // Hex color roundtrip
+        var sample = new Vector3(0.98f, 0.66f, 0.82f);
+        string hex = UserPresetStore.FormatHexColor(sample);
+        Assert(UserPresetStore.TryParseHexColor(hex, out var parsed), $"Hex parse failed for {hex}");
+        AssertClose(parsed.X, sample.X, 0.01, "Hex R");
+        AssertClose(parsed.Y, sample.Y, 0.01, "Hex G");
+        AssertClose(parsed.Z, sample.Z, 0.01, "Hex B");
+    }
+    finally
+    {
+        try { Directory.Delete(tmpDir, recursive: true); } catch { }
+    }
+});
+
+// ----------------------------------------------------------------------------
+// 11. StarterLooks Catalog (Seasonal Presets + Valid CameraIds)
+// ----------------------------------------------------------------------------
+RunTest("StarterLooks: 35 Color Grade Looks (incl. 4 Seasons x 5) & valid CameraIds", () =>
+{
+    var camCat = new CameraCatalog();
+    Assert(StarterLooks.ColorGradeCount == 35, $"Expected 35 Color Grade Looks, got {StarterLooks.ColorGradeCount}");
+    foreach (string season in new[] { "Spring", "Summer", "Autumn", "Winter" })
+    {
+        int count = StarterLooks.All.Count(r => string.Equals(r.Brand, season, StringComparison.OrdinalIgnoreCase));
+        Assert(count == 5, $"Expected 5 presets for {season}, got {count}");
+    }
+    var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    foreach (var recipe in StarterLooks.All)
+    {
+        string key = $"[{recipe.Brand}] {recipe.Name}";
+        Assert(seenKeys.Add(key), $"Duplicate StarterLook key: {key}");
+        var cam = camCat.GetById(recipe.CameraId);
+        Assert(string.Equals(cam.Id, recipe.CameraId, StringComparison.OrdinalIgnoreCase),
+            $"StarterLook '{key}' references unknown CameraId '{recipe.CameraId}'");
+    }
+});
+
+// ----------------------------------------------------------------------------
+// 12. StageDepth IPC v2 (Optical Bokeh & Edge Light Wrap) + Preset Roundtrip
+// ----------------------------------------------------------------------------
+RunTest("IPC & Preset: StageDepthBridgeIpc v2 Bokeh/Wrap publish + DTO roundtrip", () =>
+{
+    using var ipc = new StageDepthBridgeIpc();
+    Assert(ipc.IsReady, "StageDepthBridgeIpc should initialize MMF cleanly.");
+
+    var s = new StageDepthState(string.Empty, string.Empty)
+    {
+        Enabled = true,
+        BlurRadius = 6.5f,
+        BokehHighlight = 0.72f,
+        LightWrapStrength = 0.54f,
+        LightWrapRadius = 0.60f,
+        ShowLightWrapPreview = true,
+    };
+
+    ipc.Publish(active: true, s, effectiveRotRad: 0f, requestEnableSeq: 7u);
+
+    using (var mmf = MemoryMappedFile.OpenExisting(StageDepthBridgeIpc.IpcName, MemoryMappedFileRights.Read))
+    using (var view = mmf.CreateViewAccessor(0, BridgeAbiContract.HSDBridgeDataV1Size, MemoryMappedFileAccess.Read))
+    {
+        view.Read(0, out HSDBridgeDataV1 snap);
+        Assert(snap.Magic == StageDepthBridgeIpc.IpcMagic, "StageDepth Magic mismatch");
+        Assert(snap.Version == StageDepthBridgeIpc.IpcVersion, "StageDepth Version mismatch");
+        Assert((snap.Sequence & 1u) == 0u && snap.Sequence >= 2u, $"Expected even sequence >= 2, got {snap.Sequence}");
+        unsafe
+        {
+            AssertClose(snap.Color1[1], 6.5, 1e-4, "BlurRadius");
+            AssertClose(snap.Wrap0[0], 0.54, 1e-4, "LightWrapStrength");
+            AssertClose(snap.Wrap0[1], 0.60, 1e-4, "LightWrapRadius");
+            AssertClose(snap.Wrap0[2], 0.72, 1e-4, "BokehHighlight");
+            AssertClose(snap.Wrap0[3], 1.00, 1e-4, "ShowLightWrapPreview");
+        }
+    }
+
+    var dto = StageDepthPresetDto.FromState(s);
+    var restored = new StageDepthState(string.Empty, string.Empty);
+    dto.ApplyTo(restored);
+    AssertClose(restored.BlurRadius, 6.5, 1e-4, "DTO BlurRadius");
+    AssertClose(restored.BokehHighlight, 0.72, 1e-4, "DTO BokehHighlight");
+    AssertClose(restored.LightWrapStrength, 0.54, 1e-4, "DTO LightWrapStrength");
+    AssertClose(restored.LightWrapRadius, 0.60, 1e-4, "DTO LightWrapRadius");
+});
+
+// ----------------------------------------------------------------------------
+// 13. GodRays Mist IPC v2 + Color Optical Finish (Pro-Mist / Streak) IPC v5
+// ----------------------------------------------------------------------------
+RunTest("IPC & Preset: GodRays Mist v2 + Color Optical Finish v5 seqlock & JSON roundtrip", () =>
+{
+    using var grIpc = new GodRaysBridgeIpc();
+    Assert(grIpc.IsReady, "GodRaysBridgeIpc should initialize MMF cleanly.");
+    var gr = new GodRaysState { Enabled = true };
+    gr.Settings.MistDensity = 0.58f;
+    gr.Settings.MistStartMeters = 6.5f;
+    gr.Settings.MistRangeMeters = 42.0f;
+    gr.Settings.MistHeightFade = 0.45f;
+    gr.Settings.MistSkyProtect = 0.60f;
+    gr.Settings.MistSunScatter = 0.72f;
+    gr.Settings.MistTint = new Vector3(0.92f, 0.80f, 0.64f);
+
+    grIpc.Publish(gr, active: true, directionalMode: true, new Vector2(0.5f, -0.5f), effectiveIntensity: 0f, enableReqSeq: 1u);
+    using (var mmf = MemoryMappedFile.OpenExisting(GodRaysBridgeIpc.IpcName, MemoryMappedFileRights.Read))
+    using (var view = mmf.CreateViewAccessor(0, BridgeAbiContract.HGRBridgeDataV1Size, MemoryMappedFileAccess.Read))
+    {
+        view.Read(0, out HGRBridgeDataV1 snap);
+        Assert(snap.Magic == GodRaysBridgeIpc.IpcMagic, "GodRays Magic mismatch");
+        Assert(snap.Version == GodRaysBridgeIpc.IpcVersion, "GodRays Version mismatch");
+        unsafe
+        {
+            AssertClose(snap.Mist0[0], 0.58, 1e-4, "MistDensity");
+            AssertClose(snap.Mist0[1], 6.50, 1e-4, "MistStartMeters");
+            AssertClose(snap.Mist0[2], 42.0, 1e-4, "MistRangeMeters");
+            AssertClose(snap.Mist1[3], 0.60, 1e-4, "MistSkyProtect");
+            Assert(snap.FlagsInt[3] == 720, $"SunScatter expected 720, got {snap.FlagsInt[3]}");
+        }
+    }
+
+    var cs = new ColorState();
+    cs.Current.ProMistStrength = 0.42f;
+    cs.Current.ProMistSpread = 1.25f;
+    cs.Current.StreakStrength = 0.68f;
+    cs.Current.StreakLength = 1.40f;
+    cs.Current.StreakThreshold = 0.74f;
+    cs.Current.StreakTint = new Vector3(1.00f, 0.76f, 0.42f);
+    cs.Current.LeakStyle = 3;
+    cs.Current.LeakIntensity = 0.52f;
+    cs.Current.LeakAngle = 137.5f;
+    cs.Current.LeakSpread = 0.64f;
+
+    using var colIpc = new ColorBridgeIpc();
+    Assert(colIpc.IsReady, "ColorBridgeIpc should initialize MMF cleanly.");
+    colIpc.Publish(cs, active: true, requestEnableSeq: 0u);
+    using (var mmf = MemoryMappedFile.OpenExisting(ColorBridgeIpc.IpcMapName, MemoryMappedFileRights.Read))
+    using (var view = mmf.CreateViewAccessor(0, BridgeAbiContract.HCBridgeDataV1Size, MemoryMappedFileAccess.Read))
+    {
+        view.Read(0, out HCBridgeDataV1 cSnap);
+        Assert(cSnap.Magic == ColorBridgeIpc.IpcMagic, "Color Magic mismatch");
+        Assert(cSnap.Version == ColorBridgeIpc.IpcVersion, "Color Version mismatch");
+        unsafe
+        {
+            AssertClose(cSnap.Leak0[0], 0.52,  1e-4, "LeakIntensity");
+            AssertClose(cSnap.Leak0[1], 3.00,  1e-4, "LeakStyle");
+            AssertClose(cSnap.Leak0[2], 137.5, 1e-4, "LeakAngle");
+            AssertClose(cSnap.Leak0[3], 0.64,  1e-4, "LeakSpread");
+        }
+    }
+
+    var cloned = cs.Current.DeepClone();
+    AssertClose(cloned.ProMistStrength, 0.42, 1e-4, "Clone ProMistStrength");
+    AssertClose(cloned.ProMistSpread, 1.25, 1e-4, "Clone ProMistSpread");
+    AssertClose(cloned.StreakStrength, 0.68, 1e-4, "Clone StreakStrength");
+    AssertClose(cloned.StreakLength, 1.40, 1e-4, "Clone StreakLength");
+    AssertClose(cloned.StreakThreshold, 0.74, 1e-4, "Clone StreakThreshold");
+    AssertClose(cloned.StreakTint.X, 1.00, 1e-4, "Clone StreakTint.X");
+    Assert(cloned.LeakStyle == 3, "Clone LeakStyle");
+    AssertClose(cloned.LeakIntensity, 0.52, 1e-4, "Clone LeakIntensity");
+    AssertClose(cloned.LeakAngle, 137.5, 1e-4, "Clone LeakAngle");
+    AssertClose(cloned.LeakSpread, 0.64, 1e-4, "Clone LeakSpread");
+});
+
+// ----------------------------------------------------------------------------
+// 14. Optics DoF Swirly Vintage Bokeh (Zero-ABI-Break Bit Packing + Roundtrip)
+// ----------------------------------------------------------------------------
+RunTest("IPC & Preset: OpticsBridgeIpc Swirly Bokeh bit-packing & JSON roundtrip", () =>
+{
+    using var optIpc = new OpticsBridgeIpc();
+    Assert(optIpc.IsReady, "OpticsBridgeIpc should initialize MMF cleanly.");
+
+    var opt = new OpticsDofSettings
+    {
+        SwirlStrength = 0.85f,
+        SwirlSafeZone = 0.25f,
+        CatEye = 0.60f,
+        EdgeBright = 0.40f,
+    };
+
+    optIpc.Publish(opt, active: true, effectiveFocalMm: 58f, new Vector2(0.5f, 0.45f), debugMode: 0, requestEnableSeq: 0u, stackMode: 1u, stackEpoch: 1234u);
+
+    using (var mmf = MemoryMappedFile.OpenExisting(OpticsBridgeIpc.IpcMapName, MemoryMappedFileRights.Read))
+    using (var view = mmf.CreateViewAccessor(0, BridgeAbiContract.HOBridgeDataV1Size, MemoryMappedFileAccess.Read))
+    {
+        view.Read(0, out HOBridgeDataV1 snap);
+        Assert(snap.Magic == OpticsBridgeIpc.IpcMagic, "Optics Magic mismatch");
+        Assert(snap.Version == OpticsBridgeIpc.IpcVersion, "Optics Version mismatch");
+        unsafe
+        {
+            int raw = snap.BokehInt[3];
+            Assert(raw >= 0, $"BokehInt[3] bit 31 must stay 0 for FXC safety, got {raw}");
+            uint u = (uint)raw;
+            Assert((u & 3u) == 1u, "StackMode unpack mismatch");
+            Assert(((u >> 4) & 0x3FFFu) == 1234u, "StackEpoch unpack mismatch");
+            Assert(((u >> 18) & 0x7Fu) == 85u, "SwirlStrength unpack mismatch");
+            Assert(((u >> 25) & 0x3Fu) == 15u, "SwirlSafeZone unpack mismatch");
+        }
+    }
+
+    var cs = new ColorState();
+    cs.Current.Optics.SwirlStrength = 0.95f;
+    cs.Current.Optics.SwirlSafeZone = 0.22f;
+    var cloned = cs.Current.DeepClone();
+    AssertClose(cloned.Optics.SwirlStrength, 0.95, 1e-4, "Clone SwirlStrength");
+    AssertClose(cloned.Optics.SwirlSafeZone, 0.22, 1e-4, "Clone SwirlSafeZone");
+});
+
+// ----------------------------------------------------------------------------
+// 15. Social Live Viewfinder Preset (Instagram/TikTok Live + Avatar + 10 Chats)
+// ----------------------------------------------------------------------------
+RunTest("Preset: ViewfinderPresetDto Social Live Broadcast (IG/TikTok + Avatar + Chat) sanitize", () =>
+{
+    var dto = new ViewfinderPresetDto
+    {
+        Style = 9, // Twitch
+        CaptureMode = 1, // Creator PoV
+        CustomCameraLabel = "heles_chan",
+        LiveViewers = "2.8K",
+        LiveLikes = "15.2K",
+        LiveAvatarFile = @"..\..\evil\heles_avatar.png",
+        LiveMaxComments = 12, // should clamp to 10
+        LiveComments = Enumerable.Range(1, 12).Select(i => new LiveChatEntry { Username = $"u{i}", Message = $"msg{i}" }).ToList(),
+    };
+
+    var clean = dto.CloneSanitized();
+    Assert(clean.Style == 9, $"Expected style 9, got {clean.Style}");
+    Assert(clean.CaptureMode == 1, $"Expected Creator PoV (1), got {clean.CaptureMode}");
+    Assert(clean.LiveAvatarFile == "heles_avatar.png", $"Avatar path traversal not stripped: {clean.LiveAvatarFile}");
+    Assert(clean.LiveMaxComments == 10, $"Expected LiveMaxComments clamped to 10, got {clean.LiveMaxComments}");
+    Assert(clean.LiveComments != null && clean.LiveComments.Count == 10, "Expected LiveComments capped at 10");
+    Assert(ViewfinderRenderer.StyleNames.Length == 12, $"Expected 12 Overlay styles, got {ViewfinderRenderer.StyleNames.Length}");
+
+    var feedDto = new ViewfinderPresetDto
+    {
+        Style = 11, // TikTok FYP
+        SocialCaption = new string('A', 200),
+        SocialAudio = new string('B', 120),
+        SocialComments = " 1,747 ",
+        SocialBookmarks = " 90.1K ",
+        SocialShares = " 85.8K ",
+    };
+    var cleanFeed = feedDto.CloneSanitized();
+    Assert(cleanFeed.Style == 11, $"Expected style 11 (TikTok FYP), got {cleanFeed.Style}");
+    Assert(cleanFeed.SocialCaption.Length == 160, $"Expected caption capped at 160, got {cleanFeed.SocialCaption.Length}");
+    Assert(cleanFeed.SocialAudio.Length == 80, $"Expected audio capped at 80, got {cleanFeed.SocialAudio.Length}");
+    Assert(cleanFeed.SocialComments == "1,747" && cleanFeed.SocialBookmarks == "90.1K" && cleanFeed.SocialShares == "85.8K", "Expected trimmed social feed counters");
+});
+
+// ----------------------------------------------------------------------------
+// 16. Sphere Light (Type 10 — 3D Neon Orb) Spawn & Omnidirectional Properties
+// ----------------------------------------------------------------------------
+RunTest("StudioState: Type 10 Sphere Light (3D Neon Orb) spawn defaults & omnidirectional rotation", () =>
+{
+    var studio = new StudioState();
+    bool ok = studio.SpawnLight(10, new Vector3(0f, 1.2f, 0f), Vector3.UnitZ);
+    Assert(ok && studio.Lights.Count == 1, "Expected Type 10 Sphere Light to spawn");
+    var orb = studio.Lights[0];
+    Assert(orb.Type == 10, $"Expected Type 10, got {orb.Type}");
+    Assert(orb.VisibleGlow >= 0.95f, $"Expected VisibleGlow >= 0.95 by default, got {orb.VisibleGlow}");
+    AssertClose(orb.Size, 0.22, 1e-3, "Default Sphere Neon radius");
+    Assert(!StudioState.HasDirectionalOrientation(orb), "Sphere Light must be omnidirectional");
+    Assert(StudioState.ComputeLightWorldRotation(orb) == Quaternion.Identity, "Sphere Light rotation must stay Identity");
 });
 
 Console.WriteLine();

@@ -116,7 +116,8 @@ public static class StarterLooks
 {
     public static readonly string[] ColorGradeBrandOrder =
     [
-        "Dreamy", "Natural", "Gothic"
+        "Dreamy", "Natural", "Gothic",
+        "Spring", "Summer", "Autumn", "Winter"
     ];
 
     public static readonly string[] CameraBrandOrder =
@@ -127,6 +128,7 @@ public static class StarterLooks
     public static readonly string[] BrandOrder =
     [
         "Dreamy", "Natural", "Gothic",
+        "Spring", "Summer", "Autumn", "Winter",
         "Hasselblad", "Leica", "Sony", "Fujifilm", "Canon", "Nikon", "Kodak"
     ];
 
@@ -358,6 +360,333 @@ public static class StarterLooks
             RedRgb = new(0.02f, 0.00f, 0.02f), GreenRgb = new(-0.03f, -0.02f, -0.01f), BlueRgb = new(0.09f, 0.02f, 0.02f),
             UserHsl = [new(0.00f, -0.06f, 0.00f), new(-0.04f, -0.28f, -0.04f), new(0.06f, -0.45f, -0.08f), new(0.02f, -0.24f, -0.04f), new(0.04f, 0.04f, -0.04f), new(-0.02f, 0.16f, -0.02f)],
             TonemapMode = 1, TonemapBlend = 0.40f, SoftLightOpacity = 0.12f,
+        },
+
+        // ====================================================================
+        //  SPRING (5) — Sakura Blossoms, Fresh Botanicals & Pastel Morning Light
+        // ====================================================================
+        new()
+        {
+            CameraId = "kodak_portra_400", Brand = "Spring",
+            Name = "Sakura Breeze",
+            Description = "Soft pink-cream sakura atmosphere with airy highlights, delicate blush skin tones, and gentle pastel spring haze.",
+            ProfileStrengthOverride = 0.74f,
+            Temp = 0.03f, Tint = 0.08f, Exposure = 0.07f, Contrast = -0.04f,
+            Highlights = -0.12f, Shadows = 0.14f, Whites = 0.04f, Blacks = 0.04f, Clarity = 0.06f,
+            Vibrance = 0.09f, Saturation = -0.05f,
+            WheelsStrength = 0.28f,
+            Lift = new(0.51f, 0.49f, 0.52f), Gamma = new(0.52f, 0.50f, 0.51f), Gain = new(0.55f, 0.50f, 0.52f),
+            CurveContrast = 0.07f, CurveGamma = 0.05f, CurveBlackFade = 0.11f, CurveWhiteRoll = -0.10f,
+            RedRgb = new(0.01f, 0.02f, 0.04f), BlueRgb = new(0.03f, 0.00f, 0.01f),
+            UserHsl = [new(0.02f, 0.04f, 0.03f), new(-0.03f, -0.08f, 0.02f), new(0.05f, -0.06f, 0.03f), new(0.02f, 0.00f, 0.02f), new(0.02f, 0.04f, 0.02f), new(-0.03f, 0.18f, 0.06f)],
+            TonemapMode = 4, TonemapBlend = 0.34f,
+        },
+        new()
+        {
+            CameraId = "fujifilm_provia", Brand = "Spring",
+            Name = "Dewdrop Meadow",
+            Description = "Crisp spring morning greens, clean daylight whites, fresh botanical vibrance, and natural outdoor clarity.",
+            ProfileStrengthOverride = 0.78f,
+            Temp = -0.01f, Tint = 0.02f, Exposure = 0.05f, Contrast = 0.02f,
+            Highlights = -0.08f, Shadows = 0.10f, Whites = 0.03f, Clarity = 0.18f,
+            Vibrance = 0.14f, Saturation = 0.02f,
+            WheelsStrength = 0.22f,
+            Lift = new(0.49f, 0.51f, 0.51f), Gamma = new(0.50f, 0.51f, 0.50f), Gain = new(0.51f, 0.52f, 0.49f),
+            CurveContrast = 0.12f, CurveGamma = 0.03f, CurveBlackFade = 0.02f, CurveWhiteRoll = -0.06f,
+            UserHsl = [new(0.00f, 0.02f, 0.01f), new(-0.04f, 0.08f, 0.03f), new(0.03f, 0.16f, 0.02f), new(0.02f, 0.08f, 0.02f), new(-0.02f, 0.06f, 0.00f), new(0.00f, 0.04f, 0.02f)],
+            TonemapMode = 3, TonemapBlend = 0.22f,
+        },
+        new()
+        {
+            CameraId = "leica_eternal_soft", Brand = "Spring",
+            Name = "Wisteria Pastel",
+            Description = "Romantic lilac-violet floral tones with soft milk-glass shadows, pearlescent highlights, and delicate sunlit petals.",
+            ProfileStrengthOverride = 0.74f,
+            Temp = -0.04f, Tint = 0.10f, Exposure = 0.06f, Contrast = -0.04f,
+            Highlights = -0.13f, Shadows = 0.14f, Blacks = 0.05f, Clarity = 0.06f,
+            Vibrance = 0.09f, Saturation = -0.06f,
+            WheelsStrength = 0.30f,
+            Lift = new(0.51f, 0.49f, 0.54f), Gamma = new(0.51f, 0.49f, 0.52f), Gain = new(0.53f, 0.51f, 0.54f),
+            CurveContrast = 0.07f, CurveGamma = 0.04f, CurveBlackFade = 0.12f, CurveWhiteRoll = -0.10f,
+            RedRgb = new(0.01f, 0.01f, 0.02f), BlueRgb = new(0.05f, 0.02f, 0.03f),
+            UserHsl = [new(0.01f, -0.02f, 0.02f), new(-0.04f, -0.10f, 0.02f), new(0.05f, -0.10f, 0.02f), new(0.03f, -0.04f, 0.03f), new(0.05f, 0.10f, 0.03f), new(-0.02f, 0.20f, 0.05f)],
+            TonemapMode = 4, TonemapBlend = 0.34f,
+        },
+        new()
+        {
+            CameraId = "canon_eos_portrait", Brand = "Spring",
+            Name = "Apricot Picnic",
+            Description = "Warm honey-apricot spring afternoon glow with cheerful foliage, flattering skin warmth, and silky film roll-off.",
+            ProfileStrengthOverride = 0.76f,
+            Temp = 0.08f, Tint = 0.03f, Exposure = 0.06f, Contrast = -0.01f,
+            Highlights = -0.11f, Shadows = 0.12f, Whites = 0.03f, Blacks = 0.03f, Clarity = 0.10f,
+            Vibrance = 0.12f, Saturation = -0.01f,
+            WheelsStrength = 0.26f,
+            Lift = new(0.51f, 0.50f, 0.49f), Gamma = new(0.52f, 0.51f, 0.48f), Gain = new(0.55f, 0.52f, 0.47f),
+            CurveContrast = 0.10f, CurveGamma = 0.04f, CurveBlackFade = 0.06f, CurveWhiteRoll = -0.08f,
+            RedRgb = new(0.01f, 0.03f, 0.05f), BlueRgb = new(0.01f, -0.02f, -0.05f),
+            UserHsl = [new(0.02f, 0.06f, 0.02f), new(-0.03f, 0.12f, 0.03f), new(-0.04f, 0.06f, 0.02f), new(0.00f, 0.02f, 0.00f), new(-0.02f, 0.00f, 0.00f), new(0.02f, 0.06f, 0.02f)],
+            TonemapMode = 4, TonemapBlend = 0.26f,
+        },
+        new()
+        {
+            CameraId = "fujifilm_eterna", Brand = "Spring",
+            Name = "Spring Rain",
+            Description = "Overcast petrichor mood with cool misty blues, hydrated emerald leaves, and gentle watercolor matte contrast.",
+            ProfileStrengthOverride = 0.78f,
+            Temp = -0.07f, Tint = 0.01f, Exposure = 0.02f, Contrast = -0.02f,
+            Highlights = -0.10f, Shadows = 0.10f, Blacks = 0.04f, Clarity = 0.12f,
+            Vibrance = 0.08f, Saturation = -0.08f,
+            WheelsStrength = 0.28f,
+            Lift = new(0.48f, 0.51f, 0.54f), Gamma = new(0.49f, 0.51f, 0.52f), Gain = new(0.50f, 0.52f, 0.53f),
+            CurveContrast = 0.10f, CurveGamma = 0.02f, CurveBlackFade = 0.08f, CurveWhiteRoll = -0.08f,
+            RedRgb = new(-0.02f, 0.00f, 0.00f), BlueRgb = new(0.05f, 0.02f, 0.02f),
+            UserHsl = [new(0.00f, -0.02f, 0.01f), new(-0.03f, -0.10f, 0.00f), new(0.06f, 0.14f, -0.03f), new(0.03f, 0.12f, 0.01f), new(-0.02f, 0.08f, -0.02f), new(0.00f, -0.06f, 0.00f)],
+            TonemapMode = 4, TonemapBlend = 0.30f,
+        },
+
+        // ====================================================================
+        //  SUMMER (5) — Tropical Coast, Vivid Sunshine & Festival Nights
+        // ====================================================================
+        new()
+        {
+            CameraId = "nikon_vivid_landscape", Brand = "Summer",
+            Name = "Turquoise Coast",
+            Description = "Bright tropical beach look with sparkling aqua-cyan waters, warm sun-kissed skin, and crisp daylight punch.",
+            ProfileStrengthOverride = 0.76f,
+            Temp = 0.04f, Tint = -0.02f, Exposure = 0.06f, Contrast = 0.04f,
+            Highlights = -0.10f, Shadows = 0.10f, Whites = 0.05f, Clarity = 0.20f,
+            Vibrance = 0.18f, Saturation = 0.03f,
+            WheelsStrength = 0.26f,
+            Lift = new(0.48f, 0.51f, 0.53f), Gamma = new(0.51f, 0.51f, 0.50f), Gain = new(0.54f, 0.52f, 0.48f),
+            CurveContrast = 0.14f, CurveGamma = 0.03f, CurveBlackFade = 0.02f, CurveWhiteRoll = -0.06f,
+            UserHsl = [new(0.01f, 0.06f, 0.01f), new(-0.02f, 0.10f, 0.02f), new(0.06f, 0.06f, 0.00f), new(-0.04f, 0.26f, 0.04f), new(-0.06f, 0.18f, 0.02f), new(0.00f, 0.02f, 0.00f)],
+            TonemapMode = 1, TonemapBlend = 0.24f,
+        },
+        new()
+        {
+            CameraId = "leica_q3_vivid", Brand = "Summer",
+            Name = "Midsummer Sunburst",
+            Description = "High-energy clear summer sky with rich sunlit greens, luminous highlights, and vibrant editorial clarity.",
+            ProfileStrengthOverride = 0.78f,
+            Temp = 0.05f, Tint = 0.00f, Exposure = 0.06f, Contrast = 0.06f,
+            Highlights = -0.10f, Shadows = 0.08f, Whites = 0.06f, Clarity = 0.24f,
+            Vibrance = 0.16f, Saturation = 0.04f,
+            WheelsStrength = 0.24f,
+            Lift = new(0.49f, 0.50f, 0.52f), Gamma = new(0.51f, 0.51f, 0.49f), Gain = new(0.54f, 0.52f, 0.48f),
+            CurveContrast = 0.16f, CurveGamma = 0.02f, CurveBlackFade = 0.01f, CurveWhiteRoll = -0.05f,
+            UserHsl = [new(0.00f, 0.06f, 0.01f), new(-0.02f, 0.12f, 0.03f), new(0.02f, 0.14f, 0.00f), new(-0.02f, 0.14f, 0.02f), new(-0.02f, 0.14f, -0.02f), new(0.00f, 0.06f, 0.00f)],
+            TonemapMode = 1, TonemapBlend = 0.26f,
+        },
+        new()
+        {
+            CameraId = "fujifilm_classic_neg", Brand = "Summer",
+            Name = "Citrus Soda",
+            Description = "Playful retro-summer palette with zesty golden-yellows, fresh teal skies, and punchy filmic contrast.",
+            ProfileStrengthOverride = 0.74f,
+            Temp = 0.06f, Tint = -0.02f, Exposure = 0.05f, Contrast = 0.05f,
+            Highlights = -0.12f, Shadows = 0.10f, Whites = 0.04f, Blacks = 0.03f, Clarity = 0.16f,
+            Vibrance = 0.15f, Saturation = 0.02f,
+            WheelsStrength = 0.30f,
+            Lift = new(0.48f, 0.52f, 0.53f), Gamma = new(0.51f, 0.51f, 0.49f), Gain = new(0.55f, 0.53f, 0.46f),
+            CurveContrast = 0.16f, CurveGamma = 0.03f, CurveBlackFade = 0.06f, CurveWhiteRoll = -0.08f,
+            RedRgb = new(-0.01f, 0.02f, 0.04f), BlueRgb = new(0.04f, -0.01f, -0.05f),
+            UserHsl = [new(0.02f, 0.08f, 0.02f), new(-0.03f, 0.22f, 0.04f), new(0.06f, 0.04f, -0.02f), new(-0.04f, 0.20f, 0.02f), new(-0.06f, 0.10f, 0.00f), new(0.02f, 0.06f, 0.02f)],
+            TonemapMode = 1, TonemapBlend = 0.28f,
+        },
+        new()
+        {
+            CameraId = "kodak_gold_200", Brand = "Summer",
+            Name = "Mango Sunset",
+            Description = "Lush late-summer sunset drenched in mango-coral warmth, glowing amber rims, and golden sunlit shadows.",
+            ProfileStrengthOverride = 0.80f,
+            Temp = 0.15f, Tint = 0.04f, Exposure = 0.04f, Contrast = 0.04f,
+            Highlights = -0.14f, Shadows = 0.10f, Whites = 0.03f, Blacks = 0.02f, Clarity = 0.14f,
+            Vibrance = 0.14f, Saturation = 0.02f,
+            WheelsStrength = 0.34f,
+            Lift = new(0.51f, 0.49f, 0.48f), Gamma = new(0.53f, 0.50f, 0.46f), Gain = new(0.58f, 0.52f, 0.43f),
+            CurveContrast = 0.15f, CurveGamma = 0.02f, CurveBlackFade = 0.05f, CurveWhiteRoll = -0.09f,
+            RedRgb = new(0.02f, 0.05f, 0.08f), BlueRgb = new(0.01f, -0.04f, -0.09f),
+            UserHsl = [new(0.03f, 0.14f, 0.01f), new(-0.04f, 0.20f, 0.02f), new(-0.06f, -0.10f, -0.02f), new(-0.02f, 0.04f, 0.00f), new(0.02f, 0.04f, -0.04f), new(-0.04f, 0.12f, 0.01f)],
+            TonemapMode = 1, TonemapBlend = 0.32f,
+        },
+        new()
+        {
+            CameraId = "kodak_cinestill_800t", Brand = "Summer",
+            Name = "Matsuri Night",
+            Description = "Warm festival lantern amber balanced against deep indigo summer-night skies for vibrant nocturnal GPose.",
+            ProfileStrengthOverride = 0.78f,
+            Temp = -0.05f, Tint = 0.03f, Exposure = -0.02f, Contrast = 0.07f,
+            Highlights = -0.12f, Shadows = 0.06f, Whites = 0.05f, Blacks = -0.04f, Clarity = 0.22f,
+            Vibrance = 0.16f, Saturation = 0.02f,
+            WheelsStrength = 0.36f,
+            Lift = new(0.47f, 0.49f, 0.56f), Gamma = new(0.50f, 0.50f, 0.52f), Gain = new(0.56f, 0.52f, 0.46f),
+            CurveContrast = 0.20f, CurveGamma = 0.00f, CurveBlackFade = 0.04f, CurveWhiteRoll = -0.07f,
+            RedRgb = new(-0.03f, 0.02f, 0.06f), BlueRgb = new(0.08f, 0.02f, -0.04f),
+            UserHsl = [new(0.02f, 0.16f, 0.02f), new(-0.04f, 0.18f, 0.04f), new(0.04f, -0.08f, -0.02f), new(0.02f, 0.12f, 0.02f), new(0.03f, 0.14f, -0.02f), new(-0.02f, 0.12f, 0.02f)],
+            TonemapMode = 1, TonemapBlend = 0.34f, SoftLightOpacity = 0.08f,
+        },
+
+        // ====================================================================
+        //  AUTUMN (5) — Maple Foliage, Cozy Coffee & Golden Harvest
+        // ====================================================================
+        new()
+        {
+            CameraId = "hasselblad_x2d_golden", Brand = "Autumn",
+            Name = "Crimson Maple",
+            Description = "Rich scarlet-and-amber autumn foliage with sculpted contrast and warm, true-to-life golden-hour skin fidelity.",
+            ProfileStrengthOverride = 0.78f,
+            Temp = 0.09f, Tint = 0.03f, Exposure = 0.02f, Contrast = 0.05f,
+            Highlights = -0.10f, Shadows = 0.05f, Whites = 0.03f, Blacks = -0.02f, Clarity = 0.20f,
+            Vibrance = 0.12f, Saturation = 0.00f,
+            WheelsStrength = 0.30f,
+            Lift = new(0.50f, 0.49f, 0.49f), Gamma = new(0.52f, 0.50f, 0.47f), Gain = new(0.56f, 0.51f, 0.45f),
+            CurveContrast = 0.16f, CurveGamma = 0.01f, CurveBlackFade = 0.03f, CurveWhiteRoll = -0.06f,
+            UserHsl = [new(-0.02f, 0.22f, -0.02f), new(-0.08f, 0.18f, -0.01f), new(-0.14f, -0.24f, -0.04f), new(0.00f, -0.14f, 0.00f), new(-0.02f, -0.08f, -0.02f), new(-0.04f, 0.04f, -0.02f)],
+            TonemapMode = 1, TonemapBlend = 0.30f,
+        },
+        new()
+        {
+            CameraId = "fujifilm_classic_chrome", Brand = "Autumn",
+            Name = "Cinnamon Latte",
+            Description = "Soft creamy brown-caramel aesthetic with lifted matte shadows, muted greens, and cozy indoor cafe warmth.",
+            ProfileStrengthOverride = 0.80f,
+            Temp = 0.10f, Tint = 0.02f, Exposure = 0.04f, Contrast = -0.03f,
+            Highlights = -0.14f, Shadows = 0.12f, Blacks = 0.06f, Clarity = 0.08f,
+            Vibrance = 0.02f, Saturation = -0.12f,
+            WheelsStrength = 0.32f,
+            Lift = new(0.52f, 0.50f, 0.48f), Gamma = new(0.52f, 0.50f, 0.47f), Gain = new(0.55f, 0.52f, 0.47f),
+            CurveContrast = 0.09f, CurveGamma = 0.03f, CurveBlackFade = 0.12f, CurveWhiteRoll = -0.10f,
+            RedRgb = new(0.02f, 0.03f, 0.05f), BlueRgb = new(0.00f, -0.03f, -0.06f),
+            UserHsl = [new(0.02f, 0.04f, 0.01f), new(-0.06f, 0.06f, -0.02f), new(-0.10f, -0.38f, -0.04f), new(0.00f, -0.26f, 0.00f), new(-0.02f, -0.22f, -0.02f), new(0.00f, -0.10f, 0.00f)],
+            TonemapMode = 4, TonemapBlend = 0.36f,
+        },
+        new()
+        {
+            CameraId = "leica_brass_vintage", Brand = "Autumn",
+            Name = "Amber Harvest",
+            Description = "Deep burnished copper and honeyed wheat fields under mellow late-autumn twilight with rich filmic depth.",
+            ProfileStrengthOverride = 0.78f,
+            Temp = 0.13f, Tint = 0.01f, Exposure = 0.00f, Contrast = 0.06f,
+            Highlights = -0.12f, Shadows = 0.02f, Blacks = -0.03f, Clarity = 0.18f,
+            Vibrance = 0.08f, Saturation = -0.06f,
+            WheelsStrength = 0.34f,
+            Lift = new(0.50f, 0.49f, 0.47f), Gamma = new(0.52f, 0.50f, 0.46f), Gain = new(0.57f, 0.52f, 0.44f),
+            CurveContrast = 0.18f, CurveGamma = -0.01f, CurveBlackFade = 0.05f, CurveWhiteRoll = -0.08f,
+            RedRgb = new(0.01f, 0.04f, 0.07f), BlueRgb = new(0.00f, -0.04f, -0.09f),
+            UserHsl = [new(0.02f, 0.10f, -0.01f), new(-0.06f, 0.18f, -0.01f), new(-0.12f, -0.32f, -0.05f), new(0.00f, -0.20f, -0.02f), new(-0.02f, -0.16f, -0.04f), new(0.00f, -0.08f, -0.02f)],
+            TonemapMode = 1, TonemapBlend = 0.34f, SoftLightOpacity = 0.08f,
+        },
+        new()
+        {
+            CameraId = "sony_creative_fl", Brand = "Autumn",
+            Name = "Misty Pine",
+            Description = "Cool overcast autumn forest with deep evergreen pines, muted russet accents, and atmospheric woodland fog.",
+            ProfileStrengthOverride = 0.80f,
+            Temp = -0.04f, Tint = -0.01f, Exposure = -0.03f, Contrast = 0.04f,
+            Highlights = -0.10f, Shadows = 0.04f, Blacks = 0.02f, Clarity = 0.20f,
+            Vibrance = 0.02f, Saturation = -0.14f,
+            WheelsStrength = 0.30f,
+            Lift = new(0.48f, 0.50f, 0.52f), Gamma = new(0.49f, 0.50f, 0.50f), Gain = new(0.52f, 0.51f, 0.49f),
+            CurveContrast = 0.16f, CurveGamma = -0.02f, CurveBlackFade = 0.07f, CurveWhiteRoll = -0.07f,
+            UserHsl = [new(-0.01f, 0.10f, -0.01f), new(-0.08f, 0.04f, -0.03f), new(0.04f, -0.12f, -0.06f), new(0.02f, -0.18f, -0.02f), new(-0.02f, -0.14f, -0.04f), new(0.00f, -0.16f, -0.02f)],
+            TonemapMode = 1, TonemapBlend = 0.32f,
+        },
+        new()
+        {
+            CameraId = "hasselblad_x2d_portrait", Brand = "Autumn",
+            Name = "Crisp Cider",
+            Description = "Clean medium-format autumn editorial grade with terracotta midtones, crisp clarity, and balanced cool shadows.",
+            ProfileStrengthOverride = 0.80f,
+            Temp = 0.06f, Tint = 0.01f, Exposure = 0.03f, Contrast = 0.04f,
+            Highlights = -0.08f, Shadows = 0.06f, Whites = 0.03f, Clarity = 0.22f,
+            Vibrance = 0.08f, Saturation = -0.04f,
+            WheelsStrength = 0.26f,
+            Lift = new(0.49f, 0.50f, 0.52f), Gamma = new(0.51f, 0.50f, 0.49f), Gain = new(0.54f, 0.51f, 0.47f),
+            CurveContrast = 0.15f, CurveGamma = 0.01f, CurveBlackFade = 0.03f, CurveWhiteRoll = -0.06f,
+            UserHsl = [new(0.01f, 0.10f, 0.00f), new(-0.06f, 0.10f, 0.00f), new(-0.10f, -0.26f, -0.03f), new(0.00f, -0.10f, 0.00f), new(-0.02f, -0.06f, -0.02f), new(0.00f, -0.04f, 0.00f)],
+            TonemapMode = 1, TonemapBlend = 0.26f,
+        },
+
+        // ====================================================================
+        //  WINTER (5) — Snowfall Daylight, Glacial Frost & Cozy Hearth
+        // ====================================================================
+        new()
+        {
+            CameraId = "nikon_expeed_neutral", Brand = "Winter",
+            Name = "Fresh Powder",
+            Description = "Bright, clean snow-day look with pure alabaster whites, crisp sky blue, and rosy-warm skin protection.",
+            ProfileStrengthOverride = 0.80f,
+            Temp = -0.06f, Tint = 0.02f, Exposure = 0.07f, Contrast = 0.02f,
+            Highlights = -0.10f, Shadows = 0.12f, Whites = 0.06f, Clarity = 0.18f,
+            Vibrance = 0.10f, Saturation = -0.04f,
+            WheelsStrength = 0.24f,
+            Lift = new(0.49f, 0.50f, 0.53f), Gamma = new(0.50f, 0.50f, 0.51f), Gain = new(0.51f, 0.52f, 0.53f),
+            CurveContrast = 0.12f, CurveGamma = 0.03f, CurveBlackFade = 0.02f, CurveWhiteRoll = -0.05f,
+            UserHsl = [new(0.01f, 0.08f, 0.02f), new(-0.02f, -0.10f, 0.02f), new(0.04f, -0.14f, 0.00f), new(0.02f, 0.10f, 0.03f), new(0.00f, 0.12f, 0.01f), new(0.00f, 0.02f, 0.02f)],
+            TonemapMode = 3, TonemapBlend = 0.24f,
+        },
+        new()
+        {
+            CameraId = "hasselblad_x2d_landscape", Brand = "Winter",
+            Name = "Glacier Frost",
+            Description = "Cool sapphire-cyan ice tones with sparkling frost highlights, deep arctic blues, and sculpted high-clarity contrast.",
+            ProfileStrengthOverride = 0.80f,
+            Temp = -0.13f, Tint = -0.01f, Exposure = 0.03f, Contrast = 0.06f,
+            Highlights = -0.08f, Shadows = 0.04f, Whites = 0.06f, Blacks = -0.03f, Clarity = 0.26f,
+            Vibrance = 0.08f, Saturation = -0.10f,
+            WheelsStrength = 0.34f,
+            Lift = new(0.47f, 0.50f, 0.56f), Gamma = new(0.48f, 0.50f, 0.53f), Gain = new(0.50f, 0.52f, 0.55f),
+            CurveContrast = 0.18f, CurveGamma = 0.00f, CurveBlackFade = 0.02f, CurveWhiteRoll = -0.05f,
+            RedRgb = new(-0.04f, -0.01f, 0.01f), BlueRgb = new(0.08f, 0.03f, 0.04f),
+            UserHsl = [new(0.00f, 0.02f, 0.01f), new(-0.04f, -0.22f, 0.00f), new(0.06f, -0.26f, -0.02f), new(0.00f, 0.20f, 0.03f), new(-0.02f, 0.18f, -0.02f), new(0.00f, -0.06f, 0.00f)],
+            TonemapMode = 1, TonemapBlend = 0.28f,
+        },
+        new()
+        {
+            CameraId = "sony_pp11_scinetone", Brand = "Winter",
+            Name = "Aurora Pine",
+            Description = "Deep arctic night sky infused with subtle emerald-teal aurora glow, cool silver moonlight, and luminous skin.",
+            ProfileStrengthOverride = 0.78f,
+            Temp = -0.11f, Tint = -0.04f, Exposure = -0.03f, Contrast = 0.06f,
+            Highlights = -0.10f, Shadows = 0.04f, Whites = 0.04f, Blacks = -0.05f, Clarity = 0.22f,
+            Vibrance = 0.10f, Saturation = -0.08f,
+            WheelsStrength = 0.34f,
+            Lift = new(0.46f, 0.51f, 0.55f), Gamma = new(0.48f, 0.51f, 0.52f), Gain = new(0.50f, 0.53f, 0.54f),
+            CurveContrast = 0.20f, CurveGamma = -0.01f, CurveBlackFade = 0.04f, CurveWhiteRoll = -0.06f,
+            RedRgb = new(-0.04f, -0.01f, 0.01f), GreenRgb = new(0.02f, 0.03f, 0.04f), BlueRgb = new(0.07f, 0.02f, 0.03f),
+            UserHsl = [new(0.00f, 0.02f, 0.02f), new(-0.02f, -0.16f, 0.00f), new(0.08f, 0.18f, 0.02f), new(-0.04f, 0.22f, 0.04f), new(-0.02f, 0.12f, -0.02f), new(0.02f, 0.08f, 0.00f)],
+            TonemapMode = 1, TonemapBlend = 0.34f, SoftLightOpacity = 0.08f,
+        },
+        new()
+        {
+            CameraId = "nikon_rich_tone_portrait", Brand = "Winter",
+            Name = "Hearthside Cocoa",
+            Description = "Cozy winter cabin split-tone: cool frosty shadows meeting warm amber-fireplace skin highlights and velvety depth.",
+            ProfileStrengthOverride = 0.78f,
+            Temp = 0.08f, Tint = 0.02f, Exposure = 0.01f, Contrast = 0.04f,
+            Highlights = -0.12f, Shadows = 0.06f, Blacks = -0.02f, Clarity = 0.16f,
+            Vibrance = 0.08f, Saturation = -0.05f,
+            WheelsStrength = 0.34f,
+            Lift = new(0.47f, 0.50f, 0.54f), Gamma = new(0.51f, 0.50f, 0.49f), Gain = new(0.57f, 0.52f, 0.45f),
+            CurveContrast = 0.16f, CurveGamma = 0.00f, CurveBlackFade = 0.05f, CurveWhiteRoll = -0.08f,
+            RedRgb = new(-0.02f, 0.03f, 0.07f), BlueRgb = new(0.06f, 0.00f, -0.07f),
+            TonemapMode = 1, TonemapBlend = 0.32f,
+        },
+        new()
+        {
+            CameraId = "leica_m11_standard", Brand = "Winter",
+            Name = "Coerthas Silver",
+            Description = "Atmospheric cinematic snowfall grade with muted slate-silver tones, soft matte roll-off, and poetic winter stillness.",
+            ProfileStrengthOverride = 0.80f,
+            Temp = -0.09f, Tint = 0.01f, Exposure = 0.02f, Contrast = 0.02f,
+            Highlights = -0.10f, Shadows = 0.08f, Whites = 0.04f, Blacks = 0.03f, Clarity = 0.16f,
+            Vibrance = -0.04f, Saturation = -0.22f,
+            WheelsStrength = 0.30f,
+            Lift = new(0.48f, 0.50f, 0.54f), Gamma = new(0.49f, 0.50f, 0.52f), Gain = new(0.51f, 0.51f, 0.53f),
+            CurveContrast = 0.14f, CurveGamma = 0.01f, CurveBlackFade = 0.08f, CurveWhiteRoll = -0.08f,
+            RedRgb = new(-0.02f, 0.00f, 0.01f), BlueRgb = new(0.06f, 0.02f, 0.02f),
+            TonemapMode = 4, TonemapBlend = 0.34f,
         },
         // ====================================================================
         //  HASSELBLAD (3)

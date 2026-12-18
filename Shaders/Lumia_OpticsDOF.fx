@@ -1,6 +1,6 @@
 // ============================================================================
-//  Lumia_OpticsDOF.fx  (v1.2.4)
-//  @version 1.0.0
+//  Lumia_OpticsDOF.fx  (v1.3.0)
+//  @version 1.1.0
 //  Pure Plugin-Driven Physically-Based Camera Optics & Depth of Field Renderer
 //  for FFXIV — 100% Controlled by LumiaColor Dalamud Plugin (/hcolor)
 //  via LumiaStudioBridge.addon64 v1.4.0+ (Channel 3: LumiaOpticsIPC_v1)
@@ -154,8 +154,10 @@ namespace LumiaOpticsDOF
         MagFilter = LINEAR; MinFilter = LINEAR; MipFilter = POINT;
     };
 
-    uint GetStackMode()  { return uint(HDB_BokehInt.w) & 3u; }
-    uint GetStackEpoch() { return (uint(HDB_BokehInt.w) >> 4u) & 16777215u; }
+    uint  GetStackMode()     { return uint(HDB_BokehInt.w) & 3u; }
+    uint  GetStackEpoch()    { return (uint(HDB_BokehInt.w) >> 4u) & 16383u; }
+    float GetSwirlStrength() { return saturate(float((uint(HDB_BokehInt.w) >> 18u) & 127u) * 0.01); }
+    float GetSwirlSafeZone() { return saturate(float((uint(HDB_BokehInt.w) >> 25u) & 63u) * (1.0 / 60.0)); }
 
     // 4K/8K Hotsampling Resolution Scale (1.0 at 1080p, 2.0 at 4K, 4.0 at 8K)
     float GetResScale()      { return clamp(float(BUFFER_HEIGHT) / 1080.0, 0.5, 4.0); }
@@ -487,8 +489,19 @@ namespace LumiaOpticsDOF
         float  nearCov = (centerCoC <  0.0) ? 1.0 : 0.0;
 
         float2 fromCenterPx = (uv - 0.5) * float2(BUFFER_WIDTH, BUFFER_HEIGHT);
-        float2 dirR = fromCenterPx / max(length(fromCenterPx), 1e-4);
-        float  cat  = saturate(length((uv - 0.5) * 2.0) * 0.7071);
+        float  distCenterPx = length(fromCenterPx);
+        float2 dirR         = fromCenterPx / max(distCenterPx, 1e-4);
+        float2 dirT         = float2(-dirR.y, dirR.x);
+        float  cat          = saturate(length((uv - 0.5) * 2.0) * 0.7071);
+
+        // Swirly Vintage Bokeh (Helios 44-2 / Petzval tangential astigmatism & curved-arc vignetting)
+        float swirlStr      = GetSwirlStrength();
+        float swirlSafe     = GetSwirlSafeZone();
+        float halfMinDim    = max(0.5 * min(float(BUFFER_WIDTH), float(BUFFER_HEIGHT)), 1.0);
+        float radialIso     = distCenterPx / halfMinDim;
+        float swirlStart    = lerp(0.08, 0.78, swirlSafe);
+        float swirlAmt      = (swirlStr > 0.001) ? (smoothstep(swirlStart, swirlStart + 0.92, radialIso) * swirlStr) : 0.0;
+        float effEdgeBright = saturate(edgeBright + swirlAmt * 0.28);
 
         float noise      = useJitter ? (IGN(pos.xy) * TWO_PI) : 0.0;
         float seg        = (blades >= 3) ? (TWO_PI / (float)blades) : 0.0;
@@ -515,7 +528,21 @@ namespace LumiaOpticsDOF
             o.x /= anamorphic;
 
             float radComp = dot(o, dirR);
-            o = (o - dirR * radComp) + dirR * radComp * (1.0 - catEye * cat);
+            if (swirlAmt > 0.001)
+            {
+                float tanComp  = dot(o, dirT);
+                float radScale = max(1.0 - saturate(catEye * cat + swirlAmt * 0.68), 0.16);
+                float tanScale = 1.0 + swirlAmt * 0.85;
+                float sR = radComp * radScale;
+                float sT = tanComp * tanScale;
+                // Concentric arc bending: curves almond bokeh tips smoothly along the Petzval swirl ring
+                sR -= (sT * sT) * (swirlAmt * 0.22);
+                o = dirR * sR + dirT * sT;
+            }
+            else
+            {
+                o = (o - dirR * radComp) + dirR * radComp * (1.0 - catEye * cat);
+            }
 
             float2 suv = uv + (o * searchRadius) * ReShade::PixelSize;
 
@@ -525,7 +552,7 @@ namespace LumiaOpticsDOF
             float  sAbs = abs(sCoC);
 
             float distShape  = r * searchRadius;
-            float edge       = lerp(1.0, 0.25 + smoothstep(0.35, 1.0, r) * 1.75, edgeBright);
+            float edge       = lerp(1.0, 0.25 + smoothstep(0.35, 1.0, r) * 1.75, effEdgeBright);
             float sampleLuma = dot(sl, LUMA_W);
             float hl         = 1.0 + (hlBoost * smoothstep(hlThresh, 1.0, sampleLuma)) / (1.0 + sampleLuma * 0.25);
 
@@ -823,7 +850,7 @@ namespace LumiaOpticsDOF
 //  TECHNIQUE
 // ============================================================================
 technique Lumia_OpticsDOF <
-    ui_label = "Lumia Optics DOF v1.0.0 (Plugin-Driven + Portrait Auto-Blur + HDR Stack)";
+    ui_label = "Lumia Optics DOF v1.1.0 (Plugin-Driven + Swirly Vintage Bokeh + Portrait Auto-Blur + HDR Stack)";
     ui_tooltip = "100% Plugin-Driven Camera Optics Depth of Field, Portrait Auto-Blur (Subject Keep-Sharp) & GPose Stacked Optical Bokeh controlled via /lcolor (LumiaStudioBridge v1.0.0+). Features 4K/8K scaling, optical stack, Native Pre-Tonemap HDR Bokeh, and zero-cost passthrough outside GPose.";
 >
 {

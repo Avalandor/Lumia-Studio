@@ -1,6 +1,6 @@
 /*
-    Lumia_GodRays.fx (v1.2.1) - Screen-space God Ray / Light Shaft shader for ReShade / Lumia Studio
-    @version 1.0.0
+    Lumia_GodRays.fx (v1.3.1) - Screen-space God Ray / Light Shaft & Atmospheric Mist shader for ReShade / Lumia Studio
+    @version v1.1.1
     Dual-Mode Architecture:
       - HGR_Active == 0: 100% Standalone ReShade UI mode (all ReShade sliders work independently)
       - HGR_Active == 1: Driven live by Lumia Studio Plugin via Bridge Channel 5 (3D Light / World tracking)
@@ -22,8 +22,10 @@ uniform float4 HGR_Source0  < hidden = true; > = float4(0.5, 0.15, 0.85, 0.6);  
 uniform float4 HGR_Ray0     < hidden = true; > = float4(0.9, 0.965, 0.25, 1.2);   // (density, decay, weight, intensity)
 uniform float4 HGR_Color0   < hidden = true; > = float4(1.0, 0.92, 0.75, 0.25);   // (rayTintR, rayTintG, rayTintB, coreGradient)
 uniform float4 HGR_Thresh0  < hidden = true; > = float4(0.7, 0.2, 0.98, 0.015);   // (threshold, softness, skyDepth, depthSoftness)
-uniform float4 HGR_Depth0   < hidden = true; > = float4(0.35, 0.25, 40.0, 0.0);   // (fgOcclusion, occlusionRange, bilateralSharpness, reserved)
-uniform int4   HGR_FlagsInt < hidden = true; > = int4(48, 0, 14, 0);              // (samples, debugView, flagsBitmask [1=ShowLightPos, 2=UseJitter, 4=ScreenBlend, 8=LinearWorkflow, 16=UseDepth], 0)
+uniform float4 HGR_Depth0   < hidden = true; > = float4(0.35, 0.25, 40.0, 0.0);   // (fgOcclusion, occlusionRange, bilateralSharpness, lightDepth)
+uniform int4   HGR_FlagsInt < hidden = true; > = int4(48, 0, 14, 350);            // (samples, debugView, flagsBitmask, sunScatter_1000)
+uniform float4 HGR_Mist0    < hidden = true; > = float4(0.0, 4.0, 28.0, 0.35);    // (density, startMeters, rangeMeters, heightFade)
+uniform float4 HGR_Mist1    < hidden = true; > = float4(0.76, 0.84, 0.94, 0.45);  // (tintR, tintG, tintB, skyProtect)
 
 // ---------------------------------------------------------------- UI: Light Source
 uniform float2 LightPos <
@@ -229,6 +231,14 @@ bool   EffLinearWorkflow()      { return (HGR_Active == 1) ? (((uint)max(HGR_Fla
 bool   EffUseDepth()            { return (HGR_Active == 1) ? (((uint)max(HGR_FlagsInt.z, 0) & 16u) != 0u) : UseDepth; }
 bool   EffDirectionalMode()     { return (HGR_Active == 1) ? (((uint)max(HGR_FlagsInt.z, 0) & 32u) != 0u) : false; }
 
+float  EffMistDensity()         { return (HGR_Active == 1) ? saturate(HGR_Mist0.x) : 0.0; }
+float  EffMistStartMeters()     { return (HGR_Active == 1) ? clamp(HGR_Mist0.y, 0.0, 60.0) : 4.0; }
+float  EffMistRangeMeters()     { return (HGR_Active == 1) ? clamp(HGR_Mist0.z, 1.0, 160.0) : 28.0; }
+float  EffMistHeightFade()      { return (HGR_Active == 1) ? saturate(HGR_Mist0.w) : 0.35; }
+float3 EffMistTint()            { return (HGR_Active == 1) ? saturate(HGR_Mist1.rgb) : float3(0.76, 0.84, 0.94); }
+float  EffMistSkyProtect()      { return (HGR_Active == 1) ? saturate(HGR_Mist1.w) : 0.45; }
+float  EffMistSunScatter()      { return (HGR_Active == 1) ? saturate((float)HGR_FlagsInt.w * 0.001) : 0.0; }
+
 float2 EffRayDirScreen()
 {
     float2 d = HGR_Source0.xy;
@@ -353,7 +363,7 @@ float3 SampleBrightTap(float2 tapUV, float threshold, float softness, bool useDe
 // ---------------------------------------------------------------- Passes
 float4 PS_BrightPass(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 {
-    if (HGR_Active == 2)
+    if (HGR_Active == 2 || (HGR_Active == 1 && EffIntensity() <= 1e-4 && EffDebugView() == 0))
         return float4(0.0, 0.0, 0.0, 1.0);
 
     float threshold = EffThreshold();
@@ -398,7 +408,7 @@ float4 PS_BrightPass(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 // Pass 1 of 2-Pass Geometric Radial / Hierarchical Directional Blur (fine micro-steps)
 float4 PS_RadialBlur1(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 {
-    if (HGR_Active == 2)
+    if (HGR_Active == 2 || (HGR_Active == 1 && EffIntensity() <= 1e-4 && EffDebugView() == 0))
         return float4(0.0, 0.0, 0.0, 1.0);
 
     int samples = EffSamples();
@@ -463,7 +473,7 @@ float4 PS_RadialBlur1(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Targe
 // Pass 2 of 2-Pass Geometric Radial / Hierarchical Directional Blur (coarse macro-steps)
 float4 PS_RadialBlur2(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 {
-    if (HGR_Active == 2)
+    if (HGR_Active == 2 || (HGR_Active == 1 && EffIntensity() <= 1e-4 && EffDebugView() == 0))
         return float4(0.0, 0.0, 0.0, 1.0);
 
     int samples = EffSamples();
@@ -594,8 +604,9 @@ float4 PS_Combine(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     bool linearWorkflow = EffLinearWorkflow();
     bool showLightPos = EffShowLightPos();
     float effIntensity = EffIntensity();
+    float mistDensity = EffMistDensity();
 
-    if (debugView == 0 && !showLightPos && effIntensity <= 1e-4)
+    if (debugView == 0 && !showLightPos && effIntensity <= 1e-4 && mistDensity <= 1e-4)
         return float4(baseColor, 1.0);
 
     // Debug View 1: Bright Pass Mask + Light Position Crosshair
@@ -611,7 +622,8 @@ float4 PS_Combine(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     float lightDepth  = EffLightDepth();
     bool  has3DDepth  = (lightDepth > 0.0001 && lightDepth < 0.999);
     bool  useDepthUp  = useDepth || has3DDepth;
-    float centerDepth = useDepthUp ? ReShade::GetLinearizedDepth(uv) : 1.0;
+    bool  needDepth   = useDepthUp || (mistDensity > 1e-4);
+    float centerDepth = needDepth ? ReShade::GetLinearizedDepth(uv) : 1.0;
 
     // Color gradient: neutral near light core/incoming edge, RayTint further along shafts
     float dist = EffDirectionalMode()
@@ -621,24 +633,28 @@ float4 PS_Combine(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     float3 tint = linearWorkflow ? ToLinear(rawTint) : rawTint;
     float3 gradTint = lerp(float3(1.0, 1.0, 1.0), tint, lerp(1.0, saturate(dist * 1.5), EffCoreGradient()));
 
-    float3 rays = SanitizeColor(SampleRaysUpsampled(uv, centerDepth, useDepthUp, EffBilateralSharpness()) * gradTint * effIntensity);
-
-    // Foreground depth occlusion:
-    // - When a 3D light/gizmo depth is provided, occlude surfaces strictly in front of the 3D source (even indoors!)
-    // - Otherwise, fall back to Sky-mode OcclusionRange when UseDepth is enabled.
-    float fgOcclusion = EffForegroundOcclusion();
-    if (fgOcclusion > 0.0)
+    float3 rays = float3(0.0, 0.0, 0.0);
+    if (effIntensity > 1e-4 || debugView == 2)
     {
-        if (has3DDepth)
+        rays = SanitizeColor(SampleRaysUpsampled(uv, centerDepth, useDepthUp, EffBilateralSharpness()) * gradTint * effIntensity);
+
+        // Foreground depth occlusion:
+        // - When a 3D light/gizmo depth is provided, occlude surfaces strictly in front of the 3D source (even indoors!)
+        // - Otherwise, fall back to Sky-mode OcclusionRange when UseDepth is enabled.
+        float fgOcclusion = EffForegroundOcclusion();
+        if (fgOcclusion > 0.0)
         {
-            float margin = max(lightDepth * 0.12, 0.002);
-            float fgMask = smoothstep(lightDepth - margin, lightDepth + margin * 0.25, centerDepth);
-            rays *= lerp(1.0, fgMask, fgOcclusion);
-        }
-        else if (useDepth)
-        {
-            float fgMask = smoothstep(0.0, max(0.001, EffOcclusionRange()), centerDepth);
-            rays *= lerp(1.0, fgMask, fgOcclusion);
+            if (has3DDepth)
+            {
+                float margin = max(lightDepth * 0.12, 0.002);
+                float fgMask = smoothstep(lightDepth - margin, lightDepth + margin * 0.25, centerDepth);
+                rays *= lerp(1.0, fgMask, fgOcclusion);
+            }
+            else if (useDepth)
+            {
+                float fgMask = smoothstep(0.0, max(0.001, EffOcclusionRange()), centerDepth);
+                rays *= lerp(1.0, fgMask, fgOcclusion);
+            }
         }
     }
 
@@ -651,7 +667,36 @@ float4 PS_Combine(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
         return float4(saturate(dbgRays), 1.0);
     }
 
-    float3 workColor = linearWorkflow ? ToLinear(baseColor) : baseColor;
+    // Depth-Aware Atmospheric Mist / Haze (Perceptual sRGB Beer-Lambert aerial perspective + Mie Sun Scatter)
+    // Blended in perceptual sRGB before linear GodRays so low densities stay smooth & natural in dark night scenes.
+    float3 mistedBase = baseColor;
+    if (mistDensity > 1e-4)
+    {
+        float distM      = centerDepth * 120.0; // Matches OpticsDOF & ColorStudio far-plane meter scale
+        float startM     = EffMistStartMeters();
+        float rangeM     = EffMistRangeMeters();
+        float tDepth     = saturate((distM - startM) / max(rangeM, 0.5));
+        float expFog     = 1.0 - exp(-pow(tDepth, 1.25) * pow(mistDensity, 1.35) * 2.4);
+
+        // Vertical height fade: denser near lower frame/ground, softer toward upper sky
+        float heightFade = EffMistHeightFade();
+        float hMask      = lerp(1.0, smoothstep(-0.15, 0.92, uv.y), heightFade);
+
+        // Optional distant skybox protection
+        float skyProtect = EffMistSkyProtect();
+        float skyMask    = 1.0 - smoothstep(0.975, 0.996, centerDepth) * skyProtect;
+
+        float mistFactor = saturate(expFog * hMask * skyMask);
+
+        // Mie forward-scattering warms mist toward RayTint near the incoming light direction
+        float sunScatter = EffMistSunScatter();
+        float sunAlign   = pow(saturate(1.0 - dist * 0.85), 2.2);
+        float3 mistCol   = lerp(EffMistTint(), rawTint, saturate(sunAlign * sunScatter * 0.85));
+
+        mistedBase = lerp(mistedBase, mistCol, mistFactor);
+    }
+
+    float3 workColor = linearWorkflow ? ToLinear(mistedBase) : mistedBase;
 
     float3 result;
     if (EffScreenBlend())
@@ -677,8 +722,8 @@ float4 PS_Combine(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 // ---------------------------------------------------------------- Technique
 technique Lumia_GodRays
 <
-    ui_label = "Lumia God Rays v1.0.0";
-    ui_tooltip = "Upgraded 2-pass geometric screen-space God Ray / Light Shaft effect (Standalone + Lumia Studio Bridge).";
+    ui_label = "Lumia God Rays & Mist v1.1.1";
+    ui_tooltip = "Upgraded 2-pass geometric screen-space God Ray / Light Shaft & Depth-Aware Atmospheric Mist effect (Standalone + Lumia Studio Bridge).";
 >
 {
     pass BrightPass

@@ -24,8 +24,8 @@ public sealed partial class ColorView
         bool activeIsCameraLook = StarterLooks.CameraBrandOrder.Any(
             b => activeStarter.StartsWith($"[{b}]", StringComparison.OrdinalIgnoreCase));
 
-        // --- 1. Color Grade Looks (Dreamy / Natural / Gothic) ---
-        ImGui.TextUnformatted($"Color Grade Looks ({StarterLooks.ColorGradeCount} — Dreamy / Natural / Gothic):");
+        // --- 1. Color Grade Looks (Dreamy / Natural / Gothic / Seasons) ---
+        ImGui.TextUnformatted($"Color Grade Looks ({StarterLooks.ColorGradeCount} — Dreamy / Natural / Gothic / Seasons):");
         string gradePreview = activeIsColorGrade ? activeStarter : "Select a Color Grade Look...";
         ImGui.SetNextItemWidth(-1);
         if (ImGui.BeginCombo("##colorGradeLookDropdown", gradePreview, ImGuiComboFlags.HeightLarge))
@@ -98,6 +98,10 @@ public sealed partial class ColorView
                     "Dreamy"  => new Vector4(0.98f, 0.72f, 0.92f, 1f),
                     "Natural" => new Vector4(0.45f, 0.92f, 0.65f, 1f),
                     "Gothic"  => new Vector4(0.76f, 0.56f, 1.00f, 1f),
+                    "Spring"  => new Vector4(1.00f, 0.72f, 0.82f, 1f),
+                    "Summer"  => new Vector4(0.32f, 0.88f, 0.96f, 1f),
+                    "Autumn"  => new Vector4(0.98f, 0.62f, 0.30f, 1f),
+                    "Winter"  => new Vector4(0.70f, 0.88f, 1.00f, 1f),
                     _         => new Vector4(1.00f, 0.85f, 0.25f, 1f),
                 };
                 DrawDropdownBrandHeader(brand.ToUpperInvariant(), hdrCol, items.Count);
@@ -231,28 +235,61 @@ public sealed partial class ColorView
         }
 
         ImGui.Separator();
-        ImGui.TextUnformatted("Save Current Color & Optics Look:");
-        ImGui.SetNextItemWidth(220);
-        ImGui.InputTextWithHint("##presetName", "Enter preset name...", ref _newPresetName, 64);
+        ImGui.TextUnformatted("Saved Color & Optics Presets:");
 
-        ImGui.SameLine();
+        float availW = ImGui.GetContentRegionAvail().X;
+        float btnSz = MathF.Max(PresetGroupUi.IconBtnSize, ImGui.GetFrameHeight());
+        const float gap = 4f;
+        float grpW = Math.Clamp(availW * 0.24f, 96f, 128f);
+
+        // Row 1: [Group ▼] [Folder+] [Enter preset name...] [Save] [Open Folder]
+        PresetGroupUi.DrawGroupSelectorInline(
+            "color", _presetDir, _presetStore.Groups,
+            ref _selectedPresetGroup, ref _newPresetGroup,
+            _config, _saveConfig, RefreshPresetList, s => _statusToast = s, grpW);
+
+        ImGui.SameLine(0, gap);
+        float nameW = MathF.Max(110f, availW - grpW - btnSz * 3f - gap * 4f);
+        ImGui.SetNextItemWidth(nameW);
+        bool enterSave = ImGui.InputTextWithHint("##presetName", "Enter preset name...", ref _newPresetName, 64, ImGuiInputTextFlags.EnterReturnsTrue);
+
+        ImGui.SameLine(0, gap);
         bool canSave = !string.IsNullOrWhiteSpace(_newPresetName);
-        ImGui.BeginDisabled(!canSave);
-        if (ImGui.Button("Save Preset"))
+        if (PresetGroupUi.DrawSaveIconButton("##saveColBtn", canSave, "Save Color & Optics Preset\nSaves current color & optics look into the selected group.")
+            || (enterSave && canSave))
         {
-            SavePreset(_newPresetName);
+            SavePreset(_newPresetName, _selectedPresetGroup);
             _newPresetName = string.Empty;
         }
-        ImGui.EndDisabled();
 
-        ImGui.SameLine();
-        if (ImGui.Button("Open Folder"))
+        ImGui.SameLine(0, gap);
+        if (PresetGroupUi.DrawOpenFolderIconButton("##openColDir", "Open Color Presets Folder in Windows Explorer"))
         {
             if (!SafeShellHelper.TryOpenDirectory(_presetDir, createIfMissing: true, out string err))
                 _statusToast = $"Could not open folder: {err}";
         }
 
-        if (ImGui.SmallButton("Copy Look Code##cp_col"))
+        // Row 2: [Filter...] [X] (N) [Copy Look Code] [Paste Look Code] [Refresh] — exact pixel-flush right edge with Row 1
+        float countTxtW = ImGui.CalcTextSize($"({_presetStore.Entries.Count})").X;
+        float clearTotalW = string.IsNullOrEmpty(_userPresetSearch)
+            ? 0f
+            : (3f + ImGui.CalcTextSize("X").X + ImGui.GetStyle().FramePadding.X * 2f);
+        float rightBtnsW = 3f * btnSz + 2f * gap;
+        float searchW = MathF.Max(100f, availW - clearTotalW - 6f - countTxtW - 6f - rightBtnsW);
+        ImGui.SetNextItemWidth(searchW);
+        ImGui.InputTextWithHint("##colUserSearch", "Filter color presets or groups...", ref _userPresetSearch, 48);
+        if (!string.IsNullOrEmpty(_userPresetSearch))
+        {
+            ImGui.SameLine(0, 3);
+            if (ImGui.SmallButton("X##clr_col_search")) _userPresetSearch = string.Empty;
+        }
+
+        ImGui.SameLine(0, 6);
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextDisabled($"({_presetStore.Entries.Count})");
+
+        ImGui.SameLine(0, 6);
+        if (PresetGroupUi.DrawCopyCodeIconButton("##cp_col", "Copy Color Look Code (LUMIACG1:...)\nCopies this Color & Optics Look to clipboard for Discord sharing."))
         {
             try
             {
@@ -262,10 +299,9 @@ public sealed partial class ColorView
             }
             catch (Exception ex) { _statusToast = $"Copy failed: {ex.Message}"; }
         }
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Copies a compact LUMIACG1:... code you can paste in Discord to share this Color & Optics Look.");
-        ImGui.SameLine(0, 6);
-        if (ImGui.SmallButton("Paste Look Code##ps_col"))
+
+        ImGui.SameLine(0, gap);
+        if (PresetGroupUi.DrawPasteCodeIconButton("##ps_col", "Paste Color Look Code (LUMIACG1:...)\nImports a Color & Optics Look from your clipboard."))
         {
             try
             {
@@ -284,35 +320,184 @@ public sealed partial class ColorView
             catch (Exception ex) { _statusToast = $"Paste failed: {ex.Message}"; }
         }
 
-        ImGui.Spacing();
-        ImGui.TextUnformatted($"Saved Color Presets ({_presetFiles.Length}):");
-        ImGui.SameLine();
-        if (ImGui.SmallButton("Refresh")) RefreshPresetList();
+        ImGui.SameLine(0, gap);
+        if (PresetGroupUi.DrawRefreshIconButton("##ref_col", "Refresh Saved Color Presets & Groups"))
+            RefreshPresetList();
+
+        PresetGroupUi.DrawSelectionStatusBar("color", _presetSelection);
 
         if (ImGui.BeginChild("UserPresetsChild", new Vector2(0, 240), true))
         {
-            foreach (string file in _presetFiles)
+            string filter = _userPresetSearch.Trim();
+            bool hasFilter = filter.Length > 0;
+            bool Matches(UserPresetEntry e) => !hasFilter
+                || e.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                || e.Group.Contains(filter, StringComparison.OrdinalIgnoreCase);
+
+            var visibleKeys = new List<string>();
+            if (_presetStore.Groups.Count == 0)
             {
-                string name = Path.GetFileNameWithoutExtension(file);
-                if (ImGui.Selectable($"{name}##p_{name}", false, ImGuiSelectableFlags.AllowDoubleClick))
+                foreach (var e in _presetStore.Entries)
+                    if (Matches(e)) visibleKeys.Add(e.RelativeKey);
+            }
+            else
+            {
+                foreach (string grp in _presetStore.Groups)
+                {
+                    if (_collapsedPresetGroups.Contains(grp)) continue;
+                    foreach (var e in _presetStore.Entries)
+                        if (string.Equals(e.Group, grp, StringComparison.OrdinalIgnoreCase) && Matches(e))
+                            visibleKeys.Add(e.RelativeKey);
+                }
+                if (!_collapsedPresetGroups.Contains("__ungrouped__"))
+                {
+                    foreach (var e in _presetStore.Entries)
+                        if (string.IsNullOrEmpty(e.Group) && Matches(e))
+                            visibleKeys.Add(e.RelativeKey);
+                }
+            }
+
+            void DrawColorPresetRow(UserPresetEntry entry, bool indented)
+            {
+                bool isSelected = _presetSelection.Contains(entry.RelativeKey);
+                string prefix = indented ? "    " : string.Empty;
+                if (ImGui.Selectable($"{prefix}{entry.Name}##p_{entry.RelativeKey}", isSelected, ImGuiSelectableFlags.AllowDoubleClick))
                 {
                     if (ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left))
-                        LoadPreset(file);
-                }
-                if (ImGui.BeginPopupContextItem($"ctx_{name}"))
-                {
-                    if (ImGui.MenuItem("Load Preset")) LoadPreset(file);
-                    if (ImGui.MenuItem("Delete Preset"))
                     {
-                        try { File.Delete(file); RefreshPresetList(); _statusToast = $"Deleted preset: {name}"; }
-                        catch (Exception ex) { _statusToast = ex.Message; }
+                        LoadPreset(entry.FullPath);
+                    }
+                    else
+                    {
+                        var io = ImGui.GetIO();
+                        _presetSelection.HandleClick(visibleKeys, entry.RelativeKey, io.KeyCtrl, io.KeyShift);
+                    }
+                }
+
+                if (ImGui.IsItemClicked(ImGuiMouseButton.Right))
+                    _presetSelection.EnsureContextSelection(entry.RelativeKey);
+
+                if (ImGui.BeginPopupContextItem($"ctx_{entry.RelativeKey}"))
+                {
+                    bool isBatch = _presetSelection.Count > 1 && _presetSelection.Contains(entry.RelativeKey);
+                    if (isBatch)
+                    {
+                        var batch = _presetSelection.GetSelectedEntries(_presetStore.Entries);
+                        ImGui.TextDisabled($"{batch.Count} presets selected");
+                        ImGui.Separator();
+
+                        PresetGroupUi.DrawBatchMoveToGroupMenu(
+                            "color", _presetDir, batch, _presetStore.Groups,
+                            ref _movePresetNewGroup, _config,
+                            _ =>
+                            {
+                                _presetSelection.Clear();
+                                RefreshPresetList();
+                            },
+                            s => _statusToast = s);
+
+                        ImGui.Separator();
+                        if (ImGui.MenuItem($"Delete {batch.Count} Selected Presets"))
+                        {
+                            int deleted = 0;
+                            foreach (var item in batch)
+                            {
+                                try { File.Delete(item.FullPath); deleted++; }
+                                catch { }
+                            }
+                            _presetSelection.Clear();
+                            RefreshPresetList();
+                            _statusToast = $"Deleted {deleted} preset(s).";
+                        }
+                    }
+                    else
+                    {
+                        if (ImGui.MenuItem("Load Preset")) LoadPreset(entry.FullPath);
+                        if (_profileWindow != null && ImGui.MenuItem("View Preset Profile"))
+                            _profileWindow.OpenColor(entry, LoadPreset);
+                        PresetGroupUi.DrawMoveToGroupMenu(
+                            "color", _presetDir, entry, _presetStore.Groups,
+                            ref _movePresetNewGroup, _config,
+                            _ =>
+                            {
+                                _presetSelection.Clear();
+                                RefreshPresetList();
+                            },
+                            s => _statusToast = s);
+                        ImGui.Separator();
+                        if (ImGui.MenuItem("Delete Preset"))
+                        {
+                            try { File.Delete(entry.FullPath); _presetSelection.Clear(); RefreshPresetList(); _statusToast = $"Deleted preset: {entry.Name}"; }
+                            catch (Exception ex) { _statusToast = ex.Message; }
+                        }
                     }
                     ImGui.EndPopup();
                 }
             }
+
+            if (_presetStore.Entries.Count == 0 && _presetStore.Groups.Count == 0)
+            {
+                ImGui.TextDisabled("No color presets saved yet.");
+            }
+            else if (_presetStore.Groups.Count == 0)
+            {
+                int shown = 0;
+                foreach (var entry in _presetStore.Entries)
+                {
+                    if (!Matches(entry)) continue;
+                    shown++;
+                    DrawColorPresetRow(entry, indented: false);
+                }
+                if (shown == 0 && hasFilter)
+                    ImGui.TextDisabled($"No color presets match '{filter}'.");
+            }
+            else
+            {
+                int shown = 0;
+                foreach (string grp in _presetStore.Groups)
+                {
+                    var items = _presetStore.Entries
+                        .Where(e => string.Equals(e.Group, grp, StringComparison.OrdinalIgnoreCase) && Matches(e))
+                        .ToList();
+                    if (hasFilter && items.Count == 0) continue;
+
+                    bool open = PresetGroupUi.DrawCollapsibleGroupHeader(
+                        "color", _presetDir, grp, items.Count, _collapsedPresetGroups,
+                        _config, _saveConfig, RefreshPresetList, s => _statusToast = s);
+                    if (open)
+                    {
+                        foreach (var entry in items)
+                        {
+                            shown++;
+                            DrawColorPresetRow(entry, indented: true);
+                        }
+                    }
+                }
+
+                var ungrouped = _presetStore.Entries
+                    .Where(e => string.IsNullOrEmpty(e.Group) && Matches(e))
+                    .ToList();
+                if (ungrouped.Count > 0)
+                {
+                    bool open = PresetGroupUi.DrawCollapsibleGroupHeader(
+                        "color", _presetDir, string.Empty, ungrouped.Count, _collapsedPresetGroups,
+                        _config, _saveConfig, RefreshPresetList, s => _statusToast = s);
+                    if (open)
+                    {
+                        foreach (var entry in ungrouped)
+                        {
+                            shown++;
+                            DrawColorPresetRow(entry, indented: true);
+                        }
+                    }
+                }
+
+                if (shown == 0 && hasFilter)
+                    ImGui.TextDisabled($"No color presets match '{filter}'.");
+            }
         }
         ImGui.EndChild();
-        ImGui.TextDisabled("Double-click to load, or right-click to Load / Delete.");
+        ImGui.TextDisabled("Double-click to load. Ctrl/Shift+Click to multi-select, right-click to Move / Delete, or right-click folder to color.");
 
         if (!string.IsNullOrEmpty(_statusToast))
         {
@@ -322,20 +507,23 @@ public sealed partial class ColorView
         }
     }
 
-    private void SavePreset(string rawName)
+    private void SavePreset(string rawName, string? groupName = null)
     {
         try
         {
-            Directory.CreateDirectory(_presetDir);
-            string safe = SafeShellHelper.SanitizePresetName(rawName, "Lumia_Preset");
-            if (!SafeShellHelper.TryResolveContainedPath(_presetDir, $"{safe}.json", out string path))
+            if (!UserPresetStore.TryResolveSavePath(_presetDir, groupName, rawName, "Lumia_Preset",
+                out string path, out string safeGroup, out string safeName))
             {
-                _statusToast = "Invalid preset name.";
+                _statusToast = "Invalid preset or group name.";
                 return;
             }
+            string? dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
             File.WriteAllText(path, JsonConvert.SerializeObject(_state.Current, ColorGradingSnapshot.JsonSettings));
             RefreshPresetList();
-            _statusToast = $"Saved preset: {safe}.json";
+            _statusToast = string.IsNullOrEmpty(safeGroup)
+                ? $"Saved preset: {safeName}.json"
+                : $"Saved preset: {safeGroup}/{safeName}.json";
         }
         catch (Exception ex) { _statusToast = $"Save error: {ex.Message}"; }
     }
@@ -361,12 +549,7 @@ public sealed partial class ColorView
 
     public void RefreshPresetList()
     {
-        try
-        {
-            _presetFiles = Directory.Exists(_presetDir)
-                ? Directory.GetFiles(_presetDir, "*.json").OrderBy(Path.GetFileName).ToArray()
-                : [];
-        }
-        catch { _presetFiles = []; }
+        _presetStore = UserPresetStore.Scan(_presetDir);
+        _presetSelection.Prune(_presetStore.Entries.Select(e => e.RelativeKey));
     }
 }

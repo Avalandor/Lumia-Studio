@@ -18,7 +18,7 @@ public sealed class StageView
     [
         "Stage Depth",
         "Particles",
-        "Viewfinder",
+        "Overlay",
         "Stickers",
         "Vertical",
     ];
@@ -328,9 +328,9 @@ public sealed class StageView
         ImGui.SetCursorPosY(row1Y);
         string vfTip = vfState switch
         {
-            StudioIconButtons.ToggleVisualState.Active  => "Camera Viewfinder: ON (LIVE)\nClick to disable.",
-            StudioIconButtons.ToggleVisualState.Standby => "Camera Viewfinder: STANDBY (GPose Only)\nEnter /gpose to show Viewfinder.",
-            _                                           => "Camera Viewfinder: OFF\nClick to enable live camera overlay.",
+            StudioIconButtons.ToggleVisualState.Active  => "Frame Overlay: ON (LIVE)\nClick to disable.",
+            StudioIconButtons.ToggleVisualState.Standby => "Frame Overlay: STANDBY (GPose Only)\nEnter /gpose to show Overlay.",
+            _                                           => "Frame Overlay: OFF\nClick to enable live camera / broadcast overlay.",
         };
         if (StudioIconButtons.DrawViewfinderToggleButton("##stg_hdr_vf", vfState, togSize, vfTip))
         {
@@ -425,9 +425,10 @@ public sealed class StageView
 
         ImGui.SetCursorPosY(row1Y + togSize.Y + ImGui.GetStyle().ItemSpacing.Y);
 
-        // Row 2: Compact Toolbar (Left: Undo / Redo, Right: Pop-Out + Reset Active Tab) — matches Lighting & Color
-        Vector2 toolSize = new(28f, 28f);
+        // Row 2: Compact Toolbar (Left: Undo / Redo, Right: Eye + Pop-Out + Reset Active Tab) — exact 28x24 match with Lighting & Color
+        Vector2 toolSize = new(28f, 24f);
         float row2Y = ImGui.GetCursorPosY();
+        float rightEdgeX = ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X;
 
         if (StudioIconButtons.DrawToolUndoButton("##stg_tb_undo", _history.CanUndo, toolSize,
             _history.CanUndo ? $"Undo ({_history.UndoCount} step{(_history.UndoCount == 1 ? "" : "s")})" : "Undo (no history yet)"))
@@ -444,12 +445,11 @@ public sealed class StageView
                 saveConfig();
         }
 
-        bool showReset = _activeSubTab is 0 or 1 or 3;
-        int rightCount = (drawCompareTool != null ? 1 : 0) + (drawPopoutTool != null ? 1 : 0) + (showReset ? 1 : 0);
-        if (rightCount > 0)
+        // Far-right: [Eye] [Popout] [Reset] — always locked to the exact same rightmost 3 slots as Lighting & Color!
+        int rightCount = (drawCompareTool != null ? 1 : 0) + (drawPopoutTool != null ? 1 : 0) + 1;
         {
             float rightBlockW = rightCount * toolSize.X + (rightCount - 1) * 4f;
-            float curRightX = ImGui.GetWindowContentRegionMax().X - rightBlockW;
+            float curRightX = MathF.Max(ImGui.GetCursorPosX(), rightEdgeX - rightBlockW);
             if (drawCompareTool != null)
             {
                 ImGui.SetCursorPos(new Vector2(curRightX, row2Y));
@@ -462,25 +462,54 @@ public sealed class StageView
                 drawPopoutTool(toolSize);
                 curRightX += toolSize.X + 4f;
             }
-            if (showReset)
+
+            ImGui.SetCursorPos(new Vector2(curRightX, row2Y));
+            string resetTip = _activeSubTab switch
             {
-                ImGui.SetCursorPos(new Vector2(curRightX, row2Y));
-                string resetTip = _activeSubTab switch
+                0 => "Reset Stage Depth settings to defaults",
+                1 => "Reset 3D Particles settings to current style defaults",
+                2 => "Reset Frame Overlay settings to defaults",
+                3 => "Clear all Sticker layers",
+                _ => "Reset Vertical Previewer settings to defaults",
+            };
+            if (StudioIconButtons.DrawToolResetButton("##stg_hdr_reset", toolSize, resetTip))
+            {
+                _history.PushSnapshot(stageState, particlesState, cfg);
+                switch (_activeSubTab)
                 {
-                    0 => "Reset Stage Depth settings to defaults",
-                    1 => "Reset 3D Particles settings to current style defaults",
-                    _ => "Clear all Sticker layers",
-                };
-                if (StudioIconButtons.DrawToolResetButton("##stg_hdr_reset", toolSize, resetTip))
-                {
-                    _history.PushSnapshot(stageState, particlesState, cfg);
-                    if (_activeSubTab == 0) stageState.ResetDefaults();
-                    else if (_activeSubTab == 1) particlesState.ApplyPresetForType(particlesState.ParticleType);
-                    else
-                    {
+                    case 0:
+                        stageState.ResetDefaults();
+                        break;
+                    case 1:
+                        particlesState.ApplyPresetForType(particlesState.ParticleType);
+                        break;
+                    case 2:
+                        cfg.ViewfinderStyle = 0;
+                        cfg.ViewfinderMode = 0;
+                        cfg.ViewfinderOpacity = 0.88f;
+                        cfg.ViewfinderScale = 1.00f;
+                        cfg.ViewfinderShowGrid = true;
+                        cfg.ViewfinderShowHorizon = true;
+                        cfg.ViewfinderShowTelemetry = true;
+                        cfg.ViewfinderShowDateStamp = false;
+                        cfg.ViewfinderCinemaMatte = false;
+                        cfg.ViewfinderCustomCameraLabel = string.Empty;
+                        saveConfig();
+                        break;
+                    case 3:
                         cfg.StickerLayers?.Clear();
                         saveConfig();
-                    }
+                        break;
+                    default:
+                        cfg.VerticalPreviewRotationMode = 0;
+                        cfg.VerticalPreviewAspectMode = 0;
+                        cfg.VerticalPreviewScale = 0.90f;
+                        cfg.VerticalPreviewMaskOpacity = 0.72f;
+                        cfg.VerticalPreviewBorderOpacity = 0.45f;
+                        cfg.VerticalPreviewOffsetX = 0.0f;
+                        cfg.VerticalPreviewGuideMode = 0;
+                        saveConfig();
+                        break;
                 }
             }
         }
@@ -651,8 +680,143 @@ public sealed class StageView
             ImGui.Spacing();
         }
 
-        // 3. Transform, Blur & Blending
-        if (StudioTheme.GlassCollapsingHeader("Transform, Blur & Compositing", hdrViolet, ImGuiTreeNodeFlags.DefaultOpen))
+        // 3. Backdrop Bokeh & Edge Light Wrap (Opsi 1 — Preset Pills + 4 Sliders + Rim Preview)
+        if (StudioTheme.GlassCollapsingHeader("Backdrop Bokeh & Light Wrap", hdrViolet, ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            ImGui.Indent(6f);
+
+            float availW = MathF.Max(180f, ImGui.GetContentRegionAvail().X);
+            const float gap = 5f;
+            float pillW = MathF.Max(46f, MathF.Floor((availW - gap * 3f) / 4f));
+            string[] presetNames = ["Off", "Soft", "Rim", "Dreamy"];
+            string[] presetTips =
+            [
+                "Off — Crisp unblurred backdrop with no silhouette light wrap.",
+                "Soft — Subtle studio background blur (2.2 px) & gentle light wrap around hair.",
+                "Rim — Portrait f/2.0 bokeh (3.8 px) with warm backdrop spill along shoulders & hair.",
+                "Dreamy — Creamy f/1.4 Vogel-disc bokeh (7.5 px), highlight orbs & wide atmospheric rim wrap.",
+            ];
+            (float blur, float pop, float wrap, float rad)[] presetVals =
+            [
+                (0.0f, 0.35f, 0.00f, 0.35f),
+                (2.2f, 0.30f, 0.28f, 0.31f),
+                (3.8f, 0.55f, 0.48f, 0.42f),
+                (7.5f, 0.85f, 0.65f, 0.69f),
+            ];
+
+            int activePreset = -1;
+            if (s.BlurRadius <= 0.05f && s.LightWrapStrength <= 0.005f)
+            {
+                activePreset = 0;
+            }
+            else
+            {
+                for (int i = 1; i < presetVals.Length; i++)
+                {
+                    var pv = presetVals[i];
+                    if (MathF.Abs(s.BlurRadius - pv.blur) < 0.25f &&
+                        MathF.Abs(s.LightWrapStrength - pv.wrap) < 0.04f &&
+                        MathF.Abs(s.BokehHighlight - pv.pop) < 0.06f)
+                    {
+                        activePreset = i;
+                        break;
+                    }
+                }
+            }
+
+            var dl = ImGui.GetWindowDrawList();
+            for (int i = 0; i < presetNames.Length; i++)
+            {
+                if (i > 0) ImGui.SameLine(0f, gap);
+                bool isActive = (activePreset == i);
+                Vector2 p0 = ImGui.GetCursorScreenPos();
+                Vector2 sz = new(pillW, 24f);
+
+                if (ImGui.InvisibleButton($"##sd_bw_p_{i}", sz))
+                {
+                    var pv = presetVals[i];
+                    s.BlurRadius = pv.blur;
+                    s.BokehHighlight = pv.pop;
+                    s.LightWrapStrength = pv.wrap;
+                    s.LightWrapRadius = pv.rad;
+                    if (i == 0)
+                        s.ShowLightWrapPreview = false;
+                }
+
+                bool hov = ImGui.IsItemHovered();
+                Vector4 pillAccent = i >= 2 ? new Vector4(0.96f, 0.72f, 0.34f, 1f) : hdrViolet;
+                Vector4 bg = isActive
+                    ? new Vector4(pillAccent.X, pillAccent.Y, pillAccent.Z, 0.22f)
+                    : (hov ? new Vector4(0.18f, 0.20f, 0.27f, 0.96f) : new Vector4(0.12f, 0.14f, 0.19f, 0.92f));
+                Vector4 brd = isActive
+                    ? new Vector4(pillAccent.X, pillAccent.Y, pillAccent.Z, 0.82f)
+                    : new Vector4(0.28f, 0.31f, 0.40f, hov ? 0.72f : 0.50f);
+                Vector4 txt = isActive
+                    ? pillAccent
+                    : (hov ? new Vector4(0.95f, 0.97f, 1f, 1f) : new Vector4(0.72f, 0.76f, 0.85f, 0.94f));
+
+                dl.AddRectFilled(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(bg), 4.5f);
+                dl.AddRect(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(brd), 4.5f);
+                Vector2 ts = ImGui.CalcTextSize(presetNames[i]);
+                dl.AddText(new Vector2(p0.X + (sz.X - ts.X) * 0.5f, p0.Y + (sz.Y - ts.Y) * 0.5f),
+                    ImGui.ColorConvertFloat4ToU32(txt), presetNames[i]);
+
+                if (hov)
+                    ImGui.SetTooltip(presetTips[i]);
+            }
+
+            ImGui.Spacing();
+
+            float blur = s.BlurRadius;
+            if (SliderGlassReset("Bokeh Blur##sd_blur", ref blur, 0f, 10f, "%.1f px", 0.0f))
+                s.BlurRadius = blur;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("20-tap circular Vogel-disc optical bokeh blur on custom backdrop images.");
+
+            ImGui.BeginDisabled(s.BackdropMode != 0 || s.BlurRadius <= 0.05f);
+            float pop = s.BokehHighlight;
+            if (SliderGlassReset("Highlight Pop##sd_bpop", ref pop, 0f, 1f, "%.2f", 0.35f))
+                s.BokehHighlight = pop;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Boosts bright lights & specular highlights into creamy bokeh orbs.");
+            ImGui.EndDisabled();
+
+            float wrapStr = s.LightWrapStrength;
+            if (SliderGlassReset("Edge Light Wrap##sd_wrap", ref wrapStr, 0f, 1f, "%.2f", 0.0f))
+                s.LightWrapStrength = wrapStr;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Wraps soft backdrop color around character hair, ears & shoulders to remove cutout edges.");
+
+            ImGui.BeginDisabled(s.LightWrapStrength <= 0.005f && !s.ShowLightWrapPreview);
+            float wrapPx = 2f + Math.Clamp(s.LightWrapRadius, 0f, 1f) * 26f;
+            if (SliderGlassReset("Wrap Width##sd_wrad", ref wrapPx, 2f, 28f, "%.0f px", 11.1f))
+                s.LightWrapRadius = Math.Clamp((wrapPx - 2f) / 26f, 0f, 1f);
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("How far backdrop light spills inward across the foreground silhouette (1080p-normalized).");
+            ImGui.EndDisabled();
+
+            bool showWrap = s.ShowLightWrapPreview;
+            if (ImGui.Checkbox("Show Wrap Rim##sd_wdbg", ref showWrap))
+                s.ShowLightWrapPreview = showWrap;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Highlights the Edge Light Wrap zone in amber-gold while tuning Wrap Width.");
+
+            ImGui.SameLine(0f, 12f);
+            if (ImGui.SmallButton("Reset##sd_bw_rst"))
+            {
+                s.BlurRadius = 0.0f;
+                s.BokehHighlight = 0.35f;
+                s.LightWrapStrength = 0.0f;
+                s.LightWrapRadius = 0.35f;
+                s.ShowLightWrapPreview = false;
+            }
+
+            ImGui.Unindent(6f);
+            ImGui.Spacing();
+        }
+
+        // 4. Transform & Compositing
+        if (StudioTheme.GlassCollapsingHeader("Transform & Compositing", hdrViolet, ImGuiTreeNodeFlags.DefaultOpen))
         {
             ImGui.Indent(6f);
 
@@ -671,10 +835,6 @@ public sealed class StageView
             float exp = s.Exposure;
             if (SliderGlassReset("Backdrop Exposure##sd_exp", ref exp, -2.0f, 2.0f, "%+.2f EV", 0.0f))
                 s.Exposure = exp;
-
-            float blur = s.BlurRadius;
-            if (SliderGlassReset("Soft Blur##sd_blur", ref blur, 0f, 5f, "%.2f px", 0.0f))
-                s.BlurRadius = blur;
 
             float vig = s.Vignette;
             if (SliderGlassReset("Edge Vignette##sd_vig", ref vig, 0f, 1f, "%.2f", 0.18f))

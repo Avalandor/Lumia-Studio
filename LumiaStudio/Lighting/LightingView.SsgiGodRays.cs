@@ -474,7 +474,137 @@ public sealed partial class LightingView
             ImGui.Spacing();
         }
 
-        // 3. Advanced Depth, Occlusion & Quality (Collapsed by default)
+        // 3. Depth-Aware Atmospheric Mist / Haze (Opsi 1 — Preset Pills + Depth Fog Controls)
+        if (StudioTheme.GlassCollapsingHeader("Depth-Aware Atmospheric Mist", hdrGold, ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            ImGui.Indent(6f);
+
+            float availW = MathF.Max(180f, ImGui.GetContentRegionAvail().X);
+            const float gap = 5f;
+            float pillW = MathF.Max(46f, MathF.Floor((availW - gap * 3f) / 4f));
+            string[] mistNames = ["Off", "Morning", "Golden", "Gothic"];
+            string[] mistTips =
+            [
+                "Off — Zero-cost atmospheric mist bypass.",
+                "Morning Mist — Crisp cool silver-blue depth fog (great for Misty Pine & Spring Rain).",
+                "Golden Haze — Warm backlit sunset/sunrise aerial haze with Mie sun scatter.",
+                "Gothic Fog — Dense atmospheric violet-slate mist for dramatic darkroom/cathedral portraits.",
+            ];
+            (float den, float startM, float rangeM, float hFade, float skyProt, float scatter, Vector3 tint)[] mistPresets =
+            [
+                (0.00f, 4.0f, 28.0f, 0.35f, 0.45f, 0.35f, new Vector3(0.76f, 0.84f, 0.94f)),
+                (0.42f, 5.0f, 32.0f, 0.40f, 0.50f, 0.30f, new Vector3(0.76f, 0.86f, 0.96f)),
+                (0.36f, 4.0f, 26.0f, 0.30f, 0.40f, 0.72f, new Vector3(0.98f, 0.82f, 0.62f)),
+                (0.65f, 3.0f, 18.0f, 0.55f, 0.35f, 0.25f, new Vector3(0.36f, 0.34f, 0.48f)),
+            ];
+
+            int activeMist = -1;
+            if (s.MistDensity <= 0.005f)
+            {
+                activeMist = 0;
+            }
+            else
+            {
+                for (int i = 1; i < mistPresets.Length; i++)
+                {
+                    var mp = mistPresets[i];
+                    if (MathF.Abs(s.MistDensity - mp.den) < 0.05f &&
+                        MathF.Abs(s.MistStartMeters - mp.startM) < 1.0f &&
+                        Vector3.Distance(s.MistTint, mp.tint) < 0.08f)
+                    {
+                        activeMist = i;
+                        break;
+                    }
+                }
+            }
+
+            var dl = ImGui.GetWindowDrawList();
+            for (int i = 0; i < mistNames.Length; i++)
+            {
+                if (i > 0) ImGui.SameLine(0f, gap);
+                bool isActive = (activeMist == i);
+                Vector2 p0 = ImGui.GetCursorScreenPos();
+                Vector2 sz = new(pillW, 24f);
+                if (ImGui.InvisibleButton($"##gr_mist_p_{i}", sz))
+                {
+                    PushUndo();
+                    var mp = mistPresets[i];
+                    s.MistDensity = mp.den;
+                    s.MistStartMeters = mp.startM;
+                    s.MistRangeMeters = mp.rangeM;
+                    s.MistHeightFade = mp.hFade;
+                    s.MistSkyProtect = mp.skyProt;
+                    s.MistSunScatter = mp.scatter;
+                    s.MistTint = mp.tint;
+                }
+                bool hov = ImGui.IsItemHovered();
+                Vector4 bg = isActive
+                    ? new Vector4(hdrGold.X, hdrGold.Y, hdrGold.Z, 0.22f)
+                    : (hov ? new Vector4(0.18f, 0.20f, 0.27f, 0.96f) : new Vector4(0.12f, 0.14f, 0.19f, 0.92f));
+                Vector4 brd = isActive
+                    ? new Vector4(hdrGold.X, hdrGold.Y, hdrGold.Z, 0.82f)
+                    : new Vector4(0.28f, 0.31f, 0.40f, hov ? 0.72f : 0.50f);
+                Vector4 txt = isActive ? hdrGold : (hov ? new Vector4(0.95f, 0.97f, 1f, 1f) : new Vector4(0.72f, 0.76f, 0.85f, 0.94f));
+
+                dl.AddRectFilled(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(bg), 4.5f);
+                dl.AddRect(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(brd), 4.5f);
+                Vector2 ts = ImGui.CalcTextSize(mistNames[i]);
+                dl.AddText(new Vector2(p0.X + (sz.X - ts.X) * 0.5f, p0.Y + (sz.Y - ts.Y) * 0.5f),
+                    ImGui.ColorConvertFloat4ToU32(txt), mistNames[i]);
+
+                if (hov) ImGui.SetTooltip(mistTips[i]);
+            }
+
+            ImGui.Spacing();
+
+            float mv = s.MistDensity;
+            if (SliderWithUndo("Mist Density##gr_m", ref mv, 0.00f, 1.00f, "%.2f", 0.00f)) s.MistDensity = mv;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Depth-aware exponential atmospheric haze. Works even when GodRays Intensity is 0.");
+
+            ImGui.BeginDisabled(s.MistDensity <= 0.005f);
+            mv = s.MistStartMeters;
+            if (SliderWithUndo("Start Distance##gr_m", ref mv, 0.0f, 60.0f, "%.1f m", 4.0f)) s.MistStartMeters = mv;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Keeps your character crisp in the foreground before mist begins behind them.");
+
+            mv = s.MistRangeMeters;
+            if (SliderWithUndo("Mist Range##gr_m", ref mv, 1.0f, 160.0f, "%.1f m", 28.0f)) s.MistRangeMeters = mv;
+
+            mv = s.MistHeightFade;
+            if (SliderWithUndo("Height Fade##gr_m", ref mv, 0.00f, 1.00f, "%.2f", 0.35f)) s.MistHeightFade = mv;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Higher values concentrate mist near the ground while keeping the upper sky clear.");
+
+            mv = s.MistSkyProtect;
+            if (SliderWithUndo("Sky Protect##gr_m", ref mv, 0.00f, 1.00f, "%.2f", 0.45f)) s.MistSkyProtect = mv;
+
+            mv = s.MistSunScatter;
+            if (SliderWithUndo("Sun Scatter##gr_m", ref mv, 0.00f, 1.00f, "%.2f", 0.35f)) s.MistSunScatter = mv;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Subtly warms mist toward Ray Color Tint near the incoming GodRays light direction.");
+
+            Vector3 mTint = s.MistTint;
+            if (ColorEdit3WithUndo("Mist Tint##gr_m", ref mTint)) s.MistTint = mTint;
+
+            if (ImGui.SmallButton("Reset Mist##gr_m_rst"))
+            {
+                PushUndo();
+                s.MistDensity = 0.0f;
+                s.MistStartMeters = 4.0f;
+                s.MistRangeMeters = 28.0f;
+                s.MistHeightFade = 0.35f;
+                s.MistSkyProtect = 0.45f;
+                s.MistSunScatter = 0.35f;
+                s.MistTint = new Vector3(0.76f, 0.84f, 0.94f);
+            }
+            ImGui.EndDisabled();
+
+            ImGui.Unindent(6f);
+            ImGui.Spacing();
+        }
+
+        // 4. Advanced Depth, Occlusion & Quality (Collapsed by default)
         if (StudioTheme.GlassCollapsingHeader("Advanced Depth, Occlusion & Quality", hdrCyan))
         {
             ImGui.Indent(6f);

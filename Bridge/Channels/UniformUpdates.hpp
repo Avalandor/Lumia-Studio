@@ -128,6 +128,10 @@ static void ResolveColorUniforms(effect_runtime *runtime)
     g_cu.bloom1         = FindEffectUniform(runtime, FX_NAME, "HCB_Bloom1");
     g_cu.bloom2         = FindEffectUniform(runtime, FX_NAME, "HCB_Bloom2");
     g_cu.ca0            = FindEffectUniform(runtime, FX_NAME, "HCB_CA0");
+    g_cu.grain0         = FindEffectUniform(runtime, FX_NAME, "HCB_Grain0");
+    g_cu.optFinish0     = FindEffectUniform(runtime, FX_NAME, "HCB_OptFinish0");
+    g_cu.optFinish1     = FindEffectUniform(runtime, FX_NAME, "HCB_OptFinish1");
+    g_cu.leak0          = FindEffectUniform(runtime, FX_NAME, "HCB_Leak0");
 
     if (!g_cu.resolved || g_cu.curveLUT.handle != prevCurveHandle)
         g_cCurveDirty = true;
@@ -232,6 +236,8 @@ static void ResolveGodRaysUniforms(effect_runtime *runtime)
     g_ru.thresh0  = FindEffectUniform(runtime, FX_NAME, "HGR_Thresh0");
     g_ru.depth0   = FindEffectUniform(runtime, FX_NAME, "HGR_Depth0");
     g_ru.flagsInt = FindEffectUniform(runtime, FX_NAME, "HGR_FlagsInt");
+    g_ru.mist0    = FindEffectUniform(runtime, FX_NAME, "HGR_Mist0");
+    g_ru.mist1    = FindEffectUniform(runtime, FX_NAME, "HGR_Mist1");
 
     g_ru.resolved = true;
 }
@@ -267,6 +273,7 @@ static void ResolveStageDepthUniforms(effect_runtime *runtime)
     g_sdu.transform0 = FindEffectUniform(runtime, FX_NAME, "HSD_Transform0");
     g_sdu.color0     = FindEffectUniform(runtime, FX_NAME, "HSD_Color0");
     g_sdu.color1     = FindEffectUniform(runtime, FX_NAME, "HSD_Color1");
+    g_sdu.wrap0      = FindEffectUniform(runtime, FX_NAME, "HSD_Wrap0");
     g_sdu.modesInt   = FindEffectUniform(runtime, FX_NAME, "HSD_ModesInt");
 
     g_sdu.resolved = true;

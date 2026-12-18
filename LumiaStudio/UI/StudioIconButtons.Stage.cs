@@ -241,7 +241,7 @@ public static partial class StudioIconButtons
         [
             "Stage Depth\nDepth-keyed virtual backdrops & studio cyclorama behind your character",
             "3D Particles\nDepth-occluded sakura petals, snow, feathers, butterflies & bokeh",
-            "Camera Viewfinder\nLive mirrorless / rangefinder / cinema HUD & screenshot stamper",
+            "Overlay\nCamera viewfinders, live broadcast & social feed HUD + screenshot stamper",
             "Stickers & Layers\nMulti-layer transparent PNG stickers, AF boxes, frames & watermarks",
             "Vertical Preview\nLive 90 deg upright portrait previewer & lossless Auto-Crop",
         ];

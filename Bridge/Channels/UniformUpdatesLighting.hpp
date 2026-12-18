@@ -136,7 +136,7 @@ static void UpdateStudioChannel(effect_runtime *runtime, uint32_t frameTick)
         };
         const int32_t flags[4]   = {
             SafeInt(L.enabled, 0, 1),
-            SafeInt(L.type, 0, 9),
+            SafeInt(L.type, 0, 10),
             SafeInt(L.gobo, 0, 8),
             SafeInt(L.castShadow, -1, 7)
         };
@@ -371,5 +371,15 @@ static void UpdateGodRaysChannel(effect_runtime *runtime, uint32_t frameTick)
         SafeInt(snap.flagsInt[0], 16, 128),
         SafeInt(snap.flagsInt[1], 0, 2),
         SafeInt(snap.flagsInt[2], 0, 63),
-        0);
+        SafeInt(snap.flagsInt[3], 0, 1000));
+    SetFloat4(runtime, g_ru.mist0,
+        SafeFloat(snap.mist0[0], 0.0f, 1.0f, 0.0f),
+        SafeFloat(snap.mist0[1], 0.0f, 60.0f, 4.0f),
+        SafeFloat(snap.mist0[2], 1.0f, 160.0f, 28.0f),
+        SafeFloat(snap.mist0[3], 0.0f, 1.0f, 0.35f));
+    SetFloat4(runtime, g_ru.mist1,
+        SafeFloat(snap.mist1[0], 0.0f, 1.0f, 0.76f),
+        SafeFloat(snap.mist1[1], 0.0f, 1.0f, 0.84f),
+        SafeFloat(snap.mist1[2], 0.0f, 1.0f, 0.94f),
+        SafeFloat(snap.mist1[3], 0.0f, 1.0f, 0.45f));
 }
