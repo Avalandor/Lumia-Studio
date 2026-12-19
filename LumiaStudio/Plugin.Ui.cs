@@ -71,12 +71,15 @@ public sealed partial class Plugin
                     bool stageLive = _stageDepthState.Enabled || _particlesState.Enabled || _config.ViewfinderEnabled || _config.StickersEnabled || _config.VerticalPreviewEnabled;
 
                     int prevMode = _workspaceMode;
-                    _workspaceMode = StudioIconButtons.DrawWorkspaceSwitcher(_workspaceMode, lightLive, colorLive, stageLive, HasUnreadPatchNotes());
+                    bool hasShaderUpdate = HasPendingShaderUpdate();
+                    _workspaceMode = StudioIconButtons.DrawWorkspaceSwitcher(_workspaceMode, lightLive, colorLive, stageLive, HasUnreadPatchNotes(), hasShaderUpdate);
                     if (_workspaceMode != prevMode && _workspaceMode <= 2)
                     {
                         _config.LastWorkspaceMode = _workspaceMode;
                         if (_config.StartupWorkspace == 3) SaveConfig();
                     }
+                    if (hasShaderUpdate && !_shaderUpdateBannerDismissed && _workspaceMode != 3)
+                        DrawShaderUpdateBanner();
                     ImGui.Spacing();
 
                     switch (_workspaceMode)
@@ -1239,8 +1242,10 @@ public sealed partial class Plugin
         int readyCount = (ssgiSt == 2 ? 1 : 0) + (lightSt == 2 ? 1 : 0) + (raysSt == 2 ? 1 : 0)
                        + (dofSt == 2 ? 1 : 0) + (colorSt == 2 ? 1 : 0) + (vertSt == 2 ? 1 : 0)
                        + (stageSt == 2 ? 1 : 0) + (fxSt == 2 ? 1 : 0);
-        bool anyMissingShader = ssgiSt == 0 || lightSt == 0 || raysSt == 0 || dofSt == 0 || colorSt == 0 || vertSt == 0 || stageSt == 0 || fxSt == 0 || godRaysOldShader;
-        int summaryLevel = readyCount == 8 ? 2 : (anyMissingShader && !godRaysOldShader ? 0 : 1);
+        GetPendingShaderUpdates(out int outdatedFxCount, out int missingFxCount, out string pendingNames);
+        bool anyOutdatedFx = outdatedFxCount > 0 || godRaysOldShader;
+        bool anyMissingShader = ssgiSt == 0 || lightSt == 0 || raysSt == 0 || dofSt == 0 || colorSt == 0 || vertSt == 0 || stageSt == 0 || fxSt == 0 || missingFxCount > 0 || anyOutdatedFx;
+        int summaryLevel = (readyCount == 8 && !anyOutdatedFx && missingFxCount == 0) ? 2 : (anyMissingShader && !anyOutdatedFx ? 0 : 1);
 
         static string FmtSh(int st) => st == 2 ? "Ready" : (st == 1 ? "Disabled" : "Not Installed");
         string summaryTip =
@@ -1253,11 +1258,21 @@ public sealed partial class Plugin
             $"  Vertical Preview: {FmtSh(vertSt)}\n" +
             $"  Stage Depth: {FmtSh(stageSt)}\n" +
             $"  3D Particles: {FmtSh(fxSt)}" +
-            (summaryLevel == 1 && !godRaysOldShader ? "\n\nClick to enable all disabled shaders." : string.Empty);
+            (outdatedFxCount > 0 ? $"\n\nUpdate available ({outdatedFxCount}): {pendingNames}\nClick 'Update & Reload' to install the latest bundled shaders." : string.Empty) +
+            (summaryLevel == 1 && !anyOutdatedFx ? "\n\nClick to enable all disabled shaders." : string.Empty);
 
-        string summaryLabel = godRaysOldShader ? "Shaders: Update" : $"Shaders {readyCount}/8";
+        string summaryLabel = anyOutdatedFx
+            ? (outdatedFxCount > 0 ? $"Shaders: {outdatedFxCount} Update{(outdatedFxCount == 1 ? "" : "s")}" : "Shaders: Update")
+            : $"Shaders {readyCount}/8";
         StudioTheme.DrawStatusPill(summaryLabel, summaryLevel, summaryTip, () =>
         {
+            if (anyOutdatedFx && _shaderInstaller.HasBundledShaders)
+            {
+                _shaderUpdateBannerDismissed = false;
+                if (_workspaceMode != 3)
+                    ExecuteOneClickShaderUpdateAndReload();
+                return;
+            }
             if (ssgiSt == 1)  _ssgiEnableReqSeq++;
             if (lightSt == 1) _lightEnableReqSeq++;
             if (raysSt == 1 && !godRaysOldShader) _godRaysEnableReqSeq++;
@@ -1268,13 +1283,16 @@ public sealed partial class Plugin
             if (fxSt == 1)    _particlesEnableReqSeq++;
         });
 
-        if (anyMissingShader && _shaderInstaller.HasBundledShaders && _workspaceMode != 3)
+        if (anyMissingShader && _shaderInstaller.HasBundledShaders && _workspaceMode != 3 && _shaderUpdateBannerDismissed)
         {
             ImGui.SameLine(0, 8);
-            if (ImGui.SmallButton(godRaysOldShader ? "Update Shaders" : "Install Shaders"))
-                _workspaceMode = 3;
+            if (ImGui.SmallButton(anyOutdatedFx ? "Update & Reload" : "Install Shaders"))
+            {
+                if (anyOutdatedFx) ExecuteOneClickShaderUpdateAndReload();
+                else _workspaceMode = 3;
+            }
             if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("Open Settings -> Guided Shader Setup to install/update the core .fx shaders.");
+                ImGui.SetTooltip("Install/update the bundled core .fx shaders and Smart Fast Reload ReShade.");
         }
 
         // Compact 1-Click ReShade / GShade Reload pill button (Bridge v1.0.0+ full, v1.3.2+ Smart Fast Reload)
@@ -1301,6 +1319,176 @@ public sealed partial class Plugin
             ImGui.SameLine(0, 5);
             StudioTheme.DrawVersionPill("Reloaded", StudioTheme.StatusGreen, _reshadeReloadNotice);
         }
+    }
+
+    private bool HasPendingShaderUpdate()
+    {
+        if (_devSimulateShaderUpdate)
+            return true;
+        return _shaderInstaller != null && _shaderInstaller.HasBundledShaders && _shaderInstaller.AnyMissingOrOutdated;
+    }
+
+    private void GetPendingShaderUpdates(out int updateCount, out int missingCount, out string namesSummary)
+    {
+        if (_devSimulateShaderUpdate)
+        {
+            updateCount = 3;
+            missingCount = 0;
+            namesSummary = "StudioLight, ColorStudio, OpticsDOF (Dev Preview)";
+            return;
+        }
+
+        updateCount = 0;
+        missingCount = 0;
+        namesSummary = string.Empty;
+        if (_shaderInstaller == null)
+            return;
+
+        var names = new List<string>(8);
+        foreach (var st in _shaderInstaller.Statuses)
+        {
+            if (st.State == ShaderInstallState.UpdateAvailable)
+            {
+                updateCount++;
+                names.Add(FormatShortShaderName(st.FileName));
+            }
+            else if (st.State == ShaderInstallState.Missing)
+            {
+                missingCount++;
+                names.Add(FormatShortShaderName(st.FileName));
+            }
+        }
+        namesSummary = names.Count <= 3
+            ? string.Join(", ", names)
+            : $"{string.Join(", ", names.Take(3))} +{names.Count - 3} more";
+    }
+
+    private static string FormatShortShaderName(string fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName)) return string.Empty;
+        string s = Path.GetFileNameWithoutExtension(fileName);
+        if (s.StartsWith("Lumia_", StringComparison.OrdinalIgnoreCase))
+            s = s[6..];
+        return s.Replace("_Studio", string.Empty, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void ExecuteOneClickShaderUpdateAndReload()
+    {
+        if (_devSimulateShaderUpdate)
+        {
+            _devSimulateShaderUpdate = false;
+            _shaderUpdateBannerDismissed = false;
+            _reshadeReloadNotice = "Dev preview cleared (simulated shader update).";
+            _reshadeReloadNoticeUntilMs = Environment.TickCount64 + 3500;
+            return;
+        }
+
+        if (_shaderInstaller == null)
+            return;
+
+        string targetDir = _shaderInstaller.DetectedTargetDir;
+
+        if (string.IsNullOrWhiteSpace(targetDir) || ShaderInstaller.IsManagedGShadePath(targetDir))
+        {
+            _workspaceMode = 3;
+            return;
+        }
+
+        var res = _shaderInstaller.InstallOrUpdate(targetDir, forceOverwriteModified: false);
+        if (res.Installed > 0 || res.Updated > 0)
+        {
+            TriggerReshadeReload(forceFull: false);
+            _reshadeReloadNotice = $"Updated {res.Installed + res.Updated} shader(s) & triggered Smart Fast Reload.";
+            _reshadeReloadNoticeUntilMs = Environment.TickCount64 + 5000;
+        }
+        else if (res.SkippedModified > 0)
+        {
+            _workspaceMode = 3;
+        }
+    }
+
+    private void DrawShaderUpdateBanner()
+    {
+        GetPendingShaderUpdates(out int updateCount, out int missingCount, out string namesSummary);
+        int totalPending = updateCount + missingCount;
+        if (totalPending <= 0)
+            return;
+
+        ImGui.Spacing();
+        float availW = ImGui.GetContentRegionAvail().X;
+        const float bannerH = 40f;
+        Vector2 origin = ImGui.GetCursorScreenPos();
+        Vector2 maxPos = origin + new Vector2(availW, bannerH);
+        var dl = ImGui.GetWindowDrawList();
+
+        // Opsi 1: Soft Amber Frosted Glass Banner
+        uint bgCol  = ImGui.ColorConvertFloat4ToU32(new Vector4(0.96f, 0.62f, 0.08f, 0.14f));
+        uint brdCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.98f, 0.75f, 0.22f, 0.56f));
+        uint triCol = ImGui.ColorConvertFloat4ToU32(new Vector4(1.00f, 0.78f, 0.24f, 0.96f));
+        uint excCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.10f, 0.12f, 0.16f, 0.98f));
+        dl.AddRectFilled(origin, maxPos, bgCol, 6f);
+        dl.AddRect(origin, maxPos, brdCol, 6f, ImDrawFlags.None, 1.0f);
+
+        // Crisp vector warning triangle on left
+        Vector2 tc = new(origin.X + 16f, origin.Y + bannerH * 0.5f);
+        dl.AddTriangleFilled(
+            new Vector2(tc.X, tc.Y - 7.5f),
+            new Vector2(tc.X - 7.5f, tc.Y + 6.5f),
+            new Vector2(tc.X + 7.5f, tc.Y + 6.5f),
+            triCol);
+        dl.AddLine(new Vector2(tc.X, tc.Y - 3.2f), new Vector2(tc.X, tc.Y + 1.4f), excCol, 1.8f);
+        dl.AddCircleFilled(new Vector2(tc.X, tc.Y + 4.1f), 1.1f, excCol, 8);
+
+        string title = (updateCount > 0 && missingCount == 0)
+            ? $"{updateCount} Shader{(updateCount == 1 ? "" : "s")} need update"
+            : (missingCount > 0 && updateCount == 0)
+                ? $"{missingCount} Core Shader{(missingCount == 1 ? "" : "s")} missing"
+                : $"{totalPending} Shaders need install/update";
+
+        string btnLabel = (missingCount > 0 && updateCount == 0) ? "Install & Reload" : "Update & Reload";
+        float btnW = ImGui.CalcTextSize(btnLabel).X + 18f;
+        float closeW = 20f;
+        float rightAreaW = btnW + closeW + 14f;
+        float textMaxX = maxPos.X - rightAreaW - 8f;
+
+        dl.PushClipRect(new Vector2(origin.X + 28f, origin.Y + 2f), new Vector2(MathF.Max(origin.X + 60f, textMaxX), maxPos.Y - 2f), true);
+        dl.AddText(new Vector2(origin.X + 30f, origin.Y + 5f),
+            ImGui.ColorConvertFloat4ToU32(new Vector4(1.00f, 0.88f, 0.56f, 1f)), title);
+        dl.AddText(new Vector2(origin.X + 30f, origin.Y + 21f),
+            ImGui.ColorConvertFloat4ToU32(new Vector4(0.96f, 0.90f, 0.76f, 0.78f)), namesSummary);
+        dl.PopClipRect();
+
+        // Action buttons pinned cleanly on the right
+        float btnY = origin.Y + (bannerH - 22f) * 0.5f;
+        ImGui.SetCursorScreenPos(new Vector2(maxPos.X - rightAreaW + 2f, btnY));
+        ImGui.PushStyleColor(ImGuiCol.Button,        new Vector4(0.92f, 0.58f, 0.08f, 0.34f));
+        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.98f, 0.68f, 0.14f, 0.52f));
+        ImGui.PushStyleColor(ImGuiCol.ButtonActive,  new Vector4(0.86f, 0.52f, 0.06f, 0.65f));
+        ImGui.PushStyleColor(ImGuiCol.Border,        new Vector4(1.00f, 0.78f, 0.24f, 0.75f));
+        ImGui.PushStyleColor(ImGuiCol.Text,          new Vector4(1.00f, 0.95f, 0.82f, 1.00f));
+        ImGui.PushStyleVar(ImGuiStyleVar.FrameBorderSize, 1.0f);
+        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 4.0f);
+        if (ImGui.Button($"{btnLabel}##fx_upd_banner", new Vector2(btnW, 22f)))
+            ExecuteOneClickShaderUpdateAndReload();
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip($"Install/update bundled shaders ({namesSummary}) and run Smart Fast Reload.");
+        ImGui.PopStyleVar(2);
+        ImGui.PopStyleColor(5);
+
+        ImGui.SetCursorScreenPos(new Vector2(maxPos.X - closeW - 4f, btnY));
+        ImGui.PushStyleColor(ImGuiCol.Button,        new Vector4(0f, 0f, 0f, 0f));
+        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(1f, 0.80f, 0.30f, 0.20f));
+        ImGui.PushStyleColor(ImGuiCol.ButtonActive,  new Vector4(1f, 0.80f, 0.30f, 0.32f));
+        ImGui.PushStyleColor(ImGuiCol.Text,          new Vector4(1f, 0.88f, 0.60f, 0.78f));
+        if (ImGui.Button("x##fx_upd_dismiss", new Vector2(closeW, 22f)))
+            _shaderUpdateBannerDismissed = true;
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Dismiss banner for this session (you can still update anytime in Settings).");
+        ImGui.PopStyleColor(4);
+
+        // Advance cursor cleanly past the banner
+        ImGui.SetCursorScreenPos(new Vector2(origin.X, maxPos.Y));
+        ImGui.Dummy(new Vector2(availW, 1f));
     }
 
     private void DrawVerticalPreviewToolbarButton(Vector2 toolSize)

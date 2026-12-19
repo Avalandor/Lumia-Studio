@@ -33,6 +33,15 @@ public sealed class SettingsView
     private bool   _forceOverwriteModified = false;
     private string _lastReloadNoteShown = string.Empty;
     private bool   _prevNeedsSetupAttention = false;
+    private int    _activeSubTab = 0; // 0=Setup & Shaders, 1=General & UI, 2=Engine v2.0, 3=Diagnostics & System
+
+    private static readonly string[] SubTabNames =
+    [
+        "Setup & Shaders",
+        "General & UI",
+        "Engine v2.0",
+        "Diagnostics & System",
+    ];
 
     public void DrawWorkspace(
         StudioConfig cfg,
@@ -94,7 +103,23 @@ public sealed class SettingsView
             _lastReloadNoteShown = string.Empty;
         }
 
+        bool needsSetupAttention = bridgeLoader.State != BridgeHostState.Ready
+                                || shaderInstaller.AnyMissingOrOutdated
+                                || shaderInstaller.HasDuplicateOrMisplaced;
+        if (needsSetupAttention && !_prevNeedsSetupAttention)
+            _activeSubTab = 0;
+        _prevNeedsSetupAttention = needsSetupAttention;
+
         drawUnifiedStatusBar();
+        ImGui.Spacing();
+
+        string tabLabel = SubTabNames[Math.Clamp(_activeSubTab, 0, SubTabNames.Length - 1)];
+        int syncedFx = shaderInstaller.Statuses.Count(s => s.State == ShaderInstallState.UpToDate);
+        int totalFx  = Math.Max(1, shaderInstaller.Statuses.Count);
+        ImGui.TextDisabled($"Tab: {tabLabel}  |  Core Shaders: {syncedFx}/{totalFx}");
+
+        _activeSubTab = StudioIconButtons.DrawSettingsTabBar(_activeSubTab, needsSetupAttention);
+        ImGui.Spacing();
         ImGui.Separator();
         ImGui.Spacing();
 
@@ -107,19 +132,15 @@ public sealed class SettingsView
         Vector4 hdrCyan  = new(0.38f, 0.86f, 1.00f, 1f);
         Vector4 hdrAmber = new(1.00f, 0.80f, 0.30f, 1f);
         Vector4 hdrMint  = new(0.32f, 0.94f, 0.62f, 1f);
+        Vector4 colGreen = new(0.25f, 0.95f, 0.55f, 1f);
+        Vector4 colAmber = new(1.00f, 0.78f, 0.22f, 1f);
+        Vector4 colRed   = new(1.00f, 0.42f, 0.35f, 1f);
         bool dirty = false;
 
         // ====================================================================
-        //  0. EMBEDDED BRIDGE & GUIDED SHADER SETUP (OPT-IN)
+        //  SUB-TAB 0: SETUP & SHADERS (BRIDGE + GUIDED SHADER & PRESET SETUP)
         // ====================================================================
-        bool needsSetupAttention = bridgeLoader.State != BridgeHostState.Ready
-                                || shaderInstaller.AnyMissingOrOutdated
-                                || shaderInstaller.HasDuplicateOrMisplaced;
-        if (needsSetupAttention && !_prevNeedsSetupAttention)
-            ImGui.SetNextItemOpen(true, ImGuiCond.Always);
-        _prevNeedsSetupAttention = needsSetupAttention;
-
-        if (StudioTheme.GlassCollapsingHeader("ReShade Bridge & Guided Shader Setup", hdrCyan, ImGuiTreeNodeFlags.None))
+        if (_activeSubTab == 0 && StudioTheme.GlassCollapsingHeader("ReShade Bridge & Guided Shader Setup", hdrCyan, ImGuiTreeNodeFlags.DefaultOpen))
         {
             ImGui.Indent(6f);
 
@@ -390,44 +411,10 @@ public sealed class SettingsView
         }
 
         // ====================================================================
-        //  0.5. VERTICAL PREVIEWER & COMPOSITION GUIDE
+        //  SUB-TAB 1: GENERAL & UI (AUTOMATION, INTERFACE & DEFAULT GUARDS)
         // ====================================================================
-        if (StudioTheme.GlassCollapsingHeader("Vertical Previewer & Composition Guide", hdrMint, ImGuiTreeNodeFlags.None))
+        if (_activeSubTab == 1)
         {
-            ImGui.Indent(6f);
-            verticalPreviewer.DrawControls(
-                cfg,
-                saveConfig,
-                bridgeLoader.ReShadeBasePath,
-                cam,
-                vertPrevStatus,
-                bridgeVersion,
-                enableVertPrevShader,
-                () => { },
-                compact: false);
-            ImGui.Unindent(6f);
-            ImGui.Spacing();
-        }
-
-        // ====================================================================
-        //  0.6. CAMERA VIEWFINDER OVERLAY & SCREENSHOT BURN-IN
-        // ====================================================================
-        if (cameraViewfinder != null && StudioTheme.GlassCollapsingHeader("Frame Overlay & Screenshot Burn-In", hdrCyan, ImGuiTreeNodeFlags.None))
-        {
-            ImGui.Indent(6f);
-            cameraViewfinder.DrawControls(
-                cfg,
-                saveConfig,
-                inGpose,
-                bridgeLoader.ReShadeBasePath,
-                compactPopup: false);
-            ImGui.Unindent(6f);
-            ImGui.Spacing();
-        }
-
-        // ====================================================================
-        //  1. STARTUP & GPOSE AUTOMATION
-        // ====================================================================
         if (StudioTheme.GlassCollapsingHeader("Startup & GPose Automation", hdrCyan, ImGuiTreeNodeFlags.DefaultOpen))
         {
             ImGui.Indent(6f);
@@ -562,7 +549,7 @@ public sealed class SettingsView
         // ====================================================================
         //  3. DEFAULT MODULE GUARDS & WORKFLOW
         // ====================================================================
-        if (StudioTheme.GlassCollapsingHeader("Default Module Guards & Workflow", hdrMint, ImGuiTreeNodeFlags.DefaultOpen))
+        if (StudioTheme.GlassCollapsingHeader("Default Module Guards & Workflow", hdrMint, ImGuiTreeNodeFlags.None))
         {
             ImGui.Indent(6f);
 
@@ -615,17 +602,169 @@ public sealed class SettingsView
             ImGui.Spacing();
         }
 
+        ImGui.TextDisabled("Tip: Frame Overlay & Vertical Previewer settings now live in Stage & Framing.");
+        }
+
         // ====================================================================
-        //  4. BRIDGE DIAGNOSTICS & QUICK FOLDERS
+        //  SUB-TAB 2: ENGINE v2.0 (PRE-UI, G-BUFFER PBR & PRE-TONEMAP HDR)
         // ====================================================================
+        if (_activeSubTab == 2)
+        {
+            if (engineV2Ipc == null)
+            {
+                ImGui.TextDisabled("Lumia Engine v2.0 channel is unavailable.");
+            }
+            else if (StudioTheme.GlassCollapsingHeader("Lumia Engine v2.0 (Pre-UI, G-Buffer PBR & HDR)", hdrCyan, ImGuiTreeNodeFlags.DefaultOpen))
+            {
+                ImGui.Indent(6f);
+
+                ImGui.Bullet();
+                ImGui.TextUnformatted("Ch 8 Lumia Engine:");
+                ImGui.SameLine(0, 5);
+                if (engineV2Ipc.IsBridgeAlive)
+                    ImGui.TextColored(colGreen, $"READY ({engineV2Ipc.SwapchainWidth}x{engineV2Ipc.SwapchainHeight} {EngineV2BridgeIpc.FormatDxgiName(engineV2Ipc.SwapchainFormat)})");
+                else
+                    ImGui.TextColored(colAmber, "Waiting for Lumia Bridge v1.0.0+ (Restart FFXIV after update)");
+
+                ImGui.Spacing();
+                bool preUi = cfg.EnableNativePreUi;
+                if (ImGui.Checkbox("Enable Native Pre-UI Rendering (No FFKeepUI / REST Needed)", ref preUi))
+                {
+                    cfg.EnableNativePreUi = preUi;
+                    dirty = true;
+                    _toast = preUi
+                        ? "Native Pre-UI enabled — disable FFKeepUI/FFRestoreUI in ReShade for clean UI."
+                        : "Native Pre-UI disabled — returned to standard Present mode.";
+                }
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("Executes all ReShade effects cleanly BEFORE FFXIV draws nameplates and 2D HUD.\nEliminates the need for FFKeepUI / FFRestoreUI or REST, with automatic safe fallback on title/loading screens.");
+
+                ImGui.Bullet();
+                ImGui.TextUnformatted("Pre-UI Engine:");
+                ImGui.SameLine(0, 5);
+                Vector4 preUiCol = engineV2Ipc.PreUiState switch
+                {
+                    EngineV2FeatureState.Active               => colGreen,
+                    EngineV2FeatureState.ActiveKeepUiConflict => colAmber,
+                    EngineV2FeatureState.FallbackV1           => colRed,
+                    _                                         => new Vector4(0.75f, 0.80f, 0.88f, 1f),
+                };
+                ImGui.TextColored(preUiCol, EngineV2BridgeIpc.FormatFeatureState(engineV2Ipc.PreUiState));
+
+                if (engineV2Ipc.PreUiState == EngineV2FeatureState.ActiveKeepUiConflict)
+                {
+                    ImGui.PushStyleColor(ImGuiCol.Text, colAmber);
+                    ImGui.TextWrapped("Tip: Native Pre-UI is active! Turn off FFKeepUI & FFRestoreUI in ReShade's Home tab so they don't copy/overwrite your UI unnecessarily.");
+                    ImGui.PopStyleColor();
+                }
+
+                ImGui.Spacing();
+                ImGui.Separator();
+                ImGui.Spacing();
+
+                bool gbCap = cfg.EnableGBufferCapture;
+                if (ImGui.Checkbox("Enable Native G-Buffer PBR (Real Normals, Material & Albedo)", ref gbCap))
+                {
+                    cfg.EnableGBufferCapture = gbCap;
+                    dirty = true;
+                    _toast = gbCap
+                        ? "Native G-Buffer PBR enabled — StudioLight & SSGI now use FFXIV's true normals, roughness, skin mask & albedo!"
+                        : "Native G-Buffer PBR disabled — returned to standard depth normals (0 VRAM overhead).";
+                }
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("Feeds FFXIV's true G-Buffer Normals, Roughness, Skin SSS Mask, and Unlit Albedo directly into StudioLight & SSGI.\nEliminates depth-normal artifacts on faces/hair, enables per-pixel specular on eyes/metal, and auto-falls back cleanly if disabled.");
+
+                if (cfg.EnableGBufferCapture)
+                {
+                    ImGui.Indent(16f);
+                    int mrtSrc = cfg.GBufferUseSecondaryMrt ? 1 : 0;
+                    ImGui.SetNextItemWidth(260f);
+                    if (ImGui.Combo("G-Buffer MRT Source", ref mrtSrc, "Primary MRT (#1 — Main World/Opaque)\0Secondary MRT (#2 — Overlay/Detail)\0"))
+                    {
+                        cfg.GBufferUseSecondaryMrt = (mrtSrc == 1);
+                        dirty = true;
+                    }
+                    ImGui.Unindent(16f);
+                }
+
+                ImGui.Bullet();
+                ImGui.TextUnformatted("G-Buffer Engine:");
+                ImGui.SameLine(0, 5);
+                Vector4 gbCol = engineV2Ipc.GBufferState switch
+                {
+                    EngineV2FeatureState.Active     => colGreen,
+                    EngineV2FeatureState.FallbackV1 => colRed,
+                    _                               => new Vector4(0.75f, 0.80f, 0.88f, 1f),
+                };
+                ImGui.TextColored(gbCol, EngineV2BridgeIpc.FormatFeatureState(engineV2Ipc.GBufferState));
+
+                ImGui.Spacing();
+                ImGui.Separator();
+                ImGui.Spacing();
+
+                bool hdrCap = cfg.EnablePreTonemapHdr;
+                if (ImGui.Checkbox("Enable Native Pre-Tonemap HDR (True HDR Bokeh & Highlight Recovery)", ref hdrCap))
+                {
+                    cfg.EnablePreTonemapHdr = hdrCap;
+                    if (!hdrCap) engineV2Ipc.HdrInspectorMode = 0;
+                    dirty = true;
+                    _toast = hdrCap
+                        ? "Native Pre-Tonemap HDR enabled — OpticsDOF & ColorStudio now receive true >1.0 linear HDR headroom!"
+                        : "Native Pre-Tonemap HDR disabled — returned to standard SDR path (0 VRAM overhead).";
+                }
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("Captures FFXIV's linear floating-point HDR scene buffer (HS_HDR_SCENE) BEFORE FFXIV's SDR tonemapper clips >1.0 highlights.\nUnlocks glowing physical HDR bokeh orbs in OpticsDOF (Stacked & Real-Time), true Highlight Recovery & HDR Halation in ColorStudio, while keeping StudioLight/SSGI 100% preserved.");
+
+                if (cfg.EnablePreTonemapHdr)
+                {
+                    ImGui.Indent(16f);
+                    int hdrSrc = cfg.HdrUsePostVfxCapture ? 1 : 0;
+                    ImGui.SetNextItemWidth(285f);
+                    if (ImGui.Combo("HDR Capture Point", ref hdrSrc, "Scene HDR w/ Depth (Cleanest Pre-Bloom)\0Last Scene-Res Float RT (Post-VFX)\0"))
+                    {
+                        cfg.HdrUsePostVfxCapture = (hdrSrc == 1);
+                        dirty = true;
+                    }
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip("Scene HDR w/ Depth: captures right after opaque lighting, sky, water & VFX finish (strictly rejects 1/2-res bloom).\nLast Scene-Res Float RT: also includes any full-res post-VFX float combine pass before tonemapping.");
+
+                    int insp = engineV2Ipc.HdrInspectorMode;
+                    ImGui.SetNextItemWidth(285f);
+                    if (ImGui.Combo("Live HDR Inspector", ref insp, "Off (Normal Render)\0HDR Heatmap (>1.0 Cyan / >2.0 Gold / >4.0 Magenta)\0Raw Linear HDR Preview (AgX)\0"))
+                    {
+                        engineV2Ipc.HdrInspectorMode = insp;
+                    }
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip("Visualizes live >1.0 linear HDR headroom inside Lumia_ColorStudio.fx (resets automatically on restart).");
+                    ImGui.Unindent(16f);
+                }
+
+                ImGui.Bullet();
+                ImGui.TextUnformatted("Pre-Tonemap HDR:");
+                ImGui.SameLine(0, 5);
+                Vector4 hdrCol = engineV2Ipc.PreTonemapState switch
+                {
+                    EngineV2FeatureState.Active     => colGreen,
+                    EngineV2FeatureState.FallbackV1 => colRed,
+                    _                               => new Vector4(0.75f, 0.80f, 0.88f, 1f),
+                };
+                ImGui.TextColored(hdrCol, EngineV2BridgeIpc.FormatFeatureState(engineV2Ipc.PreTonemapState));
+
+                ImGui.Unindent(6f);
+                ImGui.Spacing();
+            }
+        }
+
+        // ====================================================================
+        //  SUB-TAB 3: DIAGNOSTICS, QUICK FOLDERS & MAINTENANCE
+        // ====================================================================
+        if (_activeSubTab == 3)
+        {
         if (StudioTheme.GlassCollapsingHeader("Bridge Diagnostics & Quick Folders", hdrAmber, ImGuiTreeNodeFlags.DefaultOpen))
         {
             ImGui.Indent(6f);
 
             ImGui.TextColored(hdrCyan, "Live 8-Channel Telemetry:");
-            Vector4 colGreen = new(0.25f, 0.95f, 0.55f, 1f);
-            Vector4 colAmber = new(1.00f, 0.78f, 0.22f, 1f);
-            Vector4 colRed   = new(1.00f, 0.42f, 0.35f, 1f);
 
             ImGui.Bullet();
             ImGui.TextUnformatted("Bridge Add-on:");
@@ -723,139 +862,6 @@ public sealed class SettingsView
             if (engineV2Ipc != null)
             {
                 ImGui.Spacing();
-                ImGui.Separator();
-                ImGui.Spacing();
-                ImGui.TextColored(hdrCyan, "Lumia Engine (Native Pre-UI & Diagnostics):");
-
-                bool preUi = cfg.EnableNativePreUi;
-                if (ImGui.Checkbox("Enable Native Pre-UI Rendering (No FFKeepUI / REST Needed)", ref preUi))
-                {
-                    cfg.EnableNativePreUi = preUi;
-                    dirty = true;
-                    _toast = preUi
-                        ? "Native Pre-UI enabled — disable FFKeepUI/FFRestoreUI in ReShade for clean UI."
-                        : "Native Pre-UI disabled — returned to standard Present mode.";
-                }
-                if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip("Executes all ReShade effects cleanly BEFORE FFXIV draws nameplates and 2D HUD.\nEliminates the need for FFKeepUI / FFRestoreUI or REST, with automatic safe fallback on title/loading screens.");
-
-                ImGui.Bullet();
-                ImGui.TextUnformatted("Ch 8 Lumia Engine:");
-                ImGui.SameLine(0, 5);
-                if (engineV2Ipc.IsBridgeAlive)
-                {
-                    ImGui.TextColored(colGreen, $"READY ({engineV2Ipc.SwapchainWidth}x{engineV2Ipc.SwapchainHeight} {EngineV2BridgeIpc.FormatDxgiName(engineV2Ipc.SwapchainFormat)})");
-                }
-                else
-                {
-                    ImGui.TextColored(colAmber, "Waiting for Lumia Bridge v1.0.0+ (Restart FFXIV after update)");
-                }
-
-                ImGui.Bullet();
-                ImGui.TextUnformatted("Pre-UI Engine:");
-                ImGui.SameLine(0, 5);
-                Vector4 preUiCol = engineV2Ipc.PreUiState switch
-                {
-                    EngineV2FeatureState.Active               => colGreen,
-                    EngineV2FeatureState.ActiveKeepUiConflict => colAmber,
-                    EngineV2FeatureState.FallbackV1           => colRed,
-                    _                                         => new Vector4(0.75f, 0.80f, 0.88f, 1f),
-                };
-                ImGui.TextColored(preUiCol, EngineV2BridgeIpc.FormatFeatureState(engineV2Ipc.PreUiState));
-
-                if (engineV2Ipc.PreUiState == EngineV2FeatureState.ActiveKeepUiConflict)
-                {
-                    ImGui.PushStyleColor(ImGuiCol.Text, colAmber);
-                    ImGui.TextWrapped("Tip: Native Pre-UI is active! Turn off FFKeepUI & FFRestoreUI in ReShade's Home tab so they don't copy/overwrite your UI unnecessarily.");
-                    ImGui.PopStyleColor();
-                }
-
-                bool gbCap = cfg.EnableGBufferCapture;
-                if (ImGui.Checkbox("Enable Native G-Buffer PBR (Real Normals, Material & Albedo)", ref gbCap))
-                {
-                    cfg.EnableGBufferCapture = gbCap;
-                    dirty = true;
-                    _toast = gbCap
-                        ? "Native G-Buffer PBR enabled — StudioLight & SSGI now use FFXIV's true normals, roughness, skin mask & albedo!"
-                        : "Native G-Buffer PBR disabled — returned to standard depth normals (0 VRAM overhead).";
-                }
-                if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip("Feeds FFXIV's true G-Buffer Normals, Roughness, Skin SSS Mask, and Unlit Albedo directly into StudioLight & SSGI.\nEliminates depth-normal artifacts on faces/hair, enables per-pixel specular on eyes/metal, and auto-falls back cleanly if disabled.");
-
-                if (cfg.EnableGBufferCapture)
-                {
-                    ImGui.Indent(16f);
-                    int mrtSrc = cfg.GBufferUseSecondaryMrt ? 1 : 0;
-                    ImGui.SetNextItemWidth(260f);
-                    if (ImGui.Combo("G-Buffer MRT Source", ref mrtSrc, "Primary MRT (#1 — Main World/Opaque)\0Secondary MRT (#2 — Overlay/Detail)\0"))
-                    {
-                        cfg.GBufferUseSecondaryMrt = (mrtSrc == 1);
-                        dirty = true;
-                    }
-                    ImGui.Unindent(16f);
-                }
-
-                ImGui.Bullet();
-                ImGui.TextUnformatted("G-Buffer Engine:");
-                ImGui.SameLine(0, 5);
-                Vector4 gbCol = engineV2Ipc.GBufferState switch
-                {
-                    EngineV2FeatureState.Active     => colGreen,
-                    EngineV2FeatureState.FallbackV1 => colRed,
-                    _                               => new Vector4(0.75f, 0.80f, 0.88f, 1f),
-                };
-                ImGui.TextColored(gbCol, EngineV2BridgeIpc.FormatFeatureState(engineV2Ipc.GBufferState));
-
-                ImGui.Spacing();
-                bool hdrCap = cfg.EnablePreTonemapHdr;
-                if (ImGui.Checkbox("Enable Native Pre-Tonemap HDR (True HDR Bokeh & Highlight Recovery)", ref hdrCap))
-                {
-                    cfg.EnablePreTonemapHdr = hdrCap;
-                    if (!hdrCap) engineV2Ipc.HdrInspectorMode = 0;
-                    dirty = true;
-                    _toast = hdrCap
-                        ? "Native Pre-Tonemap HDR enabled — OpticsDOF & ColorStudio now receive true >1.0 linear HDR headroom!"
-                        : "Native Pre-Tonemap HDR disabled — returned to standard SDR path (0 VRAM overhead).";
-                }
-                if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip("Captures FFXIV's linear floating-point HDR scene buffer (HS_HDR_SCENE) BEFORE FFXIV's SDR tonemapper clips >1.0 highlights.\nUnlocks glowing physical HDR bokeh orbs in OpticsDOF (Stacked & Real-Time), true Highlight Recovery & HDR Halation in ColorStudio, while keeping StudioLight/SSGI 100% preserved.");
-
-                if (cfg.EnablePreTonemapHdr)
-                {
-                    ImGui.Indent(16f);
-                    int hdrSrc = cfg.HdrUsePostVfxCapture ? 1 : 0;
-                    ImGui.SetNextItemWidth(285f);
-                    if (ImGui.Combo("HDR Capture Point", ref hdrSrc, "Scene HDR w/ Depth (Cleanest Pre-Bloom)\0Last Scene-Res Float RT (Post-VFX)\0"))
-                    {
-                        cfg.HdrUsePostVfxCapture = (hdrSrc == 1);
-                        dirty = true;
-                    }
-                    if (ImGui.IsItemHovered())
-                        ImGui.SetTooltip("Scene HDR w/ Depth: captures right after opaque lighting, sky, water & VFX finish (strictly rejects 1/2-res bloom).\nLast Scene-Res Float RT: also includes any full-res post-VFX float combine pass before tonemapping.");
-
-                    int insp = engineV2Ipc.HdrInspectorMode;
-                    ImGui.SetNextItemWidth(285f);
-                    if (ImGui.Combo("Live HDR Inspector", ref insp, "Off (Normal Render)\0HDR Heatmap (>1.0 Cyan / >2.0 Gold / >4.0 Magenta)\0Raw Linear HDR Preview (AgX)\0"))
-                    {
-                        engineV2Ipc.HdrInspectorMode = insp;
-                    }
-                    if (ImGui.IsItemHovered())
-                        ImGui.SetTooltip("Visualizes live >1.0 linear HDR headroom inside Lumia_ColorStudio.fx (resets automatically on restart).");
-                    ImGui.Unindent(16f);
-                }
-
-                ImGui.Bullet();
-                ImGui.TextUnformatted("Pre-Tonemap HDR:");
-                ImGui.SameLine(0, 5);
-                Vector4 hdrCol = engineV2Ipc.PreTonemapState switch
-                {
-                    EngineV2FeatureState.Active     => colGreen,
-                    EngineV2FeatureState.FallbackV1 => colRed,
-                    _                               => new Vector4(0.75f, 0.80f, 0.88f, 1f),
-                };
-                ImGui.TextColored(hdrCol, EngineV2BridgeIpc.FormatFeatureState(engineV2Ipc.PreTonemapState));
-
-                ImGui.Spacing();
                 bool canCapture = engineV2Ipc.IsBridgeAlive && !engineV2Ipc.IsCapturePending;
                 if (!canCapture) ImGui.BeginDisabled();
                 if (ImGui.Button(engineV2Ipc.IsCapturePending ? "Capturing Next Frame..." : "Capture 1-Frame FFXIV Render Pass Map"))
@@ -918,6 +924,7 @@ public sealed class SettingsView
         {
             if (ImGui.Button("Reset Settings to Factory Defaults"))
                 _confirmResetUntil = now + 5.0;
+        }
         }
 
         if (!string.IsNullOrEmpty(_toast))

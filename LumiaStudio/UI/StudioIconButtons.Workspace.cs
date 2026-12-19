@@ -347,7 +347,7 @@ public static partial class StudioIconButtons
     // ========================================================================
     //  STUDIO v2.0 — PERSISTENT WORKSPACE SWITCHER (HUB | LIGHTING | COLOR | STAGE | SETTINGS)
     // ========================================================================
-    public static int DrawWorkspaceSwitcher(int activeMode, bool lightingLive, bool colorLive, bool stageLive = false, bool hasUnreadPatchNotes = false)
+    public static int DrawWorkspaceSwitcher(int activeMode, bool lightingLive, bool colorLive, bool stageLive = false, bool hasUnreadPatchNotes = false, bool hasShaderUpdate = false)
     {
         float availW = ImGui.GetContentRegionAvail().X;
         const float gap = 4f;
@@ -397,7 +397,7 @@ public static partial class StudioIconButtons
         ImGui.SameLine(0, gap);
         // 3: Settings (Gear icon)
         if (DrawSwitcherGearButton("##ws_settings", new Vector2(gearW, h), activeMode == 3,
-            new Vector4(0.45f, 0.85f, 1.00f, 1f), dl))
+            new Vector4(0.45f, 0.85f, 1.00f, 1f), dl, hasShaderUpdate))
             activeMode = 3;
 
         return activeMode;
@@ -472,7 +472,7 @@ public static partial class StudioIconButtons
     }
 
     private static bool DrawSwitcherGearButton(
-        string id, Vector2 size, bool active, Vector4 accent, ImDrawListPtr dl)
+        string id, Vector2 size, bool active, Vector4 accent, ImDrawListPtr dl, bool hasShaderUpdate = false)
     {
         size = new Vector2(MathF.Max(28f, size.X), MathF.Max(22f, size.Y));
         Vector2 origin = ImGui.GetCursorScreenPos();
@@ -510,8 +510,17 @@ public static partial class StudioIconButtons
             dl.AddLine(c + dir * 4.7f, c + dir * 6.8f, uFg, 1.8f);
         }
 
+        if (hasShaderUpdate)
+        {
+            Vector2 dot = new(maxPos.X - 5.5f, origin.Y + 5.5f);
+            dl.AddCircleFilled(dot, 4.2f, U32(1.00f, 0.72f, 0.18f, 0.34f), 12);
+            dl.AddCircleFilled(dot, 2.5f, U32(1.00f, 0.78f, 0.24f, 1.00f), 12);
+        }
+
         if (hov)
-            ImGui.SetTooltip("Studio Settings\nAutomation, Window Opacity, 3D Gizmo Scale, Defaults & Bridge Diagnostics.");
+            ImGui.SetTooltip(hasShaderUpdate
+                ? "Studio Settings (Shader update available!)\nClick to open Guided Shader Setup, Automation, & Diagnostics."
+                : "Studio Settings\nAutomation, Window Opacity, 3D Gizmo Scale, Defaults & Bridge Diagnostics.");
 
         return clicked;
     }
@@ -830,5 +839,96 @@ public static partial class StudioIconButtons
         }
 
         return activeSubTab;
+    }
+
+    public static int DrawSettingsTabBar(int activeTab, bool setupAttention = false)
+    {
+        string[] tips =
+        [
+            "Setup & Shaders\nReShade 6 Bridge, Guided Core Shader & Master Preset Installer",
+            "General & UI\nStartup & GPose Automation, Window Opacity, 3D Gizmo & Default Guards",
+            "Engine v2.0 (Advanced)\nNative Pre-UI Rendering, Native G-Buffer PBR & True Pre-Tonemap HDR",
+            "Diagnostics & System\nBridge Health, Support Report, Frame Pass Capture, Preset Folders & Reset",
+        ];
+
+        Vector4 accent = new(0.45f, 0.85f, 1.00f, 1f);
+        float availW = ImGui.GetContentRegionAvail().X;
+        const float gap = 4f;
+        float tabW = MathF.Max(44f, MathF.Floor((availW - gap * 3f) / 4f));
+        const float tabH = 30f;
+        var dl = ImGui.GetWindowDrawList();
+
+        for (int i = 0; i < 4; i++)
+        {
+            if (i > 0) ImGui.SameLine(0, gap);
+            Vector2 p0 = ImGui.GetCursorScreenPos();
+            Vector2 sz = new(tabW, tabH);
+            Vector2 p1 = p0 + sz;
+
+            if (ImGui.InvisibleButton($"##settings_vtab_{i}", sz))
+                activeTab = i;
+
+            bool isAct = activeTab == i;
+            bool hov = ImGui.IsItemHovered();
+            StudioTheme.DrawGlassCardBackground(dl, p0, p1, accent, 6f, isAct, hov);
+            if (isAct)
+            {
+                dl.AddRectFilled(
+                    new Vector2(p0.X + 6f, p1.Y - 2.6f),
+                    new Vector2(p1.X - 6f, p1.Y),
+                    ImGui.ColorConvertFloat4ToU32(accent), 1.5f);
+            }
+
+            Vector2 c = (p0 + p1) * 0.5f + new Vector2(0f, -0.5f);
+            uint col = ImGui.ColorConvertFloat4ToU32(isAct ? accent : (hov ? new Vector4(0.92f, 0.94f, 0.99f, 1f) : new Vector4(0.68f, 0.71f, 0.78f, 0.90f)));
+
+            switch (i)
+            {
+                case 0: // Setup & Shaders (download/install tray)
+                    dl.AddLine(c + new Vector2(0f, -6.2f), c + new Vector2(0f, 2.2f), col, 1.6f);
+                    dl.AddLine(c + new Vector2(-3.4f, -1.0f), c + new Vector2(0f, 2.4f), col, 1.6f);
+                    dl.AddLine(c + new Vector2(3.4f, -1.0f), c + new Vector2(0f, 2.4f), col, 1.6f);
+                    dl.AddLine(c + new Vector2(-6.2f, 5.6f), c + new Vector2(6.2f, 5.6f), col, 1.6f);
+                    dl.AddLine(c + new Vector2(-6.2f, 2.4f), c + new Vector2(-6.2f, 5.6f), col, 1.5f);
+                    dl.AddLine(c + new Vector2(6.2f, 2.4f), c + new Vector2(6.2f, 5.6f), col, 1.5f);
+                    if (setupAttention)
+                    {
+                        Vector2 dot = new(p1.X - 8.5f, p0.Y + 6.5f);
+                        dl.AddCircleFilled(dot, 4.0f, U32(1.00f, 0.72f, 0.18f, 0.34f), 12);
+                        dl.AddCircleFilled(dot, 2.4f, U32(1.00f, 0.78f, 0.24f, 1.00f), 12);
+                    }
+                    break;
+                case 1: // General & UI (horizontal tuning sliders)
+                    dl.AddLine(c + new Vector2(-6.5f, -3.2f), c + new Vector2(6.5f, -3.2f), col, 1.4f);
+                    dl.AddCircleFilled(c + new Vector2(2.2f, -3.2f), 2.2f, col, 12);
+                    dl.AddLine(c + new Vector2(-6.5f, 3.2f), c + new Vector2(6.5f, 3.2f), col, 1.4f);
+                    dl.AddCircleFilled(c + new Vector2(-2.2f, 3.2f), 2.2f, col, 12);
+                    break;
+                case 2: // Engine v2.0 (chip / GPU core)
+                    dl.AddRect(c + new Vector2(-4.4f, -4.4f), c + new Vector2(4.4f, 4.4f), col, 1.6f, ImDrawFlags.None, 1.5f);
+                    dl.AddRectFilled(c + new Vector2(-1.8f, -1.8f), c + new Vector2(1.8f, 1.8f), col, 0.8f);
+                    dl.AddLine(c + new Vector2(-2.0f, -6.8f), c + new Vector2(-2.0f, -4.4f), col, 1.3f);
+                    dl.AddLine(c + new Vector2(2.0f, -6.8f), c + new Vector2(2.0f, -4.4f), col, 1.3f);
+                    dl.AddLine(c + new Vector2(-2.0f, 4.4f), c + new Vector2(-2.0f, 6.8f), col, 1.3f);
+                    dl.AddLine(c + new Vector2(2.0f, 4.4f), c + new Vector2(2.0f, 6.8f), col, 1.3f);
+                    dl.AddLine(c + new Vector2(-6.8f, -2.0f), c + new Vector2(-4.4f, -2.0f), col, 1.3f);
+                    dl.AddLine(c + new Vector2(-6.8f, 2.0f), c + new Vector2(-4.4f, 2.0f), col, 1.3f);
+                    dl.AddLine(c + new Vector2(4.4f, -2.0f), c + new Vector2(6.8f, -2.0f), col, 1.3f);
+                    dl.AddLine(c + new Vector2(4.4f, 2.0f), c + new Vector2(6.8f, 2.0f), col, 1.3f);
+                    break;
+                case 3: // Diagnostics & System (heartbeat / pulse graph)
+                    dl.AddLine(c + new Vector2(-7.0f, 1.0f), c + new Vector2(-3.5f, 1.0f), col, 1.5f);
+                    dl.AddLine(c + new Vector2(-3.5f, 1.0f), c + new Vector2(-1.4f, -5.2f), col, 1.6f);
+                    dl.AddLine(c + new Vector2(-1.4f, -5.2f), c + new Vector2(1.4f, 5.2f), col, 1.6f);
+                    dl.AddLine(c + new Vector2(1.4f, 5.2f), c + new Vector2(3.5f, -0.5f), col, 1.6f);
+                    dl.AddLine(c + new Vector2(3.5f, -0.5f), c + new Vector2(7.0f, -0.5f), col, 1.5f);
+                    break;
+            }
+
+            if (hov)
+                ImGui.SetTooltip(tips[i]);
+        }
+
+        return activeTab;
     }
 }

@@ -134,6 +134,8 @@ public sealed partial class Plugin : IDalamudPlugin
     private long _reshadeReloadDeadlineMs = 0;
     private long _reshadeReloadNoticeUntilMs = 0;
     private string _reshadeReloadNotice = string.Empty;
+    private bool _shaderUpdateBannerDismissed = false;
+    private bool _devSimulateShaderUpdate = false;
 
     public Plugin(
         IDalamudPluginInterface pluginInterface,
@@ -388,6 +390,14 @@ public sealed partial class Plugin : IDalamudPlugin
             _config.LastSeenPatchNotesVersion = string.Empty;
             SaveConfig();
             if (_hubSubTab == 2) _hubSubTab = 0;
+            _windowOpen = true;
+            return;
+        }
+        if (sub.Equals("shaderupdate", StringComparison.OrdinalIgnoreCase) ||
+            sub.Equals("fxupdate", StringComparison.OrdinalIgnoreCase))
+        {
+            _devSimulateShaderUpdate = !_devSimulateShaderUpdate;
+            _shaderUpdateBannerDismissed = false;
             _windowOpen = true;
             return;
         }
