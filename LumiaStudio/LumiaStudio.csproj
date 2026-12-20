@@ -17,7 +17,13 @@
     <Authors>Avalandor</Authors>
     <Product>Lumia Studio</Product>
     <Version>$(LumiaVersion)</Version>
+    <LumiaDevExt Condition="'$(LumiaDevExt)' == ''">false</LumiaDevExt>
+    <DefineConstants Condition="'$(LumiaDevExt)' == 'true'">$(DefineConstants);LUMIA_DEV_EXT</DefineConstants>
   </PropertyGroup>
+
+  <ItemGroup Condition="'$(LumiaDevExt)' != 'true'">
+    <Compile Remove="Color\ColorLab*.cs;Color\ColorView.ColorLab.cs" />
+  </ItemGroup>
 
   <ItemGroup>
     <Reference Include="Dalamud">

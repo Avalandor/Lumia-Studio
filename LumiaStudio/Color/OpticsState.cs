@@ -20,6 +20,7 @@ public sealed class OpticsDofSettings
     public int FocusMode { get; set; } = 0;
     public int AutoFocusMetering { get; set; } = 0;    // 0 = Nearest Subject, 1 = Center-Weighted, 2 = 9-Point Avg
     public float TargetHeadOffsetY { get; set; } = 1.48f;
+    public float EyeAfOffsetY { get; set; } = 0.0f;    // Fine-tune vertical offset (-0.30..+0.30m) for Eye-AF target
     public float FocusPointX { get; set; } = 0.50f;
     public float FocusPointY { get; set; } = 0.45f;
     public float AutoFocusRadius { get; set; } = 0.010f;
@@ -44,12 +45,26 @@ public sealed class OpticsDofSettings
     public float SwirlStrength { get; set; } = 0.0f;  // 0.0 .. 1.0 (0 = OFF)
     public float SwirlSafeZone { get; set; } = 0.35f; // 0.0 .. 1.0 (center round-bokeh safe zone)
 
-    // Portrait Auto-Blur (Smartphone-style Subject Keep-Sharp + Max Background Blur)
+    // Portrait Auto-Blur (Smartphone-style Subject Keep-Sharp + Depth Control f/1.4..f/16)
     public bool PortraitAutoBlur { get; set; } = false;
+    public float PortraitFNumber { get; set; } = 1.4f;        // iPhone-style Depth Control f/1.4 (Max Bokeh) .. f/16.0 (All Sharp)
     public float PortraitSubjectZone { get; set; } = 0.75f;  // Meters around focus depth kept 100% sharp (0.15..5.0)
     public float PortraitBgFalloff { get; set; } = 0.65f;    // Smooth transition ramp behind subject to full MaxBlur (0.10..4.0)
     public bool PortraitBlurForeground { get; set; } = false; // false = keep foreground sharp too, true = blur near foreground
     public bool PortraitApplyToStack { get; set; } = true;    // Keep interior subject sharp during Stacked Optical DoF Hold
+
+    /// <summary>
+    /// Converts iPhone-style Portrait Depth Control aperture (f/1.4 .. f/16.0) into a normalized
+    /// physical bokeh strength [0.0 .. 1.0] using the inverse f-number law (CoC proportional to 1/N).
+    /// f/1.4 -> 1.00 (100% MaxBlur), f/2.0 -> 0.67, f/2.8 -> 0.45, f/4.0 -> 0.29, f/8.0 -> 0.10, f/16.0 -> 0.00.
+    /// </summary>
+    public static float ComputePortraitBlurStrength(float portraitFNumber)
+    {
+        float f = float.IsFinite(portraitFNumber) ? Math.Clamp(portraitFNumber, 1.4f, 16.0f) : 1.4f;
+        const float invMax = 1.0f / 1.4f;
+        const float invMin = 1.0f / 16.0f;
+        return Math.Clamp((1.0f / f - invMin) / (invMax - invMin), 0.0f, 1.0f);
+    }
 
     public OpticsDofSettings Clone() => (OpticsDofSettings)MemberwiseClone();
 
@@ -68,6 +83,7 @@ public sealed class OpticsDofSettings
         FocusMode          = Math.Clamp(FocusMode, 0, 2);
         AutoFocusMetering  = Math.Clamp(AutoFocusMetering, 0, 2);
         TargetHeadOffsetY  = ClampFinite(TargetHeadOffsetY, 0.2f, 3.0f, 1.48f);
+        EyeAfOffsetY       = ClampFinite(EyeAfOffsetY, -0.30f, 0.30f, 0.0f);
         FocusPointX        = ClampFinite(FocusPointX, 0.0f, 1.0f, 0.50f);
         FocusPointY        = ClampFinite(FocusPointY, 0.0f, 1.0f, 0.45f);
         AutoFocusRadius    = ClampFinite(AutoFocusRadius, 0.001f, 0.15f, 0.010f);
@@ -85,6 +101,7 @@ public sealed class OpticsDofSettings
         ChromaticAberration = ClampFinite(ChromaticAberration, 0.0f, 1.0f, 0.08f);
         SwirlStrength      = ClampFinite(SwirlStrength, 0.0f, 1.0f, 0.0f);
         SwirlSafeZone      = ClampFinite(SwirlSafeZone, 0.0f, 1.0f, 0.35f);
+        PortraitFNumber     = ClampFinite(PortraitFNumber, 1.4f, 16.0f, 1.4f);
         PortraitSubjectZone = ClampFinite(PortraitSubjectZone, 0.15f, 5.0f, 0.75f);
         PortraitBgFalloff   = ClampFinite(PortraitBgFalloff, 0.10f, 4.0f, 0.65f);
     }

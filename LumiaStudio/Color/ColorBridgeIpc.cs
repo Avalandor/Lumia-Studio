@@ -118,7 +118,7 @@ public sealed unsafe class ColorBridgeIpc : BridgeChannelBase<HCBridgeDataV1, HC
     {
     }
 
-    public void Publish(ColorState state, bool active, uint requestEnableSeq, float trackedSubjectMeters = 3.0f)
+    public void Publish(ColorState state, bool active, uint requestEnableSeq, float trackedSubjectMeters = 3.0f, float effectiveStreakAngleDeg = 0f)
     {
         if (!IsReady) return;
         var look = state.ActiveLook;
@@ -194,7 +194,7 @@ public sealed unsafe class ColorBridgeIpc : BridgeChannelBase<HCBridgeDataV1, HC
             look.MaskBgSaturation,
             look.MaskBgExposureEV,
             look.Optics.FarMeters,
-            0f,
+            float.IsFinite(effectiveStreakAngleDeg) ? Math.Clamp(effectiveStreakAngleDeg, -180f, 180f) : 0f,
         ];
         for (int i = 0; i < 6; i++)
         {

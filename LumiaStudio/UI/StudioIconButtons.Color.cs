@@ -174,14 +174,19 @@ public static partial class StudioIconButtons
     }
 
     // ========================================================================
-    //  STUDIO VECTOR ICON TAB BAR (6 TABS — ZERO EXTERNAL ASSETS)
+    //  STUDIO VECTOR ICON TAB BAR (6 PUBLIC TABS; +1 OPTIONAL DEV TAB)
     // ========================================================================
     public static int DrawStudioTabBar(int activeTab)
     {
         float availW = ImGui.GetContentRegionAvail().X;
         const float gap = 4f;
+#if LUMIA_DEV_EXT
+        const int tabCount = 7;
+        float tabW = MathF.Max(26f, MathF.Floor((availW - gap * (tabCount - 1)) / tabCount));
+#else
         const int tabCount = 6;
         float tabW = MathF.Max(28f, MathF.Floor((availW - gap * (tabCount - 1)) / tabCount));
+#endif
         const float tabH = 34f;
 
         string[] tooltips =
@@ -192,6 +197,9 @@ public static partial class StudioIconButtons
             "Wheels & HSL (3-Way Lift/Gamma/Gain & Selective HSL)",
             "Curves (Click-Drag Monotone Spline Curves)",
             "Presets & Starter Looks",
+#if LUMIA_DEV_EXT
+            "Color Lab (ReShade / GShade .ini Preset Importer)",
+#endif
         ];
 
         Vector4 colorAccent = new(0.28f, 0.92f, 0.62f, 1f); // Uniform Camera & Color Mint Green
@@ -203,6 +211,9 @@ public static partial class StudioIconButtons
             colorAccent,
             colorAccent,
             colorAccent,
+#if LUMIA_DEV_EXT
+            colorAccent,
+#endif
         ];
 
         var dl = ImGui.GetWindowDrawList();
@@ -251,6 +262,9 @@ public static partial class StudioIconButtons
                 case 3: DrawTabIconColorWheel(dl, c, r, isAct, hov); break;
                 case 4: DrawTabIconCurve(dl, c, r, iconCol, isAct); break;
                 case 5: DrawTabIconPreset(dl, c, r, iconCol, isAct); break;
+#if LUMIA_DEV_EXT
+                case 6: DrawTabIconColorLab(dl, c, r, iconCol, isAct); break;
+#endif
             }
 
             if (hov)
@@ -596,4 +610,55 @@ public static partial class StudioIconButtons
 
         return clicked;
     }
+
+#if LUMIA_DEV_EXT
+    /// <summary>
+    /// Crisp vector Erlenmeyer Flask icon for developer tab.
+    /// </summary>
+    private static void DrawTabIconColorLab(ImDrawListPtr dl, Vector2 c, float r, Vector4 col, bool active)
+    {
+        uint stroke = ImGui.ColorConvertFloat4ToU32(col);
+        uint fill   = ImGui.ColorConvertFloat4ToU32(new Vector4(col.X, col.Y, col.Z, active ? 0.36f : 0.18f));
+        float th    = active ? 1.65f : 1.40f;
+
+        // Flask silhouette coordinates
+        float topY   = c.Y - r * 0.88f;
+        float neckY  = c.Y - r * 0.25f;
+        float botY   = c.Y + r * 0.82f;
+        float neckX  = r * 0.24f;
+        float baseX  = r * 0.78f;
+
+        Vector2 lipL  = new(c.X - neckX * 1.45f, topY);
+        Vector2 lipR  = new(c.X + neckX * 1.45f, topY);
+        Vector2 topL  = new(c.X - neckX, topY);
+        Vector2 topR  = new(c.X + neckX, topY);
+        Vector2 nckL  = new(c.X - neckX, neckY);
+        Vector2 nckR  = new(c.X + neckX, neckY);
+        Vector2 botL  = new(c.X - baseX, botY);
+        Vector2 botR  = new(c.X + baseX, botY);
+
+        // Glowing liquid trapezoid inside lower flask
+        float liqY  = c.Y + r * 0.28f;
+        float liqT  = (liqY - neckY) / MathF.Max(botY - neckY, 0.01f);
+        float liqX  = neckX + (baseX - neckX) * liqT;
+        Vector2 liqTL = new(c.X - liqX + 1.0f, liqY);
+        Vector2 liqTR = new(c.X + liqX - 1.0f, liqY);
+        Vector2 liqBL = new(c.X - baseX + 1.2f, botY - 0.8f);
+        Vector2 liqBR = new(c.X + baseX - 1.2f, botY - 0.8f);
+        dl.AddQuadFilled(liqTL, liqTR, liqBR, liqBL, fill);
+
+        // Flask outline
+        dl.AddLine(lipL, lipR, stroke, th);
+        dl.AddLine(topL, nckL, stroke, th);
+        dl.AddLine(topR, nckR, stroke, th);
+        dl.AddLine(nckL, botL, stroke, th);
+        dl.AddLine(nckR, botR, stroke, th);
+        dl.AddLine(botL, botR, stroke, th);
+
+        // Meniscus line & tiny chemistry bubbles
+        dl.AddLine(liqTL, liqTR, stroke, 1.1f);
+        dl.AddCircleFilled(new Vector2(c.X - r * 0.16f, c.Y + r * 0.54f), 1.3f, stroke, 8);
+        dl.AddCircleFilled(new Vector2(c.X + r * 0.22f, c.Y + r * 0.44f), 1.0f, stroke, 8);
+    }
+#endif
 }

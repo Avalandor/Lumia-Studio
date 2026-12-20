@@ -45,7 +45,7 @@ public sealed unsafe class SharedCameraTracker
     public string TrackedSubjectName { get; private set; } = string.Empty;
     public float TrackedDistanceMeters { get; private set; } = 3.0f;
 
-    public void Update(ITargetManager targetManager, IObjectTable objectTable, float headOffsetY)
+    public void Update(ITargetManager targetManager, IObjectTable objectTable, float headOffsetY, float eyeAfOffsetY = 0f)
     {
         HasTargetTrack = false;
         HasCamera = ReadLiveCamera(out Matrix4x4 activeVp, out bool hasVp);
@@ -71,7 +71,7 @@ public sealed unsafe class SharedCameraTracker
             _hasPrevCam = true;
 
             if (hasVp)
-                UpdateTargetEyeAf(targetManager, objectTable, activeVp, headOffsetY);
+                UpdateTargetEyeAf(targetManager, objectTable, activeVp, headOffsetY, eyeAfOffsetY);
         }
         else
         {
@@ -300,7 +300,7 @@ public sealed unsafe class SharedCameraTracker
         return false;
     }
 
-    private void UpdateTargetEyeAf(ITargetManager targetManager, IObjectTable objectTable, Matrix4x4 vp, float headOffsetY)
+    private void UpdateTargetEyeAf(ITargetManager targetManager, IObjectTable objectTable, Matrix4x4 vp, float headOffsetY, float eyeAfOffsetY)
     {
         TrackedUsingHeadBone = false;
         TrackedUsingEyeBone = false;
@@ -322,6 +322,9 @@ public sealed unsafe class SharedCameraTracker
         {
             headWorld = actor.Position + new Vector3(0f, headOffsetY, 0f);
         }
+
+        if (float.IsFinite(eyeAfOffsetY) && MathF.Abs(eyeAfOffsetY) > 1e-4f)
+            headWorld.Y += Math.Clamp(eyeAfOffsetY, -0.30f, 0.30f);
 
         Vector4 clip = Vector4.Transform(new Vector4(headWorld, 1f), vp);
         if (clip.W > 0.05f && float.IsFinite(clip.W))
@@ -382,11 +385,21 @@ public sealed unsafe class SharedCameraTracker
                 skel->PartialSkeletonCount <= 0 || skel->PartialSkeletonCount > 64)
                 return false;
 
-            Vector3 basePos = charBase->Position;
-            Quaternion baseRot = charBase->Rotation;
-            Vector3 baseScale = charBase->Scale;
-            if (!IsFiniteVec3(basePos) || !IsFiniteQuat(baseRot) || !IsFiniteVec3(baseScale))
-                return false;
+            // Prefer Skeleton.Transform (contains Character Creator racial height scale & live root transform);
+            // fall back cleanly to CharacterBase transform if invalid on non-humanoid objects.
+            Vector3 basePos = skel->Transform.Position;
+            Quaternion baseRot = skel->Transform.Rotation;
+            Vector3 baseScale = skel->Transform.Scale;
+            bool skelTransformValid = IsFiniteVec3(basePos) && IsFiniteQuat(baseRot) && IsFiniteVec3(baseScale)
+                && baseScale.X > 0.05f && baseScale.Y > 0.05f && baseScale.Z > 0.05f;
+            if (!skelTransformValid)
+            {
+                basePos = charBase->Position;
+                baseRot = charBase->Rotation;
+                baseScale = charBase->Scale;
+                if (!IsFiniteVec3(basePos) || !IsFiniteQuat(baseRot) || !IsFiniteVec3(baseScale))
+                    return false;
+            }
 
             int partialCount = Math.Min((int)skel->PartialSkeletonCount, 6);
             bool foundEyeL = false, foundEyeR = false, foundHead = false, foundNeck = false;
@@ -530,44 +543,72 @@ public sealed unsafe class SharedCameraTracker
 
         bool extracted = false;
 
-        var control = GameControl.Instance();
-        if (control != null)
+        // Priority 1: Live RenderCamera View * Projection (exact final matrix handed to DX11,
+        // including Ktisis / Brio Camera Editor Pan, Roll, Pitch & Free Cam overrides!)
+        Matrix4x4 renderView = renderCam->ViewMatrix;
+        Matrix4x4 renderProj = renderCam->ProjectionMatrix;
+        Matrix4x4 renderVp = renderView * renderProj;
+        if (TryExtractFromViewProj(renderVp, out var rPos, out var rRight, out var rUp, out var rFwd, out var rFov, out var rAspect))
         {
-            Matrix4x4 controlVp = control->ViewProjectionMatrix;
-            if (TryExtractFromViewProj(controlVp, out var vpPos, out var vpRight, out var vpUp, out var vpFwd, out var vpFov, out var vpAspect))
+            CamPos = rPos;
+            CamRight = rRight;
+            CamUp = rUp;
+            CamForward = rFwd;
+            FovRad = rFov;
+            Aspect = rAspect;
+            BasisSource = "RenderVP";
+            activeVp = renderVp;
+            hasVp = true;
+            extracted = true;
+        }
+
+        // Priority 2: SceneCamera View * RenderCamera Projection
+        if (!extracted)
+        {
+            Matrix4x4 sceneView = sceneCam->ViewMatrix;
+            Matrix4x4 sceneVp = sceneView * renderProj;
+            if (TryExtractFromViewProj(sceneVp, out var sPos, out var sRight, out var sUp, out var sFwd, out var sFov, out var sAspect))
             {
-                CamPos = vpPos;
-                CamRight = vpRight;
-                CamUp = vpUp;
-                CamForward = vpFwd;
-                FovRad = vpFov;
-                Aspect = vpAspect;
-                BasisSource = "ControlVP";
-                activeVp = controlVp;
+                CamPos = sPos;
+                CamRight = sRight;
+                CamUp = sUp;
+                CamForward = sFwd;
+                FovRad = sFov;
+                Aspect = sAspect;
+                BasisSource = "SceneVP";
+                activeVp = sceneVp;
                 hasVp = true;
                 extracted = true;
+            }
+        }
+
+        // Priority 3: GameControl ViewProjectionMatrix fallback
+        if (!extracted)
+        {
+            var control = GameControl.Instance();
+            if (control != null)
+            {
+                Matrix4x4 controlVp = control->ViewProjectionMatrix;
+                if (TryExtractFromViewProj(controlVp, out var vpPos, out var vpRight, out var vpUp, out var vpFwd, out var vpFov, out var vpAspect))
+                {
+                    CamPos = vpPos;
+                    CamRight = vpRight;
+                    CamUp = vpUp;
+                    CamForward = vpFwd;
+                    FovRad = vpFov;
+                    Aspect = vpAspect;
+                    BasisSource = "ControlVP";
+                    activeVp = controlVp;
+                    hasVp = true;
+                    extracted = true;
+                }
             }
         }
 
         if (!extracted)
         {
             Matrix4x4 sceneView = sceneCam->ViewMatrix;
-            Matrix4x4 renderProj = renderCam->ProjectionMatrix;
-            Matrix4x4 sceneVp = sceneView * renderProj;
-            if (TryExtractFromViewProj(sceneVp, out var vpPos, out var vpRight, out var vpUp, out var vpFwd, out var vpFov, out var vpAspect))
-            {
-                CamPos = vpPos;
-                CamRight = vpRight;
-                CamUp = vpUp;
-                CamForward = vpFwd;
-                FovRad = vpFov;
-                Aspect = vpAspect;
-                BasisSource = "SceneVP";
-                activeVp = sceneVp;
-                hasVp = true;
-                extracted = true;
-            }
-            else if (TryExtractFromViewMatrix(sceneView, out var vPos, out var vRight, out var vUp, out var vFwd))
+            if (TryExtractFromViewMatrix(sceneView, out var vPos, out var vRight, out var vUp, out var vFwd))
             {
                 CamPos = vPos;
                 CamRight = vRight;

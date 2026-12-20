@@ -271,14 +271,16 @@ public sealed partial class LightingView
 
             ImGui.Spacing();
 
+            ResolveGodRaysPortraitState(out int grRotMode, out bool grVertActive);
+
             if (s.SourceMode == 0)
             {
                 // Mode 0: Interactive Compass Direction Dial + Quick Angle Buttons + Angle Slider
-                DrawGodRaysAngleDial(s, hdrGold);
+                DrawGodRaysAngleDial(s, hdrGold, grRotMode);
 
                 ImGui.SameLine(0, 12);
                 ImGui.BeginGroup();
-                ImGui.TextDisabled("Quick Incoming Direction:");
+                ImGui.TextDisabled(grRotMode != 0 ? "Quick Incoming Direction (Portrait):" : "Quick Incoming Direction:");
                 (string Label, float Deg)[] quickAngles =
                 [
                     ("Top-Left",  315f),
@@ -294,23 +296,25 @@ public sealed partial class LightingView
                     if (ImGui.SmallButton($"{quickAngles[i].Label}##gr_ang_{i}"))
                     {
                         PushUndo();
-                        s.RayAngleDeg = quickAngles[i].Deg;
+                        s.RayAngleDeg = GodRaysState.PortraitAngleToBufferAngle(quickAngles[i].Deg, grRotMode);
                     }
                 }
                 ImGui.Spacing();
                 ImGui.TextDisabled("Shafts fall parallel from the sun dot");
-                ImGui.TextDisabled("direction across the whole scene.");
+                ImGui.TextDisabled(grRotMode != 0
+                    ? "Auto-aligned with 90° Portrait camera."
+                    : "direction across the whole scene.");
                 ImGui.EndGroup();
 
                 ImGui.Spacing();
-                float ang = s.RayAngleDeg;
-                if (SliderWithUndo("Incoming Angle##gr", ref ang, 0f, 360f, "%.0f°", 315f))
-                    s.RayAngleDeg = ang;
+                float dispAng = GodRaysState.BufferAngleToPortraitAngle(s.RayAngleDeg, grRotMode);
+                if (SliderWithUndo("Incoming Angle##gr", ref dispAng, 0f, 360f, "%.0f°", 315f))
+                    s.RayAngleDeg = GodRaysState.PortraitAngleToBufferAngle(dispAng, grRotMode);
             }
             else if (s.SourceMode == 1)
             {
                 // Mode 1: Interactive 2D Screen Position Pad + Viewport Drag Toggle + XY Sliders
-                DrawGodRays2DPad(s, hdrGold);
+                DrawGodRays2DPad(s, hdrGold, grRotMode);
 
                 ImGui.SameLine(0, 12);
                 ImGui.BeginGroup();
@@ -321,27 +325,45 @@ public sealed partial class LightingView
                     s.ShowViewportHandle = vpHandle;
                 }
                 if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip("Shows a draggable sun handle right on the game viewport while this tab is open.\nAutomatically hidden in Photo Mode.");
+                    ImGui.SetTooltip(grVertActive && grRotMode != 0
+                        ? "Shows a draggable sun handle directly on the upright Vertical Previewer portrait.\nAutomatically hidden in Photo Mode."
+                        : "Shows a draggable sun handle right on the game viewport while this tab is open.\nAutomatically hidden in Photo Mode.");
 
-                if (ImGui.SmallButton("Top-Left##gr2d_tl"))  { PushUndo(); s.LightPosX = 0.15f; s.LightPosY = 0.12f; }
-                ImGui.SameLine(0, 4);
-                if (ImGui.SmallButton("Top##gr2d_t"))        { PushUndo(); s.LightPosX = 0.50f; s.LightPosY = 0.10f; }
-                ImGui.SameLine(0, 4);
-                if (ImGui.SmallButton("Top-Right##gr2d_tr")) { PushUndo(); s.LightPosX = 0.85f; s.LightPosY = 0.12f; }
+                void SetQuickPortraitUv(float u, float v)
+                {
+                    PushUndo();
+                    Vector2 buf = GodRaysState.PortraitUvToBufferUv(new Vector2(u, v), grRotMode);
+                    s.LightPosX = buf.X;
+                    s.LightPosY = buf.Y;
+                }
 
-                if (ImGui.SmallButton("Center##gr2d_c"))     { PushUndo(); s.LightPosX = 0.50f; s.LightPosY = 0.48f; }
+                if (ImGui.SmallButton("Top-Left##gr2d_tl"))  SetQuickPortraitUv(0.15f, 0.12f);
                 ImGui.SameLine(0, 4);
-                if (ImGui.SmallButton("Off-Top##gr2d_ot"))   { PushUndo(); s.LightPosX = 0.50f; s.LightPosY = -0.20f; }
+                if (ImGui.SmallButton("Top##gr2d_t"))        SetQuickPortraitUv(0.50f, 0.10f);
+                ImGui.SameLine(0, 4);
+                if (ImGui.SmallButton("Top-Right##gr2d_tr")) SetQuickPortraitUv(0.85f, 0.12f);
+
+                if (ImGui.SmallButton("Center##gr2d_c"))     SetQuickPortraitUv(0.50f, 0.48f);
+                ImGui.SameLine(0, 4);
+                if (ImGui.SmallButton("Off-Top##gr2d_ot"))   SetQuickPortraitUv(0.50f, -0.20f);
                 ImGui.Spacing();
-                ImGui.TextDisabled("Inner box = visible screen.");
+                ImGui.TextDisabled(grRotMode != 0 ? "Portrait mode auto-aligned." : "Inner box = visible screen.");
                 ImGui.TextDisabled("Outer margin = off-screen sun.");
                 ImGui.EndGroup();
 
                 ImGui.Spacing();
-                float px = s.LightPosX;
-                if (SliderWithUndo("Source X##gr", ref px, -0.50f, 1.50f, "%.3f", 0.50f)) s.LightPosX = px;
-                float py = s.LightPosY;
-                if (SliderWithUndo("Source Y##gr", ref py, -0.50f, 1.50f, "%.3f", 0.15f)) s.LightPosY = py;
+                Vector2 dispUv = GodRaysState.BufferUvToPortraitUv(new Vector2(s.LightPosX, s.LightPosY), grRotMode);
+                float px = dispUv.X;
+                float py = dispUv.Y;
+                bool xyChanged = false;
+                if (SliderWithUndo("Source X##gr", ref px, -0.50f, 1.50f, "%.3f", 0.50f)) xyChanged = true;
+                if (SliderWithUndo("Source Y##gr", ref py, -0.50f, 1.50f, "%.3f", 0.15f)) xyChanged = true;
+                if (xyChanged)
+                {
+                    Vector2 buf = GodRaysState.PortraitUvToBufferUv(new Vector2(px, py), grRotMode);
+                    s.LightPosX = Math.Clamp(buf.X, -0.50f, 1.50f);
+                    s.LightPosY = Math.Clamp(buf.Y, -0.50f, 1.50f);
+                }
             }
             else if (s.SourceMode == 2)
             {
@@ -644,7 +666,54 @@ public sealed partial class LightingView
         ImGui.PopItemWidth();
     }
 
-    private void DrawGodRaysAngleDial(GodRaysSettings s, Vector4 accent)
+    private void ResolveGodRaysPortraitState(out int rotMode, out bool verticalPreviewActive)
+    {
+        verticalPreviewActive = _config != null
+            && _config.VerticalPreviewEnabled
+            && (!_config.VerticalPreviewGposeOnly || _clientState.IsGPosing);
+
+        if (verticalPreviewActive && _config != null)
+        {
+            rotMode = _config.VerticalPreviewRotationMode switch
+            {
+                1 => 1,
+                2 => 2,
+                3 => 0,
+                _ => _cam.HasCamera
+                    ? (_cam.CamRight.Y < -0.55f ? 1 : (_cam.CamRight.Y > 0.55f ? 2 : 0))
+                    : 1,
+            };
+            return;
+        }
+
+        // Even when Vertical Previewer is OFF, follow 90° rolled GPose camera for the 2D Pad & Compass
+        if (_cam.HasCamera)
+        {
+            if (_cam.CamRight.Y < -0.55f) { rotMode = 1; return; }
+            if (_cam.CamRight.Y >  0.55f) { rotMode = 2; return; }
+        }
+        rotMode = 0;
+    }
+
+    private float ComputeGodRaysVerticalPreviewReqAspect(int rotMode)
+    {
+        if (_config == null)
+            return 0f;
+        if (_config.VerticalPreviewAspectMode == 0 && rotMode != 0)
+            return 0f;
+        return _config.VerticalPreviewAspectMode switch
+        {
+            0 => 9f / 16f,
+            1 => 4f / 5f,
+            2 => 2f / 3f,
+            3 => 3f / 4f,
+            4 => 1f,
+            5 => 21f / 9f,
+            _ => Math.Clamp(_config.VerticalPreviewCustomAspect, 0.35f, 2.50f),
+        };
+    }
+
+    private void DrawGodRaysAngleDial(GodRaysSettings s, Vector4 accent, int rotMode)
     {
         const float dialSize = 96f;
         Vector2 origin = ImGui.GetCursorScreenPos();
@@ -664,10 +733,10 @@ public sealed partial class LightingView
             Vector2 m = ImGui.GetIO().MousePos - center;
             if (m.LengthSquared() > 4f)
             {
-                // 0° = Top (0, -1), clockwise positive
+                // 0° = Top (0, -1), clockwise positive (in upright portrait space when rotMode != 0)
                 float deg = MathF.Atan2(m.X, -m.Y) * (180f / MathF.PI);
                 if (deg < 0f) deg += 360f;
-                s.RayAngleDeg = deg;
+                s.RayAngleDeg = GodRaysState.PortraitAngleToBufferAngle(deg, rotMode);
             }
         }
 
@@ -687,7 +756,8 @@ public sealed partial class LightingView
             dl.AddLine(center + d * (radius - 4f), center + d * radius, tickCol, 1.1f);
         }
 
-        float rad = s.RayAngleDeg * (MathF.PI / 180f);
+        float dispDeg = GodRaysState.BufferAngleToPortraitAngle(s.RayAngleDeg, rotMode);
+        float rad = dispDeg * (MathF.PI / 180f);
         Vector2 dirToSun = new(MathF.Sin(rad), -MathF.Cos(rad));
         Vector2 sunPt = center + dirToSun * radius;
         Vector2 rayEnd = center - dirToSun * (radius * 0.62f);
@@ -707,13 +777,16 @@ public sealed partial class LightingView
         dl.AddCircleFilled(sunPt, 2.0f, ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 1f, 1f, 0.95f)), 12);
 
         if (hov)
-            ImGui.SetTooltip($"Click & drag to aim incoming ray direction ({s.RayAngleDeg:F0}°)");
+            ImGui.SetTooltip(rotMode != 0
+                ? $"Click & drag to aim incoming ray direction (Portrait {dispDeg:F0}°)"
+                : $"Click & drag to aim incoming ray direction ({dispDeg:F0}°)");
     }
 
-    private void DrawGodRays2DPad(GodRaysSettings s, Vector4 accent)
+    private void DrawGodRays2DPad(GodRaysSettings s, Vector4 accent, int rotMode)
     {
-        const float padW = 176f;
-        const float padH = 99f; // 16:9 preview with off-screen margin [-0.25 .. 1.25]
+        bool isPortrait = rotMode != 0;
+        float padW = isPortrait ? 86f : 176f;
+        float padH = isPortrait ? 132f : 99f; // Upright 9:16 portrait vs 16:9 landscape with off-screen margin [-0.25..1.25]
         const float minUv = -0.25f;
         const float maxUv =  1.25f;
         const float span = maxUv - minUv;
@@ -731,8 +804,12 @@ public sealed partial class LightingView
         if (act)
         {
             Vector2 rel = (ImGui.GetIO().MousePos - origin) / size;
-            s.LightPosX = Math.Clamp(minUv + rel.X * span, -0.50f, 1.50f);
-            s.LightPosY = Math.Clamp(minUv + rel.Y * span, -0.50f, 1.50f);
+            Vector2 pUv = new(
+                Math.Clamp(minUv + rel.X * span, -0.50f, 1.50f),
+                Math.Clamp(minUv + rel.Y * span, -0.50f, 1.50f));
+            Vector2 buf = GodRaysState.PortraitUvToBufferUv(pUv, rotMode);
+            s.LightPosX = Math.Clamp(buf.X, -0.50f, 1.50f);
+            s.LightPosY = Math.Clamp(buf.Y, -0.50f, 1.50f);
         }
 
         var dl = ImGui.GetWindowDrawList();
@@ -750,13 +827,14 @@ public sealed partial class LightingView
         dl.AddLine(new Vector2(scCenter.X, screenMin.Y), new Vector2(scCenter.X, screenMax.Y), gridCol, 1f);
         dl.AddLine(new Vector2(screenMin.X, scCenter.Y), new Vector2(screenMax.X, scCenter.Y), gridCol, 1f);
 
-        // Current source dot + SourceRadius preview ring (clipped inside pad)
-        float nx = Math.Clamp((s.LightPosX - minUv) / span, 0.02f, 0.98f);
-        float ny = Math.Clamp((s.LightPosY - minUv) / span, 0.02f, 0.98f);
+        // Current source dot + SourceRadius preview ring (in upright portrait space when rotMode != 0)
+        Vector2 dispUv = GodRaysState.BufferUvToPortraitUv(new Vector2(s.LightPosX, s.LightPosY), rotMode);
+        float nx = Math.Clamp((dispUv.X - minUv) / span, 0.02f, 0.98f);
+        float ny = Math.Clamp((dispUv.Y - minUv) / span, 0.02f, 0.98f);
         Vector2 dotPos = origin + new Vector2(nx * padW, ny * padH);
 
         dl.PushClipRect(origin + new Vector2(2f, 2f), origin + size - new Vector2(2f, 2f), true);
-        float previewR = s.SourceRadius * (screenMax.Y - screenMin.Y);
+        float previewR = s.SourceRadius * MathF.Min(screenMax.X - screenMin.X, screenMax.Y - screenMin.Y);
         dl.AddCircle(dotPos, previewR, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.28f)), 28, 1.0f);
         dl.AddCircleFilled(dotPos, 9f, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.26f)), 16);
         dl.AddCircleFilled(dotPos, 4.5f, ImGui.ColorConvertFloat4ToU32(accent), 16);
@@ -764,7 +842,9 @@ public sealed partial class LightingView
         dl.PopClipRect();
 
         if (hov)
-            ImGui.SetTooltip($"Click & drag to move GodRays origin\nUV ({s.LightPosX:F2}, {s.LightPosY:F2})");
+            ImGui.SetTooltip(isPortrait
+                ? $"Click & drag to move GodRays origin (Portrait)\nPortrait UV ({dispUv.X:F2}, {dispUv.Y:F2})"
+                : $"Click & drag to move GodRays origin\nUV ({dispUv.X:F2}, {dispUv.Y:F2})");
     }
 
     private bool DrawGodRaysViewportHandle(float gizmoScale)
@@ -775,13 +855,35 @@ public sealed partial class LightingView
 
         var s = _godRays.Settings;
 
-        // Mode 1: Direct 2D Draggable Sun Handle on Viewport (tiny 38x38 hit window — never blocks other clicks!)
+        // Mode 1: Direct 2D Draggable Sun Handle on Viewport (tiny 40x40 hit window — never blocks other clicks!)
         if (s.SourceMode == 1)
         {
             _wasGodRaysGizmoUsing = false;
-            float clampedX = Math.Clamp(s.LightPosX, 0.02f, 0.98f);
-            float clampedY = Math.Clamp(s.LightPosY, 0.02f, 0.98f);
-            Vector2 handleCenter = vp.Pos + new Vector2(clampedX * vp.Size.X, clampedY * vp.Size.Y);
+            ResolveGodRaysPortraitState(out int rotMode, out bool vertActive);
+            bool mapToVerticalPreview = vertActive && rotMode != 0 && _config != null;
+
+            GodRaysState.VerticalPreviewRectMapping vpMap = default;
+            Vector2 handleCenter;
+            if (mapToVerticalPreview)
+            {
+                vpMap = GodRaysState.ComputeVerticalPreviewMapping(
+                    vp.Size.X, vp.Size.Y, rotMode,
+                    ComputeGodRaysVerticalPreviewReqAspect(rotMode),
+                    _config!.VerticalPreviewScale,
+                    _config.VerticalPreviewOffsetX);
+                Vector2 pUv = GodRaysState.BufferUvToPortraitUv(new Vector2(s.LightPosX, s.LightPosY), rotMode);
+                Vector2 rawPos = vpMap.PortraitUvToScreenPos(pUv, vp.Pos, vp.Size);
+                handleCenter = new Vector2(
+                    Math.Clamp(rawPos.X, vp.Pos.X + 24f, vp.Pos.X + vp.Size.X - 24f),
+                    Math.Clamp(rawPos.Y, vp.Pos.Y + 24f, vp.Pos.Y + vp.Size.Y - 24f));
+            }
+            else
+            {
+                float clampedX = Math.Clamp(s.LightPosX, 0.02f, 0.98f);
+                float clampedY = Math.Clamp(s.LightPosY, 0.02f, 0.98f);
+                handleCenter = vp.Pos + new Vector2(clampedX * vp.Size.X, clampedY * vp.Size.Y);
+            }
+
             const float winSz = 40f;
 
             ImGui.SetNextWindowPos(handleCenter - new Vector2(winSz * 0.5f, winSz * 0.5f), ImGuiCond.Always);
@@ -804,8 +906,18 @@ public sealed partial class LightingView
                 if (act)
                 {
                     Vector2 mp = ImGui.GetIO().MousePos;
-                    s.LightPosX = Math.Clamp((mp.X - vp.Pos.X) / vp.Size.X, -0.50f, 1.50f);
-                    s.LightPosY = Math.Clamp((mp.Y - vp.Pos.Y) / vp.Size.Y, -0.50f, 1.50f);
+                    if (mapToVerticalPreview)
+                    {
+                        Vector2 pUv = vpMap.ScreenPosToPortraitUv(mp, vp.Pos, vp.Size);
+                        Vector2 buf = GodRaysState.PortraitUvToBufferUv(pUv, rotMode);
+                        s.LightPosX = Math.Clamp(buf.X, -0.50f, 1.50f);
+                        s.LightPosY = Math.Clamp(buf.Y, -0.50f, 1.50f);
+                    }
+                    else
+                    {
+                        s.LightPosX = Math.Clamp((mp.X - vp.Pos.X) / vp.Size.X, -0.50f, 1.50f);
+                        s.LightPosY = Math.Clamp((mp.Y - vp.Pos.Y) / vp.Size.Y, -0.50f, 1.50f);
+                    }
                 }
 
                 var dl = ImGui.GetWindowDrawList();
@@ -825,7 +937,17 @@ public sealed partial class LightingView
                 }
 
                 if (hov && !act)
-                    ImGui.SetTooltip($"Drag GodRays Origin\nUV ({s.LightPosX:F2}, {s.LightPosY:F2})");
+                {
+                    if (mapToVerticalPreview)
+                    {
+                        Vector2 pUv = GodRaysState.BufferUvToPortraitUv(new Vector2(s.LightPosX, s.LightPosY), rotMode);
+                        ImGui.SetTooltip($"Drag GodRays Origin (Portrait)\nPortrait UV ({pUv.X:F2}, {pUv.Y:F2})");
+                    }
+                    else
+                    {
+                        ImGui.SetTooltip($"Drag GodRays Origin\nUV ({s.LightPosX:F2}, {s.LightPosY:F2})");
+                    }
+                }
             }
             ImGui.End();
             ImGui.PopStyleVar(2);

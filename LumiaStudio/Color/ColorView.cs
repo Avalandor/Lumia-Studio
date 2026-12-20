@@ -22,6 +22,11 @@ public sealed partial class ColorView
     private readonly PresetProfileWindow? _profileWindow;
 
     private int _activeTab = 0; // 0=Camera, 1=Lens/DoF, 2=Tone, 3=Wheels/HSL, 4=Curves, 5=Presets
+
+    partial void CaptureDevAnchorBounds(Vector2 winPos, Vector2 winSize);
+    partial void DrawDevExtraTab();
+    partial void DrawDevExtraFlyout();
+    partial void DismissDevExtraFlyout();
     private int _activeCurveChannel = 0;
     private bool _keepCameraOnColorGrade = false;
     private string _newPresetName = string.Empty;
@@ -222,10 +227,16 @@ public sealed partial class ColorView
         _activeTab = StudioIconButtons.DrawStudioTabBar(_activeTab);
         ImGui.Spacing();
 
+        CaptureDevAnchorBounds(ImGui.GetWindowPos(), ImGui.GetWindowSize());
+
         if (ImGui.BeginChild("##ColorTabScrollContent", Vector2.Zero, false))
         {
             if (_activeTab != prevTab)
+            {
                 ImGui.SetScrollY(0f);
+                if (_activeTab != 6)
+                    DismissDevExtraFlyout();
+            }
 
             switch (_activeTab)
             {
@@ -235,9 +246,12 @@ public sealed partial class ColorView
                 case 3: DrawWheelsAndHslTab(); break;
                 case 4: DrawCurvesTab(); break;
                 case 5: DrawPresetsTab(); break;
+                case 6: DrawDevExtraTab(); break;
             }
         }
         ImGui.EndChild();
+
+        DrawDevExtraFlyout();
     }
 
     private void DrawStickyHeader(Action drawUnifiedStatusBar, Action<Vector2> drawVerticalPreviewTool, float effectiveFocalMm, Action<Vector2>? drawPopoutTool, Action<Vector2>? drawViewfinderTool, Action<Vector2>? drawCompareTool)
@@ -446,9 +460,9 @@ public sealed partial class ColorView
         ImGui.Separator();
     }
 
-    private bool SliderWithUndo(string label, ref float val, float min, float max, string fmt, float? rightClickResetVal = null)
+    private bool SliderWithUndo(string label, ref float val, float min, float max, string fmt, float? rightClickResetVal = null, ImGuiSliderFlags flags = ImGuiSliderFlags.None)
     {
-        bool changed = StudioTheme.SliderFloatGlass(label, ref val, min, max, fmt);
+        bool changed = StudioTheme.SliderFloatGlass(label, ref val, min, max, fmt, flags: flags);
         if (ImGui.IsItemActivated()) _state.PushUndo();
 
         if (rightClickResetVal.HasValue && ImGui.IsItemHovered() && ImGui.IsMouseClicked(ImGuiMouseButton.Right))

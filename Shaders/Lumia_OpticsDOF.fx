@@ -31,7 +31,7 @@ uniform float frametime < source = "frametime"; >;
 uniform int    HDB_Active   < hidden = true; > = 0;                                // 0 = Passthrough, 1 = Active DoF
 uniform float4 HDB_Lens0    < hidden = true; > = float4(85.0, 2.0, 36.0, 120.0);   // focalLength, fNumber, sensorWidth, farMeters
 uniform float4 HDB_Lens1    < hidden = true; > = float4(0.50, 36.0, 3.0, 6.0);     // blurScale, maxBlur, focusDistance, focusSpeed
-uniform float4 HDB_Focus0   < hidden = true; > = float4(0.50, 0.45, 0.008, 0.0);   // focusPointX, focusPointY, autoFocusRadius, 0
+uniform float4 HDB_Focus0   < hidden = true; > = float4(0.50, 0.45, 0.008, 1.0);   // focusPointX, focusPointY, autoFocusRadius, portraitBlurStrength
 uniform int4   HDB_FocusInt < hidden = true; > = int4(1, 0, 0, 56);                // autoFocus, autoFocusMode, debugMode, samples
 uniform float4 HDB_Bokeh0   < hidden = true; > = float4(0.0, 0.35, 1.0, 8.0);      // bladeRotDeg, bladeCurve, anamorphicRatio, highlightBoost
 uniform float4 HDB_Bokeh1   < hidden = true; > = float4(0.55, 0.15, 0.25, 0.08);   // highlightThresh, edgeBright, catEye, chromAb
@@ -233,6 +233,7 @@ namespace LumiaOpticsDOF
         bool  autoFocus     = (HDB_FocusInt.x != 0);
         int   afMode        = HDB_FocusInt.y;
 
+        float prev = tex2Dlod(sFocusPrev, float4(0.5, 0.5, 0.0, 0.0)).x;
         float target = focusDistance;
 
         if (autoFocus)
@@ -251,6 +252,7 @@ namespace LumiaOpticsDOF
             s[8] = ReShade::GetLinearizedDepth(saturate(focusPt + float2(-aspectR.x,  aspectR.y) * 0.7071));
 
             float chosenDepth = s[0];
+            bool  skyLocked   = false;
 
             if (afMode == 0)
             {
@@ -262,7 +264,33 @@ namespace LumiaOpticsDOF
                     if (s[i] > 0.0001)
                         minD = min(minD, s[i]);
                 }
+
+                // Multi-Ring Sky-Safe Rescue: if inner AF ring landed entirely on blue sky (>= 0.985),
+                // probe a wider rescue ring around the Eye-AF point to catch the nearest head/face edge.
+                if (minD >= 0.985)
+                {
+                    float  rescueR  = max(afRadius * 3.5, 0.045);
+                    float2 rescueAR = float2(rescueR, rescueR * BUFFER_ASPECT_RATIO);
+                    float  r[8];
+                    r[0] = ReShade::GetLinearizedDepth(saturate(focusPt + float2( rescueAR.x, 0.0)));
+                    r[1] = ReShade::GetLinearizedDepth(saturate(focusPt + float2(-rescueAR.x, 0.0)));
+                    r[2] = ReShade::GetLinearizedDepth(saturate(focusPt + float2(0.0,  rescueAR.y)));
+                    r[3] = ReShade::GetLinearizedDepth(saturate(focusPt + float2(0.0, -rescueAR.y)));
+                    r[4] = ReShade::GetLinearizedDepth(saturate(focusPt + rescueAR * 0.7071));
+                    r[5] = ReShade::GetLinearizedDepth(saturate(focusPt - rescueAR * 0.7071));
+                    r[6] = ReShade::GetLinearizedDepth(saturate(focusPt + float2( rescueAR.x, -rescueAR.y) * 0.7071));
+                    r[7] = ReShade::GetLinearizedDepth(saturate(focusPt + float2(-rescueAR.x,  rescueAR.y) * 0.7071));
+
+                    [unroll]
+                    for (int j = 0; j < 8; j++)
+                    {
+                        if (r[j] > 0.0001)
+                            minD = min(minD, r[j]);
+                    }
+                }
+
                 chosenDepth = minD;
+                skyLocked   = (chosenDepth >= 0.985);
             }
             else if (afMode == 1)
             {
@@ -289,10 +317,13 @@ namespace LumiaOpticsDOF
                 chosenDepth = sumD / 9.0;
             }
 
-            target = max(chosenDepth * farMeters, 0.3);
+            // If sky-locked and we already have a valid subject focus lock, hold it instead of jumping to infinity
+            if (skyLocked && prev > 0.1 && prev < farMeters * 0.90)
+                target = prev;
+            else
+                target = max(chosenDepth * farMeters, 0.3);
         }
 
-        float prev = tex2Dlod(sFocusPrev, float4(0.5, 0.5, 0.0, 0.0)).x;
         if (prev < 0.05) prev = target;
 
         float t = autoFocus ? (1.0 - exp(-frametime * 0.001 * focusSpeed)) : 1.0;
@@ -326,14 +357,16 @@ namespace LumiaOpticsDOF
 
         float depth = ReShade::GetLinearizedDepth(uv);
 
-        // Portrait Auto-Blur Mode (Smartphone-style Subject Safe Zone + Max Background Blur)
+        // Portrait Auto-Blur Mode (Smartphone-style Subject Safe Zone + Depth Control f/1.4..f/16)
         float subjectZoneM = HDB_Portrait0.x;
         if (subjectZoneM > 0.01)
         {
-            float focusM   = max(GetFocusMeters(), 0.15);
-            float depthM   = max(depth * farMeters, 0.05);
-            float falloff  = max(HDB_Portrait0.y, 0.08);
-            bool  blurFg   = (HDB_Portrait0.z > 0.5);
+            float focusM     = max(GetFocusMeters(), 0.15);
+            float depthM     = max(depth * farMeters, 0.05);
+            float falloff    = max(HDB_Portrait0.y, 0.08);
+            bool  blurFg     = (HDB_Portrait0.z > 0.5);
+            float pStr       = clamp(HDB_Focus0.w, 0.0, 1.0);
+            float effMaxBlur = maxBlur * pStr;
 
             float nearEdge = max(focusM - subjectZoneM * 0.75, 0.05);
             float farEdge  = focusM + subjectZoneM;
@@ -345,7 +378,7 @@ namespace LumiaOpticsDOF
             {
                 float t    = saturate((depthM - farEdge) / falloff);
                 float ramp = t * t * (3.0 - 2.0 * t);
-                return float4(ramp * maxBlur, 0.0, 0.0, 1.0);
+                return float4(ramp * effMaxBlur, 0.0, 0.0, 1.0);
             }
 
             if (!blurFg)
@@ -353,7 +386,7 @@ namespace LumiaOpticsDOF
 
             float tFg    = saturate((nearEdge - depthM) / max(falloff * 0.75, 0.08));
             float rampFg = tFg * tFg * (3.0 - 2.0 * tFg);
-            return float4(-rampFg * maxBlur, 0.0, 0.0, 1.0);
+            return float4(-rampFg * effMaxBlur, 0.0, 0.0, 1.0);
         }
 
         float f  = focalLength;

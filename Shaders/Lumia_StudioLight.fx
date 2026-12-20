@@ -1606,7 +1606,7 @@ namespace LumiaStudioLight
             float  iesProfile = SampleIesProfile(Lgt.gobo, cosTheta);
 
             float effR = max(Lgt.size, 0.15);
-            float invSq = 1.15 / (1.0 + (dist * dist) / (effR * effR + 1.15));
+            float invSq = 1.25 / (1.0 + (dist * dist) / (effR * effR + 2.65));
             float rangeFade = saturate(1.0 - pow(dist / max(Lgt.range, 0.1), 4.0));
             attenuation = invSq * rangeFade * rangeFade * iesProfile;
         }
@@ -1674,10 +1674,23 @@ namespace LumiaStudioLight
             dist = length(diff);
             L = diff / max(dist, 1e-4);
 
-            float effectiveSize = (Lgt.type == 0) ? max(Lgt.size, 0.2) : 0.25;
-            float invSq = 1.0 / (1.0 + (dist * dist) / (effectiveSize * effectiveSize + 1.5));
-            float rangeFade = saturate(1.0 - pow(dist / max(Lgt.range, 0.1), 4.0));
-            attenuation = invSq * rangeFade * rangeFade;
+            if (Lgt.type == 1)
+            {
+                // Fresnel Spotlight optical lens throw: narrower cones concentrate more punch at 2-6m
+                float effR = max(Lgt.size, 0.25);
+                float lensFocus = clamp(35.0 / max(Lgt.spotAngle, 12.0), 0.75, 1.85);
+                float spotGain = lerp(1.0, 1.55, saturate((lensFocus - 0.75) / 1.10));
+                float invSq = spotGain / (1.0 + (dist * dist) / (effR * effR + 3.60));
+                float rangeFade = saturate(1.0 - pow(dist / max(Lgt.range, 0.1), 4.0));
+                attenuation = invSq * rangeFade * rangeFade;
+            }
+            else
+            {
+                float effectiveSize = (Lgt.type == 0) ? max(Lgt.size, 0.2) : 0.25;
+                float invSq = 1.0 / (1.0 + (dist * dist) / (effectiveSize * effectiveSize + 1.5));
+                float rangeFade = saturate(1.0 - pow(dist / max(Lgt.range, 0.1), 4.0));
+                attenuation = invSq * rangeFade * rangeFade;
+            }
         }
 
         if (Lgt.type == 1)
@@ -2812,6 +2825,196 @@ namespace LumiaStudioLight
     }
 
     // ========================================================================
+    //  TRUE 3D RAYMARCHED VOLUMETRIC BEAMS, SHADOW TUNNELS & 3D TYNDALL DUST
+    //  Operates directly in 3D view space using each Studio Light's exact
+    //  position, aim cone, gobo, range, and scene depth occlusion!
+    // ========================================================================
+    float Hash31Vol(float3 p)
+    {
+        p = frac(p * float3(0.1031, 0.1030, 0.0973));
+        p += dot(p, p.yxz + 33.33);
+        return frac((p.x + p.y) * p.z);
+    }
+
+    float3 Hash33Vol(float3 p)
+    {
+        p = frac(p * float3(0.1031, 0.1030, 0.0973));
+        p += dot(p, p.yxz + 33.33);
+        return frac((p.xxy + p.yxx) * p.zyx);
+    }
+
+    float Eval3DTyndallDust(float3 pView)
+    {
+        // Transform view-space point into stable 3D world-aligned orientation so orbiting camera feels truly 3D
+        float3 pW = (HSB_CamRight.w > 0.5)
+            ? (HSB_CamRight.xyz * pView.x + HSB_CamUp.xyz * pView.y + HSB_CamFwd.xyz * pView.z)
+            : pView;
+
+        float3 g = pW * 5.2;
+        float3 id = floor(g);
+        float3 f  = frac(g);
+
+        float occ = Hash31Vol(id + 17.3);
+        if (occ < 0.72)
+            return 0.0;
+
+        float3 rnd = Hash33Vol(id + 5.1);
+        float3 ctr = lerp(0.20, 0.80, rnd);
+        float d = length(f - ctr);
+        float r = lerp(0.06, 0.14, frac(occ * 11.7));
+        float mote = 1.0 - smoothstep(r * 0.2, r, d);
+        return mote * mote * 2.4;
+    }
+
+    float3 EvaluateVolumetricBeams3D(float2 uv, float2 screenPos, float sceneZ)
+    {
+        int lightCount = clamp(HSB_LightCount, 0, HSL_MAX_LIGHTS);
+        if (lightCount <= 0)
+            return float3(0.0, 0.0, 0.0);
+
+        float3 rayDir = GetCameraRayDir(uv);
+        float  pixelDist = min(sceneZ / max(rayDir.z, 0.05), 42.0);
+        float  depthScaleFar = RESHADE_DEPTH_LINEARIZATION_FAR_PLANE * GetDepthScale();
+        float  shadThick = max(GetShadowThickness() * 4.5, 0.65);
+        float  ign = IGN(screenPos);
+        float3 volTotal = float3(0.0, 0.0, 0.0);
+
+        [loop]
+        for (int i = 0; i < lightCount; ++i)
+        {
+            ResolvedLight Lgt = ResolveLight(i);
+            if (!Lgt.enabled || Lgt.intensity <= 0.001)
+                continue;
+
+            // Only light types whose extraParam carries VolumetricFog (Softbox, Spot, Point, IES, Sphere Orb)
+            bool supportsVol = (Lgt.type == 0 || Lgt.type == 1 || Lgt.type == 2 || Lgt.type == 8 || Lgt.type == 10);
+            if (!supportsVol)
+                continue;
+
+            float volFog = clamp(Lgt.extraParam, 0.0, 3.0);
+            if (volFog <= 0.001)
+                continue;
+
+            // Exact 3D Ray-Sphere intersection with the light's physical range
+            float  R = clamp(Lgt.range, 0.5, 28.0);
+            float3 C = Lgt.viewPos;
+            float  b = dot(C, rayDir);
+            float  c = dot(C, C) - R * R;
+            float  disc = b * b - c;
+            if (disc <= 0.0)
+                continue;
+
+            float sqrtD  = sqrt(disc);
+            float tEnter = max(b - sqrtD, 0.12);
+            float tExit  = min(b + sqrtD, pixelDist);
+            if (tExit <= tEnter + 0.02)
+                continue;
+
+            float3 lightCol = SRGBToLinear(saturate(Lgt.colorTint)) * KelvinToRGB(Lgt.kelvin);
+
+            // Spot / Softbox 3D cone basis
+            float3 spotFwd = normalize(Lgt.viewTarget - Lgt.viewPos + float3(0.0, 0.0, 1e-5));
+            float3 spotU = float3(1.0, 0.0, 0.0);
+            float3 spotV = float3(0.0, 1.0, 0.0);
+            if (Lgt.type == 1 && Lgt.gobo > 0)
+                BuildChordBasis(spotFwd, spotU, spotV);
+
+            float halfRad  = radians(clamp(Lgt.spotAngle, 3.0, 88.0));
+            float cosOuter = cos(halfRad);
+            float cosInner = cos(halfRad * (1.0 - clamp(Lgt.spotSoftness, 0.05, 0.95) * 0.72));
+
+            const int VOL_STEPS = 32;
+            float stepLen = (tExit - tEnter) / (float)VOL_STEPS;
+            float tCur = tEnter + stepLen * (0.15 + ign * 0.75);
+            float nearRadius = max(Lgt.size * 0.75, 0.32);
+
+            float3 accum = float3(0.0, 0.0, 0.0);
+
+            [loop]
+            for (int st = 0; st < VOL_STEPS; ++st)
+            {
+                float3 P = rayDir * tCur;
+                float3 Lvec = P - Lgt.viewPos;
+                float  distL = length(Lvec);
+                float3 Ldir = Lvec / max(distL, 1e-4);
+
+                // 3D Cone / Omni angular mask
+                float cone = 1.0;
+                if (Lgt.type == 1)
+                {
+                    float cosA = dot(Ldir, spotFwd);
+                    cone = smoothstep(cosOuter, max(cosInner, cosOuter + 0.008), cosA);
+                    if (cone > 1e-4 && Lgt.gobo > 0)
+                    {
+                        float2 gp = float2(dot(Ldir, spotU), dot(Ldir, spotV)) / max(cosA, 0.15);
+                        if (Lgt.gobo == 1)      // Blinds
+                            cone *= 0.25 + 0.75 * smoothstep(-0.2, 0.2, sin(gp.y * 22.0));
+                        else if (Lgt.gobo == 2) // Slats
+                            cone *= 0.25 + 0.75 * smoothstep(-0.2, 0.2, sin(gp.x * 20.0));
+                        else if (Lgt.gobo == 3) // Ring
+                            cone *= 0.30 + 0.70 * smoothstep(0.12, 0.35, abs(length(gp) - 0.35));
+                    }
+                }
+                else if (Lgt.type == 0)
+                {
+                    cone = smoothstep(-0.15, 0.75, dot(Ldir, spotFwd));
+                }
+
+                if (cone > 1e-4)
+                {
+                    // Smooth near-field & physical 3D distance attenuation (zero near-bulb stipple!)
+                    float rangeFade = saturate(1.0 - distL / R);
+                    rangeFade *= rangeFade;
+                    float nearFade = smoothstep(0.0, nearRadius, distL);
+                    float att = (rangeFade * nearFade) / (0.90 + distL * distL * 0.22);
+
+                    // Henyey-Greenstein forward scattering (g = 0.58) for backlit silver-lining glow
+                    float cosV = dot(rayDir, Ldir);
+                    float gHG = 0.58;
+                    float hg = (1.0 - gHG * gHG) / pow(max(1.0 + gHG * gHG - 2.0 * gHG * cosV, 0.08), 1.5);
+                    float phase = lerp(0.50, clamp(hg * 0.40, 0.25, 2.60), 0.72);
+
+                    // Continuous 4-tap 3D Volumetric Shadow Tunnel with soft depth feather (zero double-ghosting!)
+                    float shadowVis = 1.0;
+                    if (Lgt.shadowStrength > 0.05 && distL > 0.20)
+                    {
+                        float maxOcc = 0.0;
+                        [loop]
+                        for (int sh = 0; sh < 4; ++sh)
+                        {
+                            float shT = ((float)sh + 0.20 + ign * 0.65) * 0.23;
+                            float3 Q = lerp(P, Lgt.viewPos, shT);
+                            if (Q.z <= 0.12)
+                                continue;
+
+                            float2 qUV = ViewPosToUV(Q);
+                            if (qUV.x <= 0.0 || qUV.x >= 1.0 || qUV.y <= 0.0 || qUV.y >= 1.0)
+                                continue;
+
+                            float qSceneZ = ReShade::GetLinearizedDepth(qUV) * depthScaleFar;
+                            float dz = Q.z - qSceneZ;
+                            float occ = smoothstep(0.03, 0.14, dz) * (1.0 - smoothstep(shadThick * 0.65, shadThick, dz));
+                            maxOcc = max(maxOcc, occ);
+                        }
+                        shadowVis = 1.0 - maxOcc * Lgt.shadowStrength * 0.85;
+                    }
+
+                    // 3D Tyndall Dust Motes strictly inside the lit (unshadowed) 3D cone
+                    float dust3D = (shadowVis > 0.35) ? Eval3DTyndallDust(P) : 0.0;
+
+                    accum += lightCol * (att * cone * phase * shadowVis * (1.0 + dust3D * 0.85) * stepLen);
+                }
+
+                tCur += stepLen;
+            }
+
+            volTotal += accum * (volFog * Lgt.intensity * 0.18);
+        }
+
+        return max(volTotal, 0.0);
+    }
+
+    // ========================================================================
     //  JOINT-BILATERAL UPSAMPLE FOR DUAL 8-LIGHT SHADOW BUFFERS
     // ========================================================================
     void SampleUpsampledShadowsDual(float2 uv, float fullDepth, out float4 outA, out float4 outB)
@@ -3109,8 +3312,9 @@ namespace LumiaStudioLight
             combined = origLinear * ambientMult + studioLight * bgLightMult;
         }
 
-        // Single unified Visible 3D Neon pass (never duplicated across sky/scene branches!)
+        // Single unified Visible 3D Neon + True 3D Volumetric Fog Beam pass
         combined += EvaluateVisibleNeon(uv, neonSceneZ);
+        combined += EvaluateVolumetricBeams3D(uv, pos.xy, neonSceneZ) * exp2(effExpEV);
 
         float finalRolloff = GetHighlightRolloff();
         if (finalRolloff > 0.001)

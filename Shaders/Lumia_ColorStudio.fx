@@ -1672,15 +1672,14 @@ namespace LumiaColorStudio
     }
 
     // ========================================================================
-    //  STAGE 12B: 2-PASS HIERARCHICAL ANAMORPHIC LENS STREAK (255-Tap Smooth)
+    //  STAGE 12B: 2-PASS HIERARCHICAL ANAMORPHIC LENS STREAK (255-Tap Rotatable)
     // ========================================================================
-    float3 SampleAnamorphicPeak(float2 uv, float thr)
+    float3 SampleAnamorphicPeak(float2 uv, float thr, float2 perpOff)
     {
-        // Vertical 2-tap box average prevents 1px vertical shimmer while keeping streak razor-thin
-        float vOff = ReShade::PixelSize.y * 1.25;
-        float3 s0  = tex2Dlod(sGraded, float4(uv.x, saturate(uv.y - vOff), 0.0, 0.0)).rgb;
-        float3 s1  = tex2Dlod(sGraded, float4(uv.x, saturate(uv.y + vOff), 0.0, 0.0)).rgb;
-        float3 sc  = (s0 + s1) * 0.5;
+        // Perpendicular 2-tap box average prevents 1px shimmer at any rotation angle while keeping streak razor-thin
+        float3 s0 = tex2Dlod(sGraded, float4(saturate(uv - perpOff), 0.0, 0.0)).rgb;
+        float3 s1 = tex2Dlod(sGraded, float4(saturate(uv + perpOff), 0.0, 0.0)).rgb;
+        float3 sc = (s0 + s1) * 0.5;
 
         float pk = max(sc.r, max(sc.g, sc.b));
         float hp = 0.0;
@@ -1706,12 +1705,17 @@ namespace LumiaColorStudio
             HCB_Bloom1.w >= 0.5 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0))
             discard;
 
-        float lenNorm = clamp(HCB_OptFinish0.w, 0.20, 2.0);
-        float thr     = clamp(HCB_OptFinish1.x, 0.35, 1.25);
+        float lenNorm  = clamp(HCB_OptFinish0.w, 0.20, 2.0);
+        float thr      = clamp(HCB_OptFinish1.x, 0.35, 1.25);
+        float angleRad = radians(clamp(HCB_UserHSL[5].w, -180.0, 180.0));
+        float ca       = cos(angleRad);
+        float sa       = sin(angleRad);
 
-        // Tight gap-free 15-tap contiguous horizontal blur (bar width ~14-21 quarter-res texels)
-        float len1 = lerp(0.65, 1.25, saturate((lenNorm - 0.20) / 1.80));
-        float dx1  = (1.0 / float(HCS_B1_W)) * (1.05 * len1);
+        // Aspect-corrected 1D streak axis & perpendicular anti-shimmer axis
+        float  len1     = lerp(0.65, 1.25, saturate((lenNorm - 0.20) / 1.80));
+        float  invH     = 1.0 / float(HCS_B1_H);
+        float2 stepDir1 = float2(ca / BUFFER_ASPECT_RATIO, sa) * (invH * 1.05 * len1);
+        float2 perpOff  = float2(-sa / BUFFER_ASPECT_RATIO, ca) * (ReShade::PixelSize.y * 1.25);
 
         float3 acc  = float3(0.0, 0.0, 0.0);
         float  wSum = 0.0;
@@ -1719,11 +1723,11 @@ namespace LumiaColorStudio
         [loop]
         for (int i = -7; i <= 7; ++i)
         {
-            float fi = (float)i;
-            float ux = uv.x + fi * dx1;
-            float w  = 1.0 - abs(fi) * (0.70 / 8.0);
-            if (ux >= 0.0 && ux <= 1.0)
-                acc += SampleAnamorphicPeak(float2(ux, uv.y), thr) * w;
+            float  fi  = (float)i;
+            float2 suv = uv + stepDir1 * fi;
+            float  w   = 1.0 - abs(fi) * (0.70 / 8.0);
+            if (suv.x >= 0.0 && suv.x <= 1.0 && suv.y >= 0.0 && suv.y <= 1.0)
+                acc += SampleAnamorphicPeak(suv, thr, perpOff) * w;
             wSum += w;
         }
 
@@ -1737,12 +1741,16 @@ namespace LumiaColorStudio
             HCB_Bloom1.w >= 0.5 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0))
             discard;
 
-        float lenNorm = clamp(HCB_OptFinish0.w, 0.20, 2.0);
-        float len1    = lerp(0.65, 1.25, saturate((lenNorm - 0.20) / 1.80));
-        float len2    = lerp(0.80, 1.40, saturate((lenNorm - 0.20) / 1.80));
+        float lenNorm  = clamp(HCB_OptFinish0.w, 0.20, 2.0);
+        float len1     = lerp(0.65, 1.25, saturate((lenNorm - 0.20) / 1.80));
+        float len2     = lerp(0.80, 1.40, saturate((lenNorm - 0.20) / 1.80));
+        float angleRad = radians(clamp(HCB_UserHSL[5].w, -180.0, 180.0));
+        float ca       = cos(angleRad);
+        float sa       = sin(angleRad);
 
         // 50%-overlapping macro step across Pass 1 bars -> 15 x 17 = 255 gap-free cinema streak samples!
-        float dx2 = (1.0 / float(HCS_B1_W)) * (6.2 * len1 * len2);
+        float  invH     = 1.0 / float(HCS_B1_H);
+        float2 stepDir2 = float2(ca / BUFFER_ASPECT_RATIO, sa) * (invH * 6.2 * len1 * len2);
 
         float3 acc  = float3(0.0, 0.0, 0.0);
         float  wSum = 0.0;
@@ -1750,11 +1758,11 @@ namespace LumiaColorStudio
         [loop]
         for (int i = -8; i <= 8; ++i)
         {
-            float fi = (float)i;
-            float ux = uv.x + fi * dx2;
-            float w  = exp(-abs(fi) * 0.28);
-            if (ux >= 0.0 && ux <= 1.0)
-                acc += tex2Dlod(sStreakA, float4(ux, uv.y, 0.0, 0.0)).rgb * w;
+            float  fi  = (float)i;
+            float2 suv = uv + stepDir2 * fi;
+            float  w   = exp(-abs(fi) * 0.28);
+            if (suv.x >= 0.0 && suv.x <= 1.0 && suv.y >= 0.0 && suv.y <= 1.0)
+                acc += tex2Dlod(sStreakA, float4(suv, 0.0, 0.0)).rgb * w;
             wSum += w;
         }
 

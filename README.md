@@ -2,7 +2,7 @@
   <img src="images/icon.png" alt="Lumia Studio Logo" width="96" height="96">
 </p>
 
-# Lumia Studio (`v1.2.0`)
+# Lumia Studio (`v1.2.1`)
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Dalamud API 15](https://img.shields.io/badge/Dalamud-API%2015-brightgreen.svg)](#dalamud-custom-repository)
@@ -17,7 +17,7 @@ Every module includes an independent **ON/OFF** toggle and **GPose-Only** guard 
 
 ## Feature Summary
 
-* **Zero-Step Native Bridge, Pre-UI & Guided Setup:** Automatically loads the bundled `LumiaStudioBridge.addon64` (`v1.2.0`) straight from the plugin folder with **Native Pre-UI Rendering** (shaders render cleanly underneath FFXIV menus & HUD), **True PBR Studio Lighting** (Smith GGX, energy conservation, Disney diffuse & G-Buffer skin/fabric/metal split), **True Pre-Tonemap HDR**, **4K/8K Hotsampling Scaling** with live resolution badge, **GShade safety** (never writes to managed `gshade-shaders`), and **1-Click Smart Fast Reload**.
+* **Zero-Step Native Bridge, Pre-UI & Guided Setup:** Automatically loads the bundled `LumiaStudioBridge.addon64` (`v1.2.1`) straight from the plugin folder with **Native Pre-UI Rendering** (shaders render cleanly underneath FFXIV menus & HUD), **True PBR Studio Lighting** (Smith GGX, energy conservation, Disney diffuse & G-Buffer skin/fabric/metal split), **True Pre-Tonemap HDR**, **4K/8K Hotsampling Scaling** with live resolution badge, **GShade safety** (never writes to managed `gshade-shaders`), and **1-Click Smart Fast Reload**.
 * **Studio Lighting, Live-FOV SSGI & Volumetric GodRays (`/llight`):**
   * Up to **20 world-space studio lights** — Softbox, Spotlight (with Gobos), Point, Sun, **Tube**, **Ring**, **3D Curved Spline** *(Arch / S-Curve / Halo Loop)*, **Plane Light**, **IES Photometric** *(real `.ies` LM-63 import + 6 built-in profiles)*, **3D Spiral** *(Single Helix / Double DNA / Tapered Vortex / Spindle Coil / Flat Portal)*, and **Sphere Light (3D Neon Orb)** *(Solid Neon / Hollow Rim Plasma / Soft Frosted Moon)* — with optional depth-occluded **Visible 3D Neon** and **8 Dynamic Soft Shadow Slots**.
   * 3D viewport badge selection (`1–20`), **3D Rotation Trackball (X/Y/Z)**, **ImGuizmo** (`Move / Rotate / Scale`), `Shift+Click` group select, `Alt+Drag` instant duplicate, 40-step Undo/Redo, Darkroom backdrop dimming, Skin SSS, and 6 Quick Rigs.

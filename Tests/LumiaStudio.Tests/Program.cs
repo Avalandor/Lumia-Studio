@@ -552,8 +552,10 @@ RunTest("IPC & Preset: GodRays Mist v2 + Color Optical Finish v5 seqlock & JSON 
     cs.Current.LeakSpread = 0.64f;
 
     using var colIpc = new ColorBridgeIpc();
+    cs.Current.StreakAngle = 32.5f;
+    cs.Current.StreakFollowRoll = true;
     Assert(colIpc.IsReady, "ColorBridgeIpc should initialize MMF cleanly.");
-    colIpc.Publish(cs, active: true, requestEnableSeq: 0u);
+    colIpc.Publish(cs, active: true, requestEnableSeq: 0u, trackedSubjectMeters: 3.0f, effectiveStreakAngleDeg: -57.5f);
     using (var mmf = MemoryMappedFile.OpenExisting(ColorBridgeIpc.IpcMapName, MemoryMappedFileRights.Read))
     using (var view = mmf.CreateViewAccessor(0, BridgeAbiContract.HCBridgeDataV1Size, MemoryMappedFileAccess.Read))
     {
@@ -566,6 +568,7 @@ RunTest("IPC & Preset: GodRays Mist v2 + Color Optical Finish v5 seqlock & JSON 
             AssertClose(cSnap.Leak0[1], 3.00,  1e-4, "LeakStyle");
             AssertClose(cSnap.Leak0[2], 137.5, 1e-4, "LeakAngle");
             AssertClose(cSnap.Leak0[3], 0.64,  1e-4, "LeakSpread");
+            AssertClose(cSnap.UserHSL[23], -57.5, 1e-4, "Packed StreakAngle (UserHSL[5].w)");
         }
     }
 
@@ -575,6 +578,8 @@ RunTest("IPC & Preset: GodRays Mist v2 + Color Optical Finish v5 seqlock & JSON 
     AssertClose(cloned.StreakStrength, 0.68, 1e-4, "Clone StreakStrength");
     AssertClose(cloned.StreakLength, 1.40, 1e-4, "Clone StreakLength");
     AssertClose(cloned.StreakThreshold, 0.74, 1e-4, "Clone StreakThreshold");
+    AssertClose(cloned.StreakAngle, 32.5, 1e-4, "Clone StreakAngle");
+    Assert(cloned.StreakFollowRoll, "Clone StreakFollowRoll");
     AssertClose(cloned.StreakTint.X, 1.00, 1e-4, "Clone StreakTint.X");
     Assert(cloned.LeakStyle == 3, "Clone LeakStyle");
     AssertClose(cloned.LeakIntensity, 0.52, 1e-4, "Clone LeakIntensity");
@@ -596,7 +601,17 @@ RunTest("IPC & Preset: OpticsBridgeIpc Swirly Bokeh bit-packing & JSON roundtrip
         SwirlSafeZone = 0.25f,
         CatEye = 0.60f,
         EdgeBright = 0.40f,
+        PortraitAutoBlur = true,
+        PortraitFNumber = 2.8f,
+        PortraitSubjectZone = 1.25f,
+        PortraitBgFalloff = 0.80f,
+        PortraitBlurForeground = true,
     };
+
+    AssertClose(OpticsDofSettings.ComputePortraitBlurStrength(1.4f),  1.0,   1e-4, "Depth Control f/1.4 -> 100%");
+    AssertClose(OpticsDofSettings.ComputePortraitBlurStrength(16.0f), 0.0,   1e-4, "Depth Control f/16 -> 0%");
+    float expectedF28 = OpticsDofSettings.ComputePortraitBlurStrength(2.8f);
+    Assert(expectedF28 > 0.40f && expectedF28 < 0.50f, $"Depth Control f/2.8 should be ~0.45, got {expectedF28}");
 
     optIpc.Publish(opt, active: true, effectiveFocalMm: 58f, new Vector2(0.5f, 0.45f), debugMode: 0, requestEnableSeq: 0u, stackMode: 1u, stackEpoch: 1234u);
 
@@ -615,15 +630,26 @@ RunTest("IPC & Preset: OpticsBridgeIpc Swirly Bokeh bit-packing & JSON roundtrip
             Assert(((u >> 4) & 0x3FFFu) == 1234u, "StackEpoch unpack mismatch");
             Assert(((u >> 18) & 0x7Fu) == 85u, "SwirlStrength unpack mismatch");
             Assert(((u >> 25) & 0x3Fu) == 15u, "SwirlSafeZone unpack mismatch");
+
+            uint pFlags = snap.Pad0;
+            Assert((pFlags & 0xFFFFu) == 800u, "PortraitBgFalloff mm mismatch");
+            Assert((pFlags & (1u << 16)) != 0u, "PortraitBlurForeground bit mismatch");
+            Assert((pFlags & (1u << 17)) != 0u, "PortraitApplyToStack bit mismatch");
+            uint pStrQ = (pFlags >> 18) & 0xFFu;
+            Assert(pStrQ >= 1u && pStrQ <= 201u, $"PortraitBlurStrength quantized out of range: {pStrQ}");
+            AssertClose((pStrQ - 1u) * 0.005, expectedF28, 0.006, "PortraitBlurStrength unpack mismatch");
+            AssertClose(snap.Focus0[3], 1.25, 1e-4, "PortraitSubjectZone mismatch");
         }
     }
 
     var cs = new ColorState();
     cs.Current.Optics.SwirlStrength = 0.95f;
     cs.Current.Optics.SwirlSafeZone = 0.22f;
+    cs.Current.Optics.PortraitFNumber = 4.0f;
     var cloned = cs.Current.DeepClone();
     AssertClose(cloned.Optics.SwirlStrength, 0.95, 1e-4, "Clone SwirlStrength");
     AssertClose(cloned.Optics.SwirlSafeZone, 0.22, 1e-4, "Clone SwirlSafeZone");
+    AssertClose(cloned.Optics.PortraitFNumber, 4.0, 1e-4, "Clone PortraitFNumber");
 });
 
 // ----------------------------------------------------------------------------
@@ -681,8 +707,69 @@ RunTest("StudioState: Type 10 Sphere Light (3D Neon Orb) spawn defaults & omnidi
     AssertClose(orb.Size, 0.22, 1e-3, "Default Sphere Neon radius");
     Assert(!StudioState.HasDirectionalOrientation(orb), "Sphere Light must be omnidirectional");
     Assert(StudioState.ComputeLightWorldRotation(orb) == Quaternion.Identity, "Sphere Light rotation must stay Identity");
+
+    // Verify VolumetricFog clone & StudioPresetDto roundtrip (including Type 10 Sphere & Type 1 Spot)
+    orb.VolumetricFog = 1.25f;
+    var orbCopy = orb.Clone("Orb Copy", Vector3.Zero);
+    AssertClose(orbCopy.VolumetricFog, 1.25, 1e-4, "Cloned VolumetricFog");
+
+    var dto = studio.ExportPresetDto(Vector3.Zero, Vector3.UnitZ);
+    var studio2 = new StudioState();
+    Assert(studio2.ImportPresetDto(dto, Vector3.Zero, Vector3.UnitZ), "ImportPresetDto should preserve Type 10 + VolumetricFog");
+    Assert(studio2.Lights.Count == 1 && studio2.Lights[0].Type == 10, "Imported Sphere Light must retain Type 10");
+    AssertClose(studio2.Lights[0].VolumetricFog, 1.25, 1e-4, "Imported VolumetricFog");
 });
+
+// ----------------------------------------------------------------------------
+// 17. GodRays Portrait / Vertical Previewer UV, Angle & Viewport Rect Mapping
+// ----------------------------------------------------------------------------
+RunTest("GodRaysState: Portrait UV, Angle & Vertical Previewer screen mapping roundtrip", () =>
+{
+    // rotMode 1 (+90° CW): portrait Top (0.5, 0.0) -> buffer Left (0.0, 0.5)
+    var topRot1 = GodRaysState.PortraitUvToBufferUv(new Vector2(0.50f, 0.00f), 1);
+    AssertClose(topRot1.X, 0.00, 1e-5, "+90 CW Top -> buffer X=0");
+    AssertClose(topRot1.Y, 0.50, 1e-5, "+90 CW Top -> buffer Y=0.5");
+
+    // rotMode 2 (-90° CCW): portrait Top (0.5, 0.0) -> buffer Right (1.0, 0.5)
+    var topRot2 = GodRaysState.PortraitUvToBufferUv(new Vector2(0.50f, 0.00f), 2);
+    AssertClose(topRot2.X, 1.00, 1e-5, "-90 CCW Top -> buffer X=1");
+    AssertClose(topRot2.Y, 0.50, 1e-5, "-90 CCW Top -> buffer Y=0.5");
+
+    // Bidirectional UV & Angle roundtrips across all 3 rotation modes
+    var sampleUv = new Vector2(0.23f, 0.14f);
+    for (int rot = 0; rot <= 2; rot++)
+    {
+        var buf = GodRaysState.PortraitUvToBufferUv(sampleUv, rot);
+        var back = GodRaysState.BufferUvToPortraitUv(buf, rot);
+        AssertClose(back.X, sampleUv.X, 1e-5, $"UV roundtrip X (rot={rot})");
+        AssertClose(back.Y, sampleUv.Y, 1e-5, $"UV roundtrip Y (rot={rot})");
+
+        float bufAng = GodRaysState.PortraitAngleToBufferAngle(315f, rot);
+        float backAng = GodRaysState.BufferAngleToPortraitAngle(bufAng, rot);
+        AssertClose(backAng, 315.0, 1e-4, $"Angle roundtrip (rot={rot})");
+    }
+
+    AssertClose(GodRaysState.PortraitAngleToBufferAngle(0f, 1), 270.0, 1e-4, "+90 CW Top angle -> 270");
+    AssertClose(GodRaysState.PortraitAngleToBufferAngle(0f, 2),  90.0, 1e-4, "-90 CCW Top angle -> 90");
+
+    // Vertical Previewer screen <-> portrait UV mapping roundtrip (16:9 viewport, 4:5 crop)
+    var map = GodRaysState.ComputeVerticalPreviewMapping(1920f, 1080f, rotMode: 1, reqAspect: 0.8f, previewScale: 0.90f, offsetX: 0.15f);
+    var scr = map.PortraitUvToScreenPos(sampleUv, Vector2.Zero, new Vector2(1920f, 1080f));
+    var backUv = map.ScreenPosToPortraitUv(scr, Vector2.Zero, new Vector2(1920f, 1080f));
+    AssertClose(backUv.X, sampleUv.X, 1e-5, "VerticalPreview screen roundtrip X");
+    AssertClose(backUv.Y, sampleUv.Y, 1e-5, "VerticalPreview screen roundtrip Y");
+});
+
+LocalDevTestHooks.Invoke(RunTest, Assert);
 
 Console.WriteLine();
 Console.WriteLine($"Test Summary: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
+
+internal static partial class LocalDevTestHooks
+{
+    public static void Invoke(Action<string, Action> runTest, Action<bool, string> assert)
+        => RunLocalDevTests(runTest, assert);
+
+    static partial void RunLocalDevTests(Action<string, Action> runTest, Action<bool, string> assert);
+}

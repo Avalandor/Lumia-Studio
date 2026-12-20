@@ -31,6 +31,8 @@
     <Compile Include="..\..\LumiaStudio\Color\SplineMath.cs" Link="Src\Color\SplineMath.cs" />
     <Compile Include="..\..\LumiaStudio\Color\CameraCatalog.cs" Link="Src\Color\CameraCatalog.cs" />
     <Compile Include="..\..\LumiaStudio\Color\StarterLooks.cs" Link="Src\Color\StarterLooks.cs" />
+    <Compile Include="..\..\LumiaStudio\Color\ColorLabImporter.cs" Link="Src\Color\ColorLabImporter.cs" Condition="Exists('..\..\LumiaStudio\Color\ColorLabImporter.cs')" />
+    <Compile Include="..\..\LumiaStudio\Color\ColorLabLutDistiller.cs" Link="Src\Color\ColorLabLutDistiller.cs" Condition="Exists('..\..\LumiaStudio\Color\ColorLabLutDistiller.cs')" />
     <Compile Include="..\..\LumiaStudio\Color\ColorBridgeIpc.cs" Link="Src\Color\ColorBridgeIpc.cs" />
     <Compile Include="..\..\LumiaStudio\Color\OpticsBridgeIpc.cs" Link="Src\Color\OpticsBridgeIpc.cs" />
 

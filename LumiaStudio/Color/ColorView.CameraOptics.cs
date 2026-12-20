@@ -568,6 +568,20 @@ public sealed partial class ColorView
             float stThr = look.StreakThreshold;
             if (SliderWithUndo("Streak Threshold##opt_sth", ref stThr, 0.35f, 1.25f, "%.2f", 0.78f)) look.StreakThreshold = stThr;
 
+            float stAng = look.StreakAngle;
+            if (SliderWithUndo("Streak Angle##opt_sta", ref stAng, -90.0f, 90.0f, "%.0f°", 0.0f)) look.StreakAngle = stAng;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("0° = Classic Horizontal Panavision.\n±15°–45° = Creative Diagonal Streak.\n±90° = Vertical.");
+
+            bool stRoll = look.StreakFollowRoll;
+            if (ImGui.Checkbox("Auto-Follow Camera Roll (Vertical Portrait Safe)##opt_stroll", ref stRoll))
+            {
+                _state.PushUndo();
+                look.StreakFollowRoll = stRoll;
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Automatically rotates the streak with GPose camera roll (±90° / Dutch angle)\nso flares stay horizontal across upright 9:16 vertical portraits!");
+
             Vector3 stTint = look.StreakTint;
             if (ColorEdit3WithUndo("Streak Tint##opt_stc", ref stTint)) look.StreakTint = stTint;
 
@@ -602,6 +616,8 @@ public sealed partial class ColorView
                 look.StreakStrength = 0.0f;
                 look.StreakLength = 1.0f;
                 look.StreakThreshold = 0.78f;
+                look.StreakAngle = 0.0f;
+                look.StreakFollowRoll = true;
                 look.StreakTint = new Vector3(0.38f, 0.70f, 1.00f);
             }
         }
@@ -848,7 +864,9 @@ public sealed partial class ColorView
             {
                 if (_cam.HasTargetTrack)
                 {
-                    string modeTag = _cam.TrackedUsingHeadBone ? "3D Head Bone" : "Height Offset";
+                    string modeTag = _cam.TrackedUsingEyeBone
+                        ? "3D Eye-AF"
+                        : (_cam.TrackedUsingHeadBone ? "3D Head Bone" : "Height Offset");
                     ImGui.TextColored(new Vector4(0.35f, 0.92f, 0.62f, 1f),
                         $"Tracking: {_cam.TrackedSubjectName} [{modeTag}] ({_cam.TrackedDistanceMeters:F2}m) @ UV ({_cam.TrackedScreenUV.X:F2}, {_cam.TrackedScreenUV.Y:F2})");
                 }
@@ -858,7 +876,15 @@ public sealed partial class ColorView
                         "Target off-screen or unavailable — falling back to Screen Point AF.");
                 }
 
-                if (!_cam.TrackedUsingHeadBone)
+                if (_cam.TrackedUsingHeadBone)
+                {
+                    float eyeCm = opt.EyeAfOffsetY * 100f;
+                    if (SliderWithUndo("Eye-AF Height Offset##opt_eyeoff", ref eyeCm, -30f, 30f, "%+.0f cm", 0f))
+                        opt.EyeAfOffsetY = eyeCm * 0.01f;
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip("Fine-tune 3D Eye-AF vertical height (useful for heels, modded skeletons, or aiming chin/eyes/forehead).\nRight-click to reset to 0 cm.");
+                }
+                else
                 {
                     float headY = opt.TargetHeadOffsetY;
                     if (SliderWithUndo("Fallback Face Height (m)", ref headY, 0.20f, 2.20f, "%.2f m")) opt.TargetHeadOffsetY = headY;
@@ -902,6 +928,13 @@ public sealed partial class ColorView
             if (opt.PortraitAutoBlur)
             {
                 ImGui.Indent(10f);
+                float pf = opt.PortraitFNumber;
+                int pPct = (int)MathF.Round(OpticsDofSettings.ComputePortraitBlurStrength(pf) * 100f);
+                if (SliderWithUndo("Depth Control##opt_pdepth", ref pf, 1.4f, 16.0f, $"f/%.1f ({pPct}%%)", 1.4f, ImGuiSliderFlags.Logarithmic))
+                    opt.PortraitFNumber = pf;
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("iPhone-style Portrait Depth Control (logarithmic f-stop scale):\nf/1.4 = 100% Max Bokeh · f/2.8 = Natural · f/5.6 = Subtle · f/16 = All Sharp.\nApplies to both Live Preview and GPose Optical Stack. Right-click to reset to f/1.4.");
+
                 float sz = opt.PortraitSubjectZone;
                 if (SliderWithUndo("Subject Sharp Zone (m)", ref sz, 0.15f, 5.00f, "%.2f m", 0.75f))
                     opt.PortraitSubjectZone = sz;

@@ -691,6 +691,15 @@ public sealed partial class LightingView
                     ImGui.SetTooltip("0.00 = Invisible studio light (lighting & reflections only).\n> 0.00 = Renders a glowing depth-occluded 3D neon tube/ring/spline/plane/spiral/orb right in the frame!");
             }
 
+            if (light.Type is 0 or 1 or 2 or 8 or 10)
+            {
+                float vFog = light.VolumetricFog;
+                if (SliderWithUndo("Volumetric Beam (3D Fog)", ref vFog, 0f, 2.5f, "%.2f", 0f))
+                    light.VolumetricFog = vFog;
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("True 3D raymarched volumetric light beam, shadow tunnel, and 3D Tyndall dust.\nPlace a Spot Light behind/above your character for real 3D backlit shafts occluded by their silhouette!");
+            }
+
             int activeShadows = _studio.Lights.Count(l => _studio.IsLightEffectivelyEnabled(l) && l.CastShadow);
             bool castShadow = light.CastShadow;
             if (ImGui.Checkbox($"Cast Contact-Hardening Shadows ({Math.Min(activeShadows, BridgeIpc.MaxShadowSlots)}/{BridgeIpc.MaxShadowSlots} Slots)", ref castShadow))

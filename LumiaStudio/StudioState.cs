@@ -25,6 +25,7 @@ public sealed class StudioLight
     public float ShadowSoftness { get; set; } = 1.00f;  // 0.0 (hard/crisp)..2.0 (silky soft penumbra)
     public float WrapSoftness { get; set; } = 0.50f;    // 0.0 (hard terminator)..1.0 (soft skin wrap)
     public float VisibleGlow { get; set; } = 0.0f;      // 0=Invisible, >0 = Visible 3D Depth-Occluded Neon (Tube/Ring/Spline/Plane)
+    public float VolumetricFog { get; set; } = 0.0f;    // 0=Off, >0 = True 3D Raymarched Volumetric Fog Beam + Shadow Tunnel + 3D Dust
     public float TubeThickness { get; set; } = 0.045f;  // Ring Light neon tube thickness (m)
     public float PlaneHeight { get; set; } = 0.85f;     // Plane Light (Type 7) height in meters (Size = Width)
     public string IesProfileId { get; set; } = "builtin:scallop"; // IES Light (Type 8) profile ID
@@ -53,6 +54,7 @@ public sealed class StudioLight
         ShadowSoftness = ShadowSoftness,
         WrapSoftness = WrapSoftness,
         VisibleGlow = VisibleGlow,
+        VolumetricFog = VolumetricFog,
         TubeThickness = TubeThickness,
         PlaneHeight = PlaneHeight,
         IesProfileId = IesProfileId,
@@ -83,6 +85,7 @@ public sealed class PresetLightDto
     public float ShadowSoftness { get; set; } = 1.00f;
     public float WrapSoftness { get; set; } = 0.50f;
     public float? VisibleGlow { get; set; }
+    public float? VolumetricFog { get; set; }
     public float? TubeThickness { get; set; }
     public float? PlaneHeight { get; set; }
     public string? IesProfileId { get; set; }
@@ -825,6 +828,7 @@ public sealed class StudioState
                 ShadowSoftness = l.ShadowSoftness,
                 WrapSoftness = l.WrapSoftness,
                 VisibleGlow = l.VisibleGlow,
+                VolumetricFog = l.VolumetricFog > 0.001f ? l.VolumetricFog : null,
                 TubeThickness = l.TubeThickness,
                 PlaneHeight = l.PlaneHeight,
                 IesProfileId = l.Type == 8 ? l.IesProfileId : null,
@@ -897,7 +901,7 @@ public sealed class StudioState
         foreach (var item in dto.Lights)
         {
             if (item == null || parsedLights.Count >= MaxLights) continue;
-            int type = Math.Clamp(item.Type, 0, 8);
+            int type = Math.Clamp(item.Type, 0, 10);
 
             var t = item.Tint is { Length: >= 3 }
                 ? new Vector3(
@@ -928,12 +932,13 @@ public sealed class StudioState
                     ? ClampF(item.SpotAngle, -180f, 180f, 0f)
                     : ClampF(item.SpotAngle, 5f, 85f, 35f),
                 SpotSoftness = ClampF(item.SpotSoftness, 0.0f, 1.0f, 0.45f),
-                Gobo = Math.Clamp(item.Gobo, 0, 3),
+                Gobo = Math.Clamp(item.Gobo, 0, 4),
                 CastShadow = item.CastShadow,
                 ShadowStrength = ClampF(item.ShadowStrength, 0f, 1f, 0.95f),
                 ShadowSoftness = ClampF(item.ShadowSoftness, 0f, 2.0f, 1.0f),
                 WrapSoftness = ClampF(item.WrapSoftness, 0f, 1f, 0.5f),
                 VisibleGlow = ClampF(item.VisibleGlow ?? 0f, 0f, 5f, 0f),
+                VolumetricFog = ClampF(item.VolumetricFog ?? 0f, 0f, 3f, 0f),
                 TubeThickness = ClampF(item.TubeThickness ?? 0.045f, 0.015f, 0.35f, 0.045f),
                 PlaneHeight = ClampF(item.PlaneHeight ?? 0.85f, 0.12f, 6.0f, 0.85f),
                 IesProfileId = string.IsNullOrWhiteSpace(item.IesProfileId) ? "builtin:scallop" : item.IesProfileId,

@@ -307,17 +307,18 @@ public sealed unsafe class StackedDofController : IDisposable
                     float focusM = ResolveFocusDistanceMeters(opt, cam);
                     double radiusM = ApertureSampler.ComputeApertureRadiusMeters(effectiveFocalMm, opt.FNumber, opt.BlurScale);
 
-                    // Portrait Auto-Blur mode: compute physical aperture radius directly from MaxBlur
-                    // so wide-angle / stopped-down settings (e.g. 25mm f/6.9) still produce full creamy
-                    // background bokeh in Optical Stack while Keep-Subject-Sharp protects the character!
+                    // Portrait Auto-Blur mode: compute physical aperture radius directly from MaxBlur & Depth Control (f/1.4..f/16)
+                    // so wide-angle / stopped-down camera settings still obey Portrait Depth Control cleanly
+                    // while Keep-Subject-Sharp protects the character!
                     bool portraitBoost = opt.PortraitAutoBlur;
                     if (portraitBoost)
                     {
                         double fovYRad = cam.HasCamera
                             ? Math.Clamp((double)cam.FovDeg, 5.0, 120.0) * (Math.PI / 180.0)
                             : Math.Clamp((double)fov, 0.08, 2.2);
-                        double portraitRadiusM = focusM * (Math.Clamp((double)opt.MaxBlur, 4.0, 80.0) / 540.0) * Math.Tan(fovYRad * 0.5) * 1.15;
-                        radiusM = Math.Clamp(Math.Max(radiusM, portraitRadiusM), 0.005, 0.25);
+                        double portraitStr = OpticsDofSettings.ComputePortraitBlurStrength(opt.PortraitFNumber);
+                        double portraitRadiusM = focusM * (Math.Clamp((double)opt.MaxBlur, 4.0, 80.0) / 540.0) * Math.Tan(fovYRad * 0.5) * 1.15 * portraitStr;
+                        radiusM = Math.Clamp(portraitRadiusM, 0.0, 0.25);
                     }
 
                     LockedFocusMeters = focusM;

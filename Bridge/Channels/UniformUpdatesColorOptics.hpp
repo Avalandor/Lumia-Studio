@@ -209,7 +209,7 @@ static void UpdateColorChannel(effect_runtime *runtime, uint32_t frameTick)
                 SafeFloat(snap.userHSL[i][0], -1.0f, 1.0f, 0.0f),
                 SafeFloat(snap.userHSL[i][1], -1.0f, 1.0f, 0.0f),
                 SafeFloat(snap.userHSL[i][2], -1.0f, 1.0f, 0.0f),
-                0.0f,
+                (i == 5) ? SafeFloat(snap.userHSL[5][3], -180.0f, 180.0f, 0.0f) : 0.0f,
             };
             runtime->set_uniform_value_float(g_cu.userHSL, band, 4, static_cast<size_t>(i));
         }
@@ -305,11 +305,23 @@ static void UpdateOpticsChannel(effect_runtime *runtime, uint32_t frameTick)
         SafeFloat(snap.lens1[1], 0.0f, 96.0f, 36.0f),
         SafeFloat(snap.lens1[2], 0.05f, 500.0f, 3.0f),
         SafeFloat(snap.lens1[3], 0.1f, 60.0f, 7.0f));
+    // Portrait Auto-Blur (zero-ABI-break packed in focus0[3] + _pad0)
+    const float subjZoneM    = SafeFloat(snap.focus0[3], 0.0f, 10.0f, 0.0f);
+    const uint32_t pFlags    = snap._pad0;
+    const uint32_t fallMm    = pFlags & 0xFFFFu;
+    const float bgFalloffM   = (fallMm >= 50u && fallMm <= 10000u) ? (static_cast<float>(fallMm) * 0.001f) : 0.65f;
+    const float blurFg       = ((pFlags & (1u << 16)) != 0u) ? 1.0f : 0.0f;
+    const float applyStack   = ((pFlags & (1u << 17)) != 0u) ? 1.0f : 0.0f;
+    const uint32_t pStrQ     = (pFlags >> 18) & 0xFFu;
+    const float portraitStr  = (pStrQ == 0u)
+        ? 1.0f
+        : (static_cast<float>((std::min)(pStrQ - 1u, 200u)) * 0.005f);
+
     SetFloat4(runtime, g_ou.focus0,
         SafeFloat(snap.focus0[0], 0.0f, 1.0f, 0.5f),
         SafeFloat(snap.focus0[1], 0.0f, 1.0f, 0.45f),
         SafeFloat(snap.focus0[2], 0.001f, 0.25f, 0.01f),
-        SafeFloat(snap.focus0[3], 0.0f, 1.0f, 0.0f));
+        portraitStr);
     SetInt4  (runtime, g_ou.focusInt,
         SafeInt(snap.focusInt[0], 0, 1),
         SafeInt(snap.focusInt[1], 0, 2),
@@ -331,12 +343,5 @@ static void UpdateOpticsChannel(effect_runtime *runtime, uint32_t frameTick)
         SafeInt(snap.bokehInt[2], 0, 1),
         snap.bokehInt[3]);
 
-    // Portrait Auto-Blur (zero-ABI-break packed in focus0[3] + _pad0)
-    const float subjZoneM  = SafeFloat(snap.focus0[3], 0.0f, 10.0f, 0.0f);
-    const uint32_t pFlags  = snap._pad0;
-    const uint32_t fallMm  = pFlags & 0xFFFFu;
-    const float bgFalloffM = (fallMm >= 50u && fallMm <= 10000u) ? (static_cast<float>(fallMm) * 0.001f) : 0.65f;
-    const float blurFg     = ((pFlags & (1u << 16)) != 0u) ? 1.0f : 0.0f;
-    const float applyStack = ((pFlags & (1u << 17)) != 0u) ? 1.0f : 0.0f;
     SetFloat4(runtime, g_ou.portrait0, subjZoneM, bgFalloffM, blurFg, applyStack);
 }

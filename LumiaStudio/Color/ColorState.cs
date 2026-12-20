@@ -110,6 +110,8 @@ public sealed class ColorGradingSnapshot
     public float   StreakLength { get; set; } = 1.0f;      // 0.2 .. 2.0 (horizontal flare span)
     public float   StreakThreshold { get; set; } = 0.78f;  // 0.35 .. 1.25 (bright peak cutoff)
     public Vector3 StreakTint { get; set; } = new(0.38f, 0.70f, 1.00f); // Classic Panavision Cinema Blue
+    public float   StreakAngle { get; set; } = 0.0f;       // -90 .. +90 deg (0 = horizontal, ±90 = vertical)
+    public bool    StreakFollowRoll { get; set; } = true;  // Auto-align streak with GPose vertical camera roll (±90° / Dutch angle)
 
     // Stage 13: Procedural Analog Light Leaks & Crystal Prism
     public int   LeakStyle { get; set; } = 0;              // 0 = Off, 1 = Warm Edge Burn, 2 = Golden Corner, 3 = Crystal Prism
@@ -401,6 +403,7 @@ public sealed class ColorState
         s.StreakStrength  = ClampF(s.StreakStrength, 0.0f, 1.5f, 0.0f);
         s.StreakLength    = ClampF(s.StreakLength, 0.20f, 2.0f, 1.0f);
         s.StreakThreshold = ClampF(s.StreakThreshold, 0.35f, 1.25f, 0.78f);
+        s.StreakAngle     = ClampF(s.StreakAngle, -90.0f, 90.0f, 0.0f);
         s.StreakTint      = ClampV3(s.StreakTint, 0.0f, 2.0f, new Vector3(0.38f, 0.70f, 1.00f));
 
         s.LeakStyle     = Math.Clamp(s.LeakStyle, 0, 3);

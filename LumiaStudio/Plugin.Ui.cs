@@ -1082,6 +1082,28 @@ public sealed partial class Plugin
 
         if (ImGui.BeginChild("HubPatchNotesChild", Vector2.Zero, true))
         {
+            ImGui.TextColored(verCol, "v1.2.1 - 3D Volumetric Beams, Portrait Depth Control & Smarter Eye-AF");
+            ImGui.Spacing();
+
+            ImGui.TextColored(subCol, "Studio Lighting & Portrait-Friendly GodRays");
+            DrawWrappedBullet("3D Volumetric Beams & Tyndall Dust: Add real 3D volumetric light beams and floating dust to Point, Spot, Directional, IES, and Sphere Lights — place a spotlight behind or above your character for atmospheric backlit shafts that naturally wrap around their silhouette.");
+            DrawWrappedBullet("Stronger Spotlight & IES Throw: Narrow spotlights now carry richer punch across 2-6 meter studio setups, and saved lighting presets now reliably preserve all light types (including Spiral & Sphere Lights) and Gobo styles.");
+            DrawWrappedBullet("Portrait-Ready GodRays Controls: When shooting 9:16 vertical portraits with Vertical Previewer or a rolled camera, the GodRays 2D Pad automatically flips vertical, quick buttons (Top, Top-Left, Off-Top) match your upright framing, and the on-screen sun handle drags directly over your upright portrait.");
+
+            ImGui.Spacing();
+            ImGui.TextColored(subCol, "Portrait Depth Control, Rotatable Streaks & Accurate Eye-AF");
+            DrawWrappedBullet("iPhone-Style Portrait Depth Control (f/1.4 - f/16): Fine-tune background blur intensity right inside Portrait Auto-Blur using a natural per-stop aperture slider — works seamlessly in both Live Preview and GPose Optical Stack.");
+            DrawWrappedBullet("Rotatable Anamorphic Streaks + Auto-Follow Roll: Angle your cinema lens flares anywhere from -90° to +90°, with Auto-Follow Camera Roll keeping flares naturally horizontal across upright 9:16 portraits and Dutch angles.");
+            DrawWrappedBullet("Sharper, More Reliable 3D Eye-AF: Eye-AF now accounts for your character's true height across every race, stays locked on your character even during low-angle sky shots, and adds an Eye-AF Height Offset fine-tune slider for custom poses or heels.");
+
+            ImGui.Spacing();
+            ImGui.TextColored(subCol, "Smoother Updates & Cleaner Settings");
+            DrawWrappedBullet("1-Click Shader Update Banner & 4-Tab Settings: Whenever a plugin update includes newer bundled shaders, a gentle banner lets you refresh them in one click, alongside a tidier 4-tab Settings layout.");
+
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
+
             ImGui.TextColored(verCol, "v1.2.0 - True PBR Studio Lighting, Cinema Optics, Social Overlays & Preset Groups");
             ImGui.Spacing();
 

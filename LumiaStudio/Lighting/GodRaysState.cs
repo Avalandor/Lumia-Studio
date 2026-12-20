@@ -228,4 +228,114 @@ public sealed class GodRaysState
         }
         s.Sanitize();
     }
+
+    // ========================================================================
+    //  PORTRAIT / VERTICAL PREVIEWER COORDINATE TRANSFORMS (PURE MATH)
+    //  Matches Lumia_VerticalPreview.fx:
+    //    rotMode == 1 (+90° CW):  srcUV = (rv, 1 - ru)  <->  portrait = (1 - srcUV.y, srcUV.x)
+    //    rotMode == 2 (-90° CCW): srcUV = (1 - rv, ru)  <->  portrait = (srcUV.y, 1 - srcUV.x)
+    // ========================================================================
+    public static Vector2 PortraitUvToBufferUv(Vector2 portraitUv, int rotMode) => rotMode switch
+    {
+        1 => new Vector2(portraitUv.Y, 1.0f - portraitUv.X),
+        2 => new Vector2(1.0f - portraitUv.Y, portraitUv.X),
+        _ => portraitUv,
+    };
+
+    public static Vector2 BufferUvToPortraitUv(Vector2 bufferUv, int rotMode) => rotMode switch
+    {
+        1 => new Vector2(1.0f - bufferUv.Y, bufferUv.X),
+        2 => new Vector2(bufferUv.Y, 1.0f - bufferUv.X),
+        _ => bufferUv,
+    };
+
+    public static float PortraitAngleToBufferAngle(float portraitDeg, int rotMode)
+    {
+        float raw = rotMode switch
+        {
+            1 => portraitDeg - 90f,
+            2 => portraitDeg + 90f,
+            _ => portraitDeg,
+        };
+        return ((raw % 360f) + 360f) % 360f;
+    }
+
+    public static float BufferAngleToPortraitAngle(float bufferDeg, int rotMode)
+    {
+        float p = rotMode switch
+        {
+            1 => bufferDeg + 90f,
+            2 => bufferDeg - 90f,
+            _ => bufferDeg,
+        };
+        return ((p % 360f) + 360f) % 360f;
+    }
+
+    public readonly record struct VerticalPreviewRectMapping(
+        float FrameX0,
+        float FrameY0,
+        float FrameW,
+        float FrameH,
+        float USpan,
+        float VSpan)
+    {
+        public Vector2 PortraitUvToScreenPos(Vector2 portraitUv, Vector2 vpPos, Vector2 vpSize)
+        {
+            float lu = 0.5f + (portraitUv.X - 0.5f) / MathF.Max(USpan, 1e-4f);
+            float lv = 0.5f + (portraitUv.Y - 0.5f) / MathF.Max(VSpan, 1e-4f);
+            return vpPos + new Vector2((FrameX0 + lu * FrameW) * vpSize.X, (FrameY0 + lv * FrameH) * vpSize.Y);
+        }
+
+        public Vector2 ScreenPosToPortraitUv(Vector2 screenPos, Vector2 vpPos, Vector2 vpSize)
+        {
+            float sx = (screenPos.X - vpPos.X) / MathF.Max(vpSize.X, 1f);
+            float sy = (screenPos.Y - vpPos.Y) / MathF.Max(vpSize.Y, 1f);
+            float lu = (sx - FrameX0) / MathF.Max(FrameW, 1e-5f);
+            float lv = (sy - FrameY0) / MathF.Max(FrameH, 1e-5f);
+            return new Vector2(0.5f + (lu - 0.5f) * USpan, 0.5f + (lv - 0.5f) * VSpan);
+        }
+    }
+
+    public static VerticalPreviewRectMapping ComputeVerticalPreviewMapping(
+        float vpWidth,
+        float vpHeight,
+        int rotMode,
+        float reqAspect,
+        float previewScale,
+        float offsetX)
+    {
+        float screenAspect    = MathF.Max(vpWidth, 1f) / MathF.Max(vpHeight, 1f);
+        float rotNativeAspect = MathF.Max(vpHeight, 1f) / MathF.Max(vpWidth, 1f);
+        float frameAspect     = reqAspect > 0.05f ? Math.Clamp(reqAspect, 0.25f, 3.0f) : rotNativeAspect;
+        float effScale        = rotMode == 0 ? 1.0f : Math.Clamp(previewScale, 0.45f, 1.0f);
+
+        float frameW, frameH;
+        if (frameAspect < screenAspect)
+        {
+            frameH = effScale;
+            frameW = MathF.Min(effScale, (frameH * frameAspect) / MathF.Max(screenAspect, 1e-4f));
+        }
+        else
+        {
+            frameW = effScale;
+            frameH = MathF.Min(effScale, (frameW * screenAspect) / MathF.Max(frameAspect, 1e-4f));
+        }
+
+        float freeX = MathF.Max(0f, 1.0f - frameW);
+        float freeY = MathF.Max(0f, 1.0f - frameH);
+        float fx0   = freeX * (0.5f + 0.5f * Math.Clamp(offsetX, -1f, 1f));
+        float fy0   = freeY * 0.5f;
+
+        float uSpan = 1.0f;
+        float vSpan = 1.0f;
+        if (rotMode != 0)
+        {
+            if (frameAspect > rotNativeAspect + 1e-4f)
+                vSpan = rotNativeAspect / frameAspect;
+            else if (frameAspect < rotNativeAspect - 1e-4f)
+                uSpan = frameAspect / rotNativeAspect;
+        }
+
+        return new VerticalPreviewRectMapping(fx0, fy0, frameW, frameH, uSpan, vSpan);
+    }
 }

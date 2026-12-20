@@ -82,12 +82,19 @@ public sealed unsafe class OpticsBridgeIpc : BridgeChannelBase<HOBridgeDataV1, H
                                         | ((swirlQ & 0x7Fu) << 18)
                                         | ((safeQ & 0x3Fu) << 25)));
 
-        // Portrait Auto-Blur zero-ABI-break packing (Focus0[3] + Pad0)
+        // Portrait Auto-Blur zero-ABI-break packing (Focus0[3] + Pad0):
+        // bits 0..15  = falloffMm (100..4000)
+        // bit  16     = PortraitBlurForeground
+        // bit  17     = PortraitApplyToStack
+        // bits 18..25 = PortraitBlurStrength quantized 1..201 (0 = legacy fallback 1.0; 1..201 -> 0.000..1.000)
         float portraitZoneM = opt.PortraitAutoBlur ? Math.Clamp(opt.PortraitSubjectZone, 0.15f, 5.0f) : 0f;
         uint falloffMm = (uint)Math.Clamp((int)MathF.Round(opt.PortraitBgFalloff * 1000f), 100, 4000);
+        float portraitStr = OpticsDofSettings.ComputePortraitBlurStrength(opt.PortraitFNumber);
+        uint portraitStrQ = 1u + (uint)Math.Clamp((int)MathF.Round(portraitStr * 200f), 0, 200);
         uint portraitFlags = falloffMm
                            | (opt.PortraitBlurForeground ? (1u << 16) : 0u)
-                           | (opt.PortraitApplyToStack   ? (1u << 17) : 0u);
+                           | (opt.PortraitApplyToStack   ? (1u << 17) : 0u)
+                           | ((portraitStrQ & 0xFFu) << 18);
         data.Pad0 = portraitFlags;
 
         Set4F(data.Lens0, effectiveFocalMm, opt.FNumber, opt.SensorWidth, opt.FarMeters);

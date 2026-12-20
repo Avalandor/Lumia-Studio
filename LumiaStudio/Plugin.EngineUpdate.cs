@@ -127,16 +127,30 @@ public sealed partial class Plugin
 
         // Single 1x/frame FFXIVClientStructs 3D camera + target tracker update
         var opt = _colorState.ActiveLook.Optics;
-        bool colorNeedsDepthTrack = colorActive && _colorState.ActiveLook.MaskMode > 0 && _colorState.ActiveLook.MaskAutoTrack;
-        if (lightActive || dofActive || ssgiActive || godRaysActive || vertPrevActive || colorNeedsDepthTrack || _windowOpen)
-            _cam.Update(_targetManager, _objectTable, opt.TargetHeadOffsetY);
+        bool colorNeedsCamTrack = colorActive && (
+            (_colorState.ActiveLook.MaskMode > 0 && _colorState.ActiveLook.MaskAutoTrack) ||
+            (_colorState.ActiveLook.StreakStrength > 0.005f && _colorState.ActiveLook.StreakFollowRoll));
+        if (lightActive || dofActive || ssgiActive || godRaysActive || vertPrevActive || colorNeedsCamTrack || _windowOpen)
+            _cam.Update(_targetManager, _objectTable, opt.TargetHeadOffsetY, opt.EyeAfOffsetY);
 
         // --- Channel 1: StudioLight (GPose 20-Light World-Space Lighting) ---
         PublishStudioLightChannel(lightActive);
 
         // --- Channel 2: ColorStudio (Camera ISP + Color Grading + Curves + Object Masking) ---
         float maskSubjMeters = _cam.HasTargetTrack ? _cam.TrackedDistanceMeters : _colorState.ActiveLook.MaskManualDepth;
-        _colorIpc.Publish(_colorState, colorActive, _colorEnableReqSeq, maskSubjMeters);
+        float effStreakAngle = _colorState.ActiveLook.StreakAngle;
+        if (_colorState.ActiveLook.StreakFollowRoll)
+        {
+            if (_config.VerticalPreviewEnabled && _config.VerticalPreviewRotationMode == 1)
+                effStreakAngle -= 90f;
+            else if (_config.VerticalPreviewEnabled && _config.VerticalPreviewRotationMode == 2)
+                effStreakAngle += 90f;
+            else if (_cam.HasCamera && float.IsFinite(_cam.RollDeg))
+                effStreakAngle -= _cam.RollDeg;
+        }
+        // Normalize into [-180, 180]
+        effStreakAngle = ((effStreakAngle + 180f) % 360f + 360f) % 360f - 180f;
+        _colorIpc.Publish(_colorState, colorActive, _colorEnableReqSeq, maskSubjMeters, effStreakAngle);
 
         // --- Channel 3: OpticsDOF (Physically-Based Bokeh + 3D Target Eye-AF) ---
         _lastEffectiveFocalMm = (opt.SyncFocalLengthToCamera && _cam.HasCamera)
@@ -573,6 +587,11 @@ public sealed partial class Plugin
             float by     = Vector3.Dot(d, v);
             spotSoftness = MathF.Sqrt(bx * bx + by * by);    // perpendicular bend radius
             extraParam   = MathF.Atan2(by, bx);              // cylindrical roll angle (radians)
+        }
+        else if (l.Type is 0 or 1 or 2 or 8 or 10)
+        {
+            // True 3D Raymarched Volumetric Fog Beam + Shadow Tunnel + 3D Tyndall Dust (0 = Off / zero GPU cost)
+            extraParam = Math.Clamp(l.VolumetricFog, 0f, 3f);
         }
 
         return new HSBridgeLightV4
