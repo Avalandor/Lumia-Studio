@@ -32,6 +32,8 @@
 #include "Channels/ShmChannels.hpp"
 #include "Channels/UniformUpdates.hpp"
 #include "Channels/PresentStatus.hpp"
+#include "Channels/ComposerChannel.hpp"
+#include "Channels/ComposerParamChannel.hpp"
 #include "Engine/EngineV2Types.hpp"
 #include "Engine/PreUiInjector.hpp"
 #include "Engine/GBufferCapture.hpp"
@@ -44,6 +46,8 @@
 static void OnBridgeReloadedEffects(effect_runtime *runtime)
 {
     OnReloadedEffects(runtime);
+    OnComposerReloadedEffects();
+    OnComposerParamReloadedEffects();
     MarkGBufferBindingsDirtyForReload();
     MarkHdrBindingsDirtyForReload();
     MarkStageTextureBindingsDirtyForReload();
@@ -151,6 +155,8 @@ static void OnPresent(effect_runtime *runtime)
     ++presentTick;
 
     UpdateChannelsPresentStatus(runtime, presentTick);
+    UpdateComposerOnPresent(runtime, presentTick);
+    UpdateComposerParamsOnPresent(runtime, presentTick);
     UpdateEngineV2OnPresent(runtime, presentTick);
 }
 
@@ -332,6 +338,8 @@ static void ShutdownBridgeInternal()
     CloseParticlesStatusMemory();
     CloseEngineV2ConfigMemory();
     CloseEngineV2StatusMemory();
+    CloseComposerSharedMemory();
+    CloseComposerParamSharedMemory();
 }
 
 // Explicit exports used by Lumia Studio Dalamud plugin (safe outside Loader Lock)

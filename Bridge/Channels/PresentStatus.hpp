@@ -3,6 +3,106 @@
 // ============================================================================
 //  PRESENT CALLBACK - STATUS REPORTING & 1-CLICK ENABLE FOR ALL 6 CHANNELS
 // ============================================================================
+static uint32_t g_cachedMixMatchConflicts = 0u;
+static bool     g_hasScannedConflicts     = false;
+
+static bool ContainsCaseInsensitive(const char *haystack, const char *needle)
+{
+    if (haystack == nullptr || needle == nullptr || needle[0] == '\0')
+        return false;
+    for (const char *p = haystack; *p != '\0'; ++p)
+    {
+        const char *a = p;
+        const char *b = needle;
+        while (*a != '\0' && *b != '\0')
+        {
+            char ca = (*a >= 'a' && *a <= 'z') ? static_cast<char>(*a - 32) : *a;
+            char cb = (*b >= 'a' && *b <= 'z') ? static_cast<char>(*b - 32) : *b;
+            if (ca != cb) break;
+            ++a;
+            ++b;
+        }
+        if (*b == '\0')
+            return true;
+    }
+    return false;
+}
+
+static uint32_t ScanActiveMixMatchConflicts(effect_runtime *runtime)
+{
+    struct ScanCtx
+    {
+        uint32_t flags = 0u;
+        bool     seenExtColorBeforeLumia = false;
+        bool     seenLumiaColor = false;
+        bool     seenLumiaVertical = false;
+    } ctx;
+
+    runtime->enumerate_techniques(nullptr, [&ctx](effect_runtime *rt, effect_technique tech) {
+        if (!rt->get_technique_state(tech))
+            return;
+
+        char nameBuf[128] = {};
+        size_t nameLen = sizeof(nameBuf);
+        rt->get_technique_name(tech, nameBuf, &nameLen);
+        if (nameBuf[0] == '\0')
+            return;
+
+        const bool isLumia = ContainsCaseInsensitive(nameBuf, "LUMIA_");
+
+        if (ctx.seenLumiaVertical && !isLumia)
+            ctx.flags |= (1u << 4); // VerticalPreviewNotLast
+
+        if (isLumia)
+        {
+            if (ContainsCaseInsensitive(nameBuf, "LUMIA_COLORSTUDIO"))
+            {
+                ctx.seenLumiaColor = true;
+                if (ctx.seenExtColorBeforeLumia)
+                    ctx.flags |= (1u << 3); // ExternalColorAboveLumia
+            }
+            else if (ContainsCaseInsensitive(nameBuf, "LUMIA_VERTICALPREVIEW"))
+            {
+                ctx.seenLumiaVertical = true;
+            }
+            return;
+        }
+
+        if (ContainsCaseInsensitive(nameBuf, "KEEPUI") ||
+            ContainsCaseInsensitive(nameBuf, "UIMASK") ||
+            ContainsCaseInsensitive(nameBuf, "RESTOREUI"))
+        {
+            ctx.flags |= (1u << 0); // ExternalKeepUi
+        }
+        else if (ContainsCaseInsensitive(nameBuf, "ADOF") ||
+                 ContainsCaseInsensitive(nameBuf, "CINEMATICDOF") ||
+                 ContainsCaseInsensitive(nameBuf, "QUINT_DOF") ||
+                 ContainsCaseInsensitive(nameBuf, "MAGICDOF") ||
+                 ContainsCaseInsensitive(nameBuf, "MATSODOF") ||
+                 ContainsCaseInsensitive(nameBuf, "RINGDOF"))
+        {
+            ctx.flags |= (1u << 1); // ExternalDof
+        }
+        else if (ContainsCaseInsensitive(nameBuf, "VERTICALPREVIEW"))
+        {
+            ctx.flags |= (1u << 2); // ExternalVerticalPreview
+        }
+
+        if (!ctx.seenLumiaColor &&
+            (ContainsCaseInsensitive(nameBuf, "LUT") ||
+             ContainsCaseInsensitive(nameBuf, "LIGHTROOM") ||
+             ContainsCaseInsensitive(nameBuf, "CURVES") ||
+             ContainsCaseInsensitive(nameBuf, "PD80_") ||
+             ContainsCaseInsensitive(nameBuf, "SELECTIVE_COLOR") ||
+             ContainsCaseInsensitive(nameBuf, "TECHNICOLOR")))
+        {
+            ctx.seenExtColorBeforeLumia = true;
+        }
+    });
+
+    return ctx.flags;
+}
+
 static void UpdateChannelsPresentStatus(effect_runtime *runtime, uint32_t presentTick)
 {
     if (!g_u.resolved || (g_u.technique.handle == 0 && (presentTick % 60u) == 0u))
@@ -75,6 +175,12 @@ static void UpdateChannelsPresentStatus(effect_runtime *runtime, uint32_t presen
     if (g_statusView == nullptr && (presentTick % 30u) == 1u)
         TryOpenStatusMemory();
 
+    if (!g_hasScannedConflicts || (presentTick % 240u) == 15u)
+    {
+        g_cachedMixMatchConflicts = effectsOn ? ScanActiveMixMatchConflicts(runtime) : 0u;
+        g_hasScannedConflicts = true;
+    }
+
     if (g_statusView != nullptr)
     {
         HSBridgeStatusV1 st;
@@ -85,7 +191,7 @@ static void UpdateChannelsPresentStatus(effect_runtime *runtime, uint32_t presen
         st.effectsEnabled  = effectsOn ? 1u : 0u;
         st.bridgeVersion   = HS_BRIDGE_VERSION;
         st.hasUniforms     = (g_u.active.handle != 0) ? 1u : 0u;
-        st.pad             = 0u;
+        st.pad             = g_cachedMixMatchConflicts;
         std::memcpy(g_statusView, &st, sizeof(HSBridgeStatusV1));
     }
 

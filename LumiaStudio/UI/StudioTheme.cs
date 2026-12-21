@@ -15,11 +15,12 @@ public static class StudioTheme
     public static readonly Vector4 AccentColor    = new(0.28f, 0.92f, 0.64f, 1f); // Luminous Studio Mint
     public static readonly Vector4 AccentSettings = new(0.40f, 0.86f, 1.00f, 1f); // Frosted Sky Cyan
     public static readonly Vector4 AccentStage    = new(0.72f, 0.54f, 1.00f, 1f); // Luminous Studio Violet
+    public static readonly Vector4 AccentComposer = new(0.96f, 0.62f, 0.34f, 1f); // Warm Composer Coral-Amber
 
     // Semantic Status Accents
     public static readonly Vector4 StatusGreen = new(0.26f, 0.94f, 0.58f, 1f);
     public static readonly Vector4 StatusAmber = new(1.00f, 0.78f, 0.26f, 1f);
-    public static readonly Vector4 StatusRed   = new(1.00f, 0.44f, 0.40f, 1f);
+    public static readonly Vector4 StatusRed   = new(0.96f, 0.44f, 0.40f, 1f);
 
     public static Vector4 ActiveAccent { get; private set; } = AccentHub;
 
@@ -29,6 +30,7 @@ public static class StudioTheme
         2 => AccentColor,
         3 => AccentSettings,
         4 => AccentStage,
+        5 => AccentComposer,
         _ => AccentHub,
     };
 

@@ -40,6 +40,14 @@ public static unsafe class BridgeAbiContract
     public const int HSRenderPassRecordV1Size     = 80;
     public const int HSEngineV2StatusHeaderV1Size = 64;
 
+    public const int HCompCmdV1Size               = 560;
+    public const int HCompTechEntryV1Size         = 136;
+    public const int HCompStatusV1Size            = 139824;
+
+    public const int HCompParamCmdV1Size          = 192;
+    public const int HCompParamEntryV1Size        = 560;
+    public const int HCompParamSnapshotV1Size     = 35936;
+
     public static void EnsureSize<T>(int expectedBytes) where T : unmanaged
     {
         int actual = Unsafe.SizeOf<T>();
@@ -78,7 +86,7 @@ public static unsafe class BridgeAbiContract
 
     /// <summary>
     /// Verifies exact struct sizes and shared seqlock/status header field offsets across
-    /// all 20 Bridge ABI structs (Channels 1–9, IES LUT, and Engine v2).
+    /// all 26 Bridge ABI structs (Channels 1–10B, IES LUT, and Engine v2).
     /// </summary>
     public static int VerifyAll()
     {
@@ -133,6 +141,30 @@ public static unsafe class BridgeAbiContract
         EnsureOffset<HSEngineV2StatusHeaderV1>("Sequence", 8);
         EnsureOffset<HSEngineV2StatusHeaderV1>("BridgeHeartbeat", 12);
 
-        return 20;
+        // Channel 10 — ReShade Preset Composer (On-Demand Control Channel)
+        EnsureSize<HCompCmdV1>(HCompCmdV1Size);
+        EnsureOffset<HCompCmdV1>("Magic", 0);
+        EnsureOffset<HCompCmdV1>("Version", 4);
+        EnsureOffset<HCompCmdV1>("Sequence", 8);
+        EnsureOffset<HCompCmdV1>("CmdSeq", 12);
+        EnsureSize<HCompTechEntryV1>(HCompTechEntryV1Size);
+        EnsureSize<HCompStatusV1>(HCompStatusV1Size);
+        EnsureOffset<HCompStatusV1>("Magic", 0);
+        EnsureOffset<HCompStatusV1>("Version", 4);
+        EnsureOffset<HCompStatusV1>("Sequence", 8);
+
+        // Channel 10B — External Shader Parameter Inspector
+        EnsureSize<HCompParamCmdV1>(HCompParamCmdV1Size);
+        EnsureOffset<HCompParamCmdV1>("Magic", 0);
+        EnsureOffset<HCompParamCmdV1>("Version", 4);
+        EnsureOffset<HCompParamCmdV1>("Sequence", 8);
+        EnsureOffset<HCompParamCmdV1>("CmdSeq", 12);
+        EnsureSize<HCompParamEntryV1>(HCompParamEntryV1Size);
+        EnsureSize<HCompParamSnapshotV1>(HCompParamSnapshotV1Size);
+        EnsureOffset<HCompParamSnapshotV1>("Magic", 0);
+        EnsureOffset<HCompParamSnapshotV1>("Version", 4);
+        EnsureOffset<HCompParamSnapshotV1>("Sequence", 8);
+
+        return 26;
     }
 }

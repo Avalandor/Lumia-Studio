@@ -33,6 +33,8 @@ public sealed class SettingsView
     private bool   _forceOverwriteModified = false;
     private string _lastReloadNoteShown = string.Empty;
     private bool   _prevNeedsSetupAttention = false;
+
+    public void OpenSetupTab() => _activeSubTab = 0;
     private int    _activeSubTab = 0; // 0=Setup & Shaders, 1=General & UI, 2=Engine v2.0, 3=Diagnostics & System
 
     private static readonly string[] SubTabNames =

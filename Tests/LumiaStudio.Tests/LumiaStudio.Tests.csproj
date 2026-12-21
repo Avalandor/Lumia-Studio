@@ -46,6 +46,8 @@
 
     <Compile Include="..\..\LumiaStudio\Core\SafeShellHelper.cs" Link="Src\Core\SafeShellHelper.cs" />
     <Compile Include="..\..\LumiaStudio\Core\UserPresetStore.cs" Link="Src\Core\UserPresetStore.cs" />
+    <Compile Include="..\..\LumiaStudio\Core\PresetComposer.cs" Link="Src\Core\PresetComposer.cs" />
+    <Compile Include="..\..\LumiaStudio\Core\ReShadeComposerIpc.cs" Link="Src\Core\ReShadeComposerIpc.cs" />
     <Compile Include="..\..\LumiaStudio\Core\SupportReportBuilder.cs" Link="Src\Core\SupportReportBuilder.cs" />
     <Compile Include="..\..\LumiaStudio\Core\IesProfileManager.cs" Link="Src\Core\IesProfileManager.cs" />
     <Compile Include="..\..\LumiaStudio\Core\FullScenePreset.cs" Link="Src\Core\FullScenePreset.cs" />

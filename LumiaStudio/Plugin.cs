@@ -42,6 +42,7 @@ public sealed partial class Plugin : IDalamudPlugin
     private readonly StageDepthBridgeIpc? _stageDepthIpc;
     private readonly ParticlesBridgeIpc? _particlesIpc;
     private readonly EngineV2BridgeIpc? _engineV2Ipc;
+    private readonly ReShadeComposerIpc? _composerIpc;
     private readonly StackedDofController? _stackedDof;
     private readonly IesProfileManager? _iesManager;
     private readonly EmbeddedBridgeLoader? _bridgeLoader;
@@ -77,6 +78,7 @@ public sealed partial class Plugin : IDalamudPlugin
     private readonly LightingView _lightingView;
     private readonly ColorView _colorView;
     private readonly StageView _stageView;
+    private readonly PresetComposerView _composerView = new();
 
     // Full-Scene Presets
     private readonly string _scenePresetDir;
@@ -136,6 +138,7 @@ public sealed partial class Plugin : IDalamudPlugin
     private string _reshadeReloadNotice = string.Empty;
     private bool _shaderUpdateBannerDismissed = false;
     private bool _devSimulateShaderUpdate = false;
+    private MixMatchConflictFlags _dismissedConflictFlags = MixMatchConflictFlags.None;
 
     public Plugin(
         IDalamudPluginInterface pluginInterface,
@@ -206,6 +209,7 @@ public sealed partial class Plugin : IDalamudPlugin
             _stageDepthIpc = new StageDepthBridgeIpc();
             _particlesIpc = new ParticlesBridgeIpc();
             _engineV2Ipc = new EngineV2BridgeIpc(_configRoot);
+            _composerIpc = new ReShadeComposerIpc();
             _stackedDof = new StackedDofController(sigScanner, gameInterop, pluginLog);
             _iesManager = new IesProfileManager(Path.Combine(_configRoot, "IESProfiles"));
 
@@ -490,6 +494,7 @@ public sealed partial class Plugin : IDalamudPlugin
         SafeDispose(_bridgeLoader);
         SafeDispose(_iesManager);
         SafeDispose(_stackedDof);
+        SafeDispose(_composerIpc);
         SafeDispose(_engineV2Ipc);
         SafeDispose(_particlesIpc);
         SafeDispose(_stageDepthIpc);

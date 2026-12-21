@@ -598,7 +598,7 @@ public sealed class ScreenshotViewfinderStamper : IDisposable
 
             if (snap.RenderViewfinder)
             {
-                using var canvas = new GdiViewfinderCanvas(graphics, w, h, snap.Style);
+                using var canvas = new GdiViewfinderCanvas(graphics, w, h, snap.Style, snap.LiveAvatarCropZoom, snap.LiveAvatarCropOffsetX, snap.LiveAvatarCropOffsetY);
                 ViewfinderRenderer.Render(canvas, snap);
             }
 
@@ -704,16 +704,22 @@ public sealed class ScreenshotViewfinderStamper : IDisposable
         private readonly nint _g;
         private readonly nint _monoFamily;
         private readonly nint _sansFamily;
+        private readonly float _avatarCropZoom;
+        private readonly float _avatarCropOffsetX;
+        private readonly float _avatarCropOffsetY;
         private bool _disposed;
 
         public float Width { get; }
         public float Height { get; }
 
-        public GdiViewfinderCanvas(nint graphics, float width, float height, int style = 0)
+        public GdiViewfinderCanvas(nint graphics, float width, float height, int style = 0, float avatarCropZoom = 1.0f, float avatarCropOffsetX = 0.0f, float avatarCropOffsetY = 0.0f)
         {
             _g = graphics;
             Width = width;
             Height = height;
+            _avatarCropZoom = avatarCropZoom;
+            _avatarCropOffsetX = avatarCropOffsetX;
+            _avatarCropOffsetY = avatarCropOffsetY;
 
             // Per-camera native Windows font pairing (with safe fallbacks)
             (string monoPrimary, string monoFallback, string sansPrimary, string sansFallback) = style switch
@@ -907,10 +913,14 @@ public sealed class ScreenshotViewfinderStamper : IDisposable
                     return false;
                 clipped = true;
 
-                // Center-crop square source region so portrait/landscape avatars never stretch
-                int side = (int)Math.Min(bw, bh);
-                int sx = ((int)bw - side) / 2;
-                int sy = ((int)bh - side) / 2;
+                // Clamped aspect-preserving circular crop matching live ImGui preview & Crop Modal 1:1
+                ViewfinderRenderer.ComputeAvatarCropUvRect(
+                    bw, bh, _avatarCropZoom, _avatarCropOffsetX, _avatarCropOffsetY,
+                    out float u0, out float v0, out float u1, out float v1, out _, out _);
+                int sx = Math.Clamp((int)MathF.Floor(u0 * bw), 0, Math.Max(0, (int)bw - 1));
+                int sy = Math.Clamp((int)MathF.Floor(v0 * bh), 0, Math.Max(0, (int)bh - 1));
+                int sw = Math.Clamp((int)MathF.Round((u1 - u0) * bw), 1, (int)bw - sx);
+                int sh = Math.Clamp((int)MathF.Round((v1 - v0) * bh), 1, (int)bh - sy);
 
                 int dx = (int)MathF.Round(cx - radius);
                 int dy = (int)MathF.Round(cy - radius);
@@ -923,7 +933,7 @@ public sealed class ScreenshotViewfinderStamper : IDisposable
                     GdipSetImageAttributesColorMatrix(imgAttr, 1 /* Bitmap */, true, cm, null, 0);
                 }
 
-                GdipDrawImageRectRectI(_g, bmp, dx, dy, dSize, dSize, sx, sy, side, side, UnitPixel, imgAttr, 0, 0);
+                GdipDrawImageRectRectI(_g, bmp, dx, dy, dSize, dSize, sx, sy, sw, sh, UnitPixel, imgAttr, 0, 0);
                 return true;
             }
             catch

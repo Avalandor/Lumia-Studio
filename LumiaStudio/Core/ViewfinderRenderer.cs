@@ -105,7 +105,10 @@ public readonly record struct ViewfinderSnapshot(
     string SocialAudio = "Original Audio · Lumia Studio",
     string SocialComments = "1,747",
     string SocialBookmarks = "90.1K",
-    string SocialShares = "85.8K");
+    string SocialShares = "85.8K",
+    float LiveAvatarCropZoom = 1.0f,
+    float LiveAvatarCropOffsetX = 0.0f,
+    float LiveAvatarCropOffsetY = 0.0f);
 
 /// <summary>
 /// Renders all 6 Camera Viewfinder styles onto any IViewfinderCanvas:
@@ -118,6 +121,47 @@ public readonly record struct ViewfinderSnapshot(
 /// </summary>
 public static class ViewfinderRenderer
 {
+    /// <summary>
+    /// Computes a clamped, aspect-preserving square UV crop rect [u0..u1, v0..v1] inside an image
+    /// of size (imgW, imgH) given social-media-style Zoom [1.0..4.0] and normalized Pan Offset [-0.5..+0.5].
+    /// Shared identically by ImGui live preview, the interactive Crop Modal, and GDI+ 4K/8K PNG stamper.
+    /// </summary>
+    public static void ComputeAvatarCropUvRect(
+        float imgW,
+        float imgH,
+        float zoom,
+        float offsetX,
+        float offsetY,
+        out float u0,
+        out float v0,
+        out float u1,
+        out float v1,
+        out float clampedOffsetX,
+        out float clampedOffsetY)
+    {
+        float w = MathF.Max(imgW, 1f);
+        float h = MathF.Max(imgH, 1f);
+        float z = float.IsFinite(zoom) ? Math.Clamp(zoom, 1.0f, 4.0f) : 1.0f;
+        float ox = float.IsFinite(offsetX) ? offsetX : 0f;
+        float oy = float.IsFinite(offsetY) ? offsetY : 0f;
+
+        float minSide = MathF.Min(w, h);
+        float cropSide = minSide / z;
+        float spanU = Math.Clamp(cropSide / w, 1e-4f, 1.0f);
+        float spanV = Math.Clamp(cropSide / h, 1e-4f, 1.0f);
+
+        float maxOx = MathF.Max(0f, (1.0f - spanU) * 0.5f);
+        float maxOy = MathF.Max(0f, (1.0f - spanV) * 0.5f);
+        clampedOffsetX = Math.Clamp(ox, -maxOx, maxOx);
+        clampedOffsetY = Math.Clamp(oy, -maxOy, maxOy);
+
+        float cu = 0.5f + clampedOffsetX;
+        float cv = 0.5f + clampedOffsetY;
+        u0 = Math.Clamp(cu - spanU * 0.5f, 0f, 1f);
+        v0 = Math.Clamp(cv - spanV * 0.5f, 0f, 1f);
+        u1 = Math.Clamp(cu + spanU * 0.5f, 0f, 1f);
+        v1 = Math.Clamp(cv + spanV * 0.5f, 0f, 1f);
+    }
     public static readonly string[] StyleNames =
     [
         "Modern Mirrorless (Sony / Canon / Nikon)",

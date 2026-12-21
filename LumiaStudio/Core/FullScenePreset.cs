@@ -201,6 +201,9 @@ public sealed class ViewfinderPresetDto
     public string LiveViewers { get; set; } = "1.4K";
     public string LiveLikes { get; set; } = "12.4K";
     public string LiveAvatarFile { get; set; } = string.Empty;
+    public float LiveAvatarCropZoom { get; set; } = 1.0f;
+    public float LiveAvatarCropOffsetX { get; set; } = 0.0f;
+    public float LiveAvatarCropOffsetY { get; set; } = 0.0f;
     public int LiveMaxComments { get; set; } = 6;
     public List<LiveChatEntry>? LiveComments { get; set; }
     public string SocialCaption { get; set; } = "Golden hour vibes in Eorzea #ffxiv #gpose";
@@ -226,6 +229,9 @@ public sealed class ViewfinderPresetDto
         LiveViewers = string.IsNullOrWhiteSpace(LiveViewers) ? "1.4K" : LiveViewers.Trim(),
         LiveLikes = string.IsNullOrWhiteSpace(LiveLikes) ? "12.4K" : LiveLikes.Trim(),
         LiveAvatarFile = string.IsNullOrWhiteSpace(LiveAvatarFile) ? string.Empty : Path.GetFileName(LiveAvatarFile.Trim()),
+        LiveAvatarCropZoom = float.IsFinite(LiveAvatarCropZoom) ? Math.Clamp(LiveAvatarCropZoom, 1.0f, 4.0f) : 1.0f,
+        LiveAvatarCropOffsetX = float.IsFinite(LiveAvatarCropOffsetX) ? Math.Clamp(LiveAvatarCropOffsetX, -0.5f, 0.5f) : 0.0f,
+        LiveAvatarCropOffsetY = float.IsFinite(LiveAvatarCropOffsetY) ? Math.Clamp(LiveAvatarCropOffsetY, -0.5f, 0.5f) : 0.0f,
         LiveMaxComments = Math.Clamp(LiveMaxComments, 0, 10),
         LiveComments = LiveComments?.Take(10).Select(c => (c ?? new LiveChatEntry()).Clone()).ToList(),
         SocialCaption = (SocialCaption ?? string.Empty).Trim() is { Length: > 160 } cap ? cap[..160] : (SocialCaption ?? string.Empty).Trim(),

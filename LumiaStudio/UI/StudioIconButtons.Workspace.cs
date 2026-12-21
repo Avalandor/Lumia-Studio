@@ -345,29 +345,42 @@ public static partial class StudioIconButtons
     }
 
     // ========================================================================
-    //  STUDIO v2.0 — PERSISTENT WORKSPACE SWITCHER (HUB | LIGHTING | COLOR | STAGE | SETTINGS)
+    //  STUDIO v2.0 — PERSISTENT WORKSPACE SWITCHER (HUB | LIGHTING | COLOR | STAGE | COMPOSER | SETTINGS)
     // ========================================================================
-    public static int DrawWorkspaceSwitcher(int activeMode, bool lightingLive, bool colorLive, bool stageLive = false, bool hasUnreadPatchNotes = false, bool hasShaderUpdate = false)
+    public static int DrawWorkspaceSwitcher(int activeMode, bool lightingLive, bool colorLive, bool stageLive = false, bool hasUnreadPatchNotes = false, bool hasShaderUpdate = false, bool composerLive = false, bool composerEnabled = true)
     {
         float availW = ImGui.GetContentRegionAvail().X;
         const float gap = 4f;
         const float h = 28f;
         float hubW = 32f;  // Icon-only Home button (symmetric with Settings Gear!)
         float gearW = 32f;
-        float remW = MathF.Max(220f, availW - hubW - gearW - gap * 4f);
+        float remW = MathF.Max(260f, availW - hubW - gearW - gap * 5f);
 
-        const string lightLabel = "Lighting & GI";
-        const string colorLabel = "Camera & Color";
-        const string stageLabel = "Stage & Framing";
+        const string lightFull    = "Lighting & GI";
+        const string colorFull    = "Camera & Color";
+        const string stageFull    = "Stage & Framing";
+        const string composerFull = "Composer";
 
-        float wLightRaw = ImGui.CalcTextSize(lightLabel).X + 28f + (lightingLive ? 9f : 0f);
-        float wColorRaw = ImGui.CalcTextSize(colorLabel).X + 28f + (colorLive    ? 9f : 0f);
-        float wStageRaw = ImGui.CalcTextSize(stageLabel).X + 28f + (stageLive    ? 9f : 0f);
-        float sumRaw = MathF.Max(1f, wLightRaw + wColorRaw + wStageRaw);
+        float fullNeeded = ImGui.CalcTextSize(lightFull).X + ImGui.CalcTextSize(colorFull).X
+                         + ImGui.CalcTextSize(stageFull).X + ImGui.CalcTextSize(composerFull).X
+                         + 26f * 4f + (lightingLive ? 9f : 0f) + (colorLive ? 9f : 0f) + (stageLive ? 9f : 0f) + (composerLive ? 9f : 0f);
+        bool compact = fullNeeded > remW;
 
-        float wLight = MathF.Floor(remW * (wLightRaw / sumRaw));
-        float wColor = MathF.Floor(remW * (wColorRaw / sumRaw));
-        float wStage = MathF.Max(74f, remW - wLight - wColor);
+        string lightLabel    = compact ? "Lighting" : lightFull;
+        string colorLabel    = compact ? "Color"    : colorFull;
+        string stageLabel    = compact ? "Stage"    : stageFull;
+        string composerLabel = composerFull;
+
+        float wLightRaw    = ImGui.CalcTextSize(lightLabel).X    + 26f + (lightingLive ? 9f : 0f);
+        float wColorRaw    = ImGui.CalcTextSize(colorLabel).X    + 26f + (colorLive    ? 9f : 0f);
+        float wStageRaw    = ImGui.CalcTextSize(stageLabel).X    + 26f + (stageLive    ? 9f : 0f);
+        float wComposerRaw = ImGui.CalcTextSize(composerLabel).X + 26f + (composerLive ? 9f : 0f);
+        float sumRaw = MathF.Max(1f, wLightRaw + wColorRaw + wStageRaw + wComposerRaw);
+
+        float wLight    = MathF.Floor(remW * (wLightRaw / sumRaw));
+        float wColor    = MathF.Floor(remW * (wColorRaw / sumRaw));
+        float wStage    = MathF.Floor(remW * (wStageRaw / sumRaw));
+        float wComposer = MathF.Max(64f, remW - wLight - wColor - wStage);
 
         var dl = ImGui.GetWindowDrawList();
 
@@ -381,18 +394,39 @@ public static partial class StudioIconButtons
         if (DrawSwitcherPill("##ws_light", lightLabel, new Vector2(wLight, h), activeMode == 1,
             new Vector4(1.00f, 0.78f, 0.28f, 1f), lightingLive, 1, dl))
             activeMode = 1;
+        if (compact && ImGui.IsItemHovered())
+            ImGui.SetTooltip(lightFull);
 
         ImGui.SameLine(0, gap);
         // 2: Camera & Color
         if (DrawSwitcherPill("##ws_color", colorLabel, new Vector2(wColor, h), activeMode == 2,
             new Vector4(0.28f, 0.92f, 0.62f, 1f), colorLive, 2, dl))
             activeMode = 2;
+        if (compact && ImGui.IsItemHovered())
+            ImGui.SetTooltip(colorFull);
 
         ImGui.SameLine(0, gap);
         // 4: Stage & Framing (Stage Depth + Particles + Viewfinder + Vertical)
         if (DrawSwitcherPill("##ws_stage", stageLabel, new Vector2(wStage, h), activeMode == 4,
             StudioTheme.AccentStage, stageLive, 3, dl))
             activeMode = 4;
+        if (compact && ImGui.IsItemHovered())
+            ImGui.SetTooltip(stageFull);
+
+        ImGui.SameLine(0, gap);
+        // 5: Preset Composer (Live ReShade 6 Stack & Mix & Match — unlocked in Companion Mode)
+        ImGui.BeginDisabled(!composerEnabled);
+        if (DrawSwitcherPill("##ws_composer", composerLabel, new Vector2(wComposer, h), activeMode == 5 && composerEnabled,
+            StudioTheme.AccentComposer, composerLive && composerEnabled, 4, dl) && composerEnabled)
+            activeMode = 5;
+        ImGui.EndDisabled();
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+        {
+            if (!composerEnabled)
+                ImGui.SetTooltip("Preset Composer (Locked)\nSwitch to Companion (Mix & Match) mode in Studio Hub to unlock.");
+            else if (compact)
+                ImGui.SetTooltip("Preset Composer (Live ReShade Stack & External Sliders)");
+        }
 
         ImGui.SameLine(0, gap);
         // 3: Settings (Gear icon)
@@ -587,6 +621,19 @@ public static partial class StudioIconButtons
             dl.AddRectFilled(ic + new Vector2(-4.8f, -2.4f), ic + new Vector2(3.0f, 4.4f), U32(0.11f, 0.11f, 0.16f, 0.92f), 1.2f);
             dl.AddRect(ic + new Vector2(-4.8f, -2.4f), ic + new Vector2(3.0f, 4.4f), uFg, 1.2f, ImDrawFlags.None, 1.3f);
             dl.AddCircleFilled(ic + new Vector2(4.4f, -4.2f), 1.4f, uSpark, 10);
+        }
+        else if (iconKind == 4) // Stacked Shader Layers icon (Preset Composer)
+        {
+            dl.AddQuad(
+                ic + new Vector2(0f, -5.0f),
+                ic + new Vector2(5.2f, -2.2f),
+                ic + new Vector2(0f, 0.5f),
+                ic + new Vector2(-5.2f, -2.2f),
+                uFg, 1.3f);
+            dl.AddLine(ic + new Vector2(-4.8f, 0.8f), ic + new Vector2(0f, 3.2f), uFg, 1.25f);
+            dl.AddLine(ic + new Vector2(0f, 3.2f), ic + new Vector2(4.8f, 0.8f), uFg, 1.25f);
+            dl.AddLine(ic + new Vector2(-4.8f, 3.2f), ic + new Vector2(0f, 5.4f), uFg, 1.25f);
+            dl.AddLine(ic + new Vector2(0f, 5.4f), ic + new Vector2(4.8f, 3.2f), uFg, 1.25f);
         }
         else // Mini RGB triangle discs (Camera & Color)
         {

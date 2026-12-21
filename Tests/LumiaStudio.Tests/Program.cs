@@ -36,12 +36,12 @@ void AssertClose(double actual, double expected, double tol, string label)
 Console.WriteLine("=== Lumia Studio Automated Unit & ABI Test Suite ===");
 
 // ----------------------------------------------------------------------------
-// 1. ABI Contract Parity (20 structs, exact byte sizes & header offsets)
+// 1. ABI Contract Parity (26 structs, exact byte sizes & header offsets)
 // ----------------------------------------------------------------------------
-RunTest("ABI: BridgeAbiContract.VerifyAll (20 structs)", () =>
+RunTest("ABI: BridgeAbiContract.VerifyAll (26 structs)", () =>
 {
     int verified = BridgeAbiContract.VerifyAll();
-    Assert(verified == 20, $"Expected 20 verified structs, got {verified}");
+    Assert(verified == 26, $"Expected 26 verified structs, got {verified}");
 });
 
 // ----------------------------------------------------------------------------
@@ -691,6 +691,26 @@ RunTest("Preset: ViewfinderPresetDto Social Live Broadcast (IG/TikTok + Avatar +
     Assert(cleanFeed.SocialCaption.Length == 160, $"Expected caption capped at 160, got {cleanFeed.SocialCaption.Length}");
     Assert(cleanFeed.SocialAudio.Length == 80, $"Expected audio capped at 80, got {cleanFeed.SocialAudio.Length}");
     Assert(cleanFeed.SocialComments == "1,747" && cleanFeed.SocialBookmarks == "90.1K" && cleanFeed.SocialShares == "85.8K", "Expected trimmed social feed counters");
+
+    // Avatar circular crop clamping & aspect-preserving square UV math (9:16 portrait, 2x zoom, top pan)
+    var cropDto = new ViewfinderPresetDto
+    {
+        LiveAvatarCropZoom = 9.0f,       // should clamp to 4.0
+        LiveAvatarCropOffsetX = -2.0f,   // should clamp to -0.5
+        LiveAvatarCropOffsetY = 2.0f,    // should clamp to +0.5
+    }.CloneSanitized();
+    AssertClose(cropDto.LiveAvatarCropZoom, 4.0, 1e-4, "LiveAvatarCropZoom clamp");
+    AssertClose(cropDto.LiveAvatarCropOffsetX, -0.5, 1e-4, "LiveAvatarCropOffsetX clamp");
+    AssertClose(cropDto.LiveAvatarCropOffsetY,  0.5, 1e-4, "LiveAvatarCropOffsetY clamp");
+
+    ViewfinderRenderer.ComputeAvatarCropUvRect(1080f, 1920f, zoom: 2.0f, offsetX: -0.9f, offsetY: -0.9f,
+        out float u0, out float v0, out float u1, out float v1, out float cox, out float coy);
+    Assert(u0 >= 0f && u1 <= 1f && v0 >= 0f && v1 <= 1f, "Avatar crop UV must stay inside [0..1]");
+    AssertClose((u1 - u0) * 1080.0, (v1 - v0) * 1920.0, 0.5, "Avatar crop pixel box must stay 1:1 square");
+    AssertClose((u1 - u0) * 1080.0, 540.0, 0.5, "2x zoom on 1080x1920 should produce 540x540 crop");
+    AssertClose(u0, 0.0, 1e-4, "Clamped left edge should be u0=0");
+    AssertClose(v0, 0.0, 1e-4, "Clamped top edge should be v0=0");
+    Assert(cox <= 0f && coy <= 0f, "Clamped top-left offsets should stay negative");
 });
 
 // ----------------------------------------------------------------------------
@@ -758,6 +778,110 @@ RunTest("GodRaysState: Portrait UV, Angle & Vertical Previewer screen mapping ro
     var backUv = map.ScreenPosToPortraitUv(scr, Vector2.Zero, new Vector2(1920f, 1080f));
     AssertClose(backUv.X, sampleUv.X, 1e-5, "VerticalPreview screen roundtrip X");
     AssertClose(backUv.Y, sampleUv.Y, 1e-5, "VerticalPreview screen roundtrip Y");
+});
+
+// ----------------------------------------------------------------------------
+// 18. Preset Composer (Mix & Match Ordering, Conflict Cleanup & Safe Copy)
+// ----------------------------------------------------------------------------
+RunTest("PresetComposer: Combines Lumia modules in optimal order & cleans conflicts safely", () =>
+{
+    string sampleIni = string.Join("\n", [
+        "PreprocessorDefinitions=",
+        "Techniques=KeepUI@KeepUI.fx,MartysMods_Launchpad@MartysMods_LAUNCHPAD.fx,MartysMods_MXAO@MartysMods_MXAO.fx,LUT@LUT.fx,Bloom@qUINT_bloom.fx,ADOF@qUINT_dof.fx,VerticalPreviewer@VerticalPreviewer.fx",
+        "TechniqueSorting=KeepUI@KeepUI.fx,MartysMods_Launchpad@MartysMods_LAUNCHPAD.fx,MartysMods_MXAO@MartysMods_MXAO.fx,LUT@LUT.fx,Bloom@qUINT_bloom.fx,ADOF@qUINT_dof.fx,VerticalPreviewer@VerticalPreviewer.fx",
+        "",
+        "[LUT.fx]",
+        "fLUT_AmountChroma=0.850000",
+    ]);
+
+    var opts = new PresetComposeOptions
+    {
+        IncludeLighting = true,
+        IncludeSsgi = false,
+        IncludeStageDepth = false,
+        IncludeGodRays = false,
+        IncludeParticles = false,
+        IncludeOpticsDof = true,
+        IncludeColorStudio = false,
+        IncludeVerticalPreview = true,
+        DisableConflictingExternal = true,
+        NativePreUiEnabled = true,
+        SaveAsSafeCopy = true,
+    };
+
+    string composed = PresetComposer.ComposePresetContent(sampleIni, opts, out var summary);
+    Assert(summary.AddedLumiaCount == 3, $"Expected 3 Lumia modules, got {summary.AddedLumiaCount}");
+    Assert(summary.PreservedExternalCount == 4, $"Expected 4 external shaders (Launchpad + MXAO + LUT + Bloom), got {summary.PreservedExternalCount}");
+    Assert(summary.RemovedConflictCount == 3, $"Expected 3 conflicts cleaned (KeepUI + ADOF + VerticalPreviewer), got {summary.RemovedConflictCount}");
+
+    string techLine = composed.Split('\n').First(l => l.StartsWith("Techniques=", StringComparison.Ordinal))["Techniques=".Length..];
+    string[] order = techLine.Split(',');
+    Assert(order[0] == "MartysMods_Launchpad@MartysMods_LAUNCHPAD.fx", $"Launchpad must be #1, got {order[0]}");
+    Assert(order[1] == PresetComposer.TechStudioLight, $"StudioLight must be #2 after Launchpad, got {order[1]}");
+    Assert(order[2] == "MartysMods_MXAO@MartysMods_MXAO.fx", $"MXAO must be before OpticsDOF, got {order[2]}");
+    Assert(order[3] == PresetComposer.TechOpticsDof, $"OpticsDOF must be after MXAO, got {order[3]}");
+    Assert(order[^1] == PresetComposer.TechVerticalPreview, $"VerticalPreview must be last, got {order[^1]}");
+    Assert(order.Contains("LUT@LUT.fx") && order.Contains("Bloom@qUINT_bloom.fx"), "External LUT & Bloom must be preserved");
+    Assert(composed.Contains("fLUT_AmountChroma=0.850000", StringComparison.Ordinal), "External shader parameters must remain untouched");
+});
+
+// ----------------------------------------------------------------------------
+// 19. ReShadeComposerIpc Command Publish & Seqlock Verification
+// ----------------------------------------------------------------------------
+RunTest("IPC: ReShadeComposerIpc publishes seqlock commands cleanly", () =>
+{
+    using var ipc = new ReShadeComposerIpc();
+    Assert(ipc.IsReady, "ReShadeComposerIpc should initialize MMF cleanly.");
+
+    uint seq1 = ipc.RequestSetPreset(@"C:\FFXIV\reshade-presets\MyLook.ini");
+    Assert(seq1 == 1u, $"Expected cmdSeq=1, got {seq1}");
+
+    using var verifyMmf = MemoryMappedFile.OpenExisting(ReShadeComposerIpc.CmdMapName, MemoryMappedFileRights.Read);
+    using var verifyView = verifyMmf.CreateViewAccessor(0, BridgeAbiContract.HCompCmdV1Size, MemoryMappedFileAccess.Read);
+    verifyView.Read(0, out HCompCmdV1 cmd);
+    Assert(cmd.Magic == ReShadeComposerIpc.CmdMagic, "Composer Cmd magic mismatch.");
+    Assert(cmd.Version == ReShadeComposerIpc.CmdVersion, "Composer Cmd version mismatch.");
+    Assert((cmd.Sequence & 1u) == 0u && cmd.Sequence > 0u, "Composer Cmd seqlock must be committed even.");
+    Assert(cmd.CmdSeq == 1u, $"Expected CmdSeq=1, got {cmd.CmdSeq}");
+    Assert(cmd.CmdType == ReShadeComposerIpc.CmdSetPreset, $"Expected CmdSetPreset, got {cmd.CmdType}");
+
+    uint seq2 = ipc.RequestAutoSortLumia();
+    Assert(seq2 == 2u, $"Expected cmdSeq=2, got {seq2}");
+    verifyView.Read(0, out HCompCmdV1 cmd2);
+    Assert(cmd2.CmdType == ReShadeComposerIpc.CmdAutoSort, $"Expected CmdAutoSort, got {cmd2.CmdType}");
+
+    uint seq3 = ipc.RequestReorderTechnique(12, 0);
+    Assert(seq3 == 3u, $"Expected cmdSeq=3, got {seq3}");
+    verifyView.Read(0, out HCompCmdV1 cmd3);
+    Assert(cmd3.CmdType == ReShadeComposerIpc.CmdReorderTech, $"Expected CmdReorderTech, got {cmd3.CmdType}");
+    Assert(cmd3.Arg0 == 12 && cmd3.Arg1 == 0, $"Expected Arg0=12, Arg1=0, got {cmd3.Arg0},{cmd3.Arg1}");
+
+    uint seq4 = ipc.RequestUndoOrder();
+    Assert(seq4 == 4u, $"Expected cmdSeq=4, got {seq4}");
+    verifyView.Read(0, out HCompCmdV1 cmd4);
+    Assert(cmd4.CmdType == ReShadeComposerIpc.CmdUndoOrder, $"Expected CmdUndoOrder, got {cmd4.CmdType}");
+
+    uint seq5 = ipc.RequestRedoOrder();
+    Assert(seq5 == 5u, $"Expected cmdSeq=5, got {seq5}");
+    verifyView.Read(0, out HCompCmdV1 cmd5);
+    Assert(cmd5.CmdType == ReShadeComposerIpc.CmdRedoOrder, $"Expected CmdRedoOrder, got {cmd5.CmdType}");
+
+    uint pseq1 = ipc.RequestInspectEffect("Bloom.fx");
+    Assert(pseq1 == 1u, $"Expected param cmdSeq=1, got {pseq1}");
+    using var pMmf = MemoryMappedFile.OpenExisting(ReShadeComposerIpc.ParamCmdMapName, MemoryMappedFileRights.Read);
+    using var pView = pMmf.CreateViewAccessor(0, BridgeAbiContract.HCompParamCmdV1Size, MemoryMappedFileAccess.Read);
+    pView.Read(0, out HCompParamCmdV1 pcmd1);
+    Assert(pcmd1.Magic == ReShadeComposerIpc.PCmdMagic && pcmd1.CmdType == ReShadeComposerIpc.PCmdInspectEffect, "Param Inspect command mismatch.");
+
+    uint pseq2 = ipc.RequestSetUniformFloat("Bloom.fx", "fBloomIntensity", 1, 0.75f);
+    Assert(pseq2 == 2u, $"Expected param cmdSeq=2, got {pseq2}");
+    pView.Read(0, out HCompParamCmdV1 pcmd2);
+    Assert(pcmd2.CmdType == ReShadeComposerIpc.PCmdSetUniform && pcmd2.ValueType == 1u, "Param SetUniform float mismatch.");
+
+    uint pseq3 = ipc.RequestSetPerformanceMode(false);
+    Assert(pseq3 == 3u, $"Expected param cmdSeq=3, got {pseq3}");
+    pView.Read(0, out HCompParamCmdV1 pcmd3);
+    Assert(pcmd3.CmdType == ReShadeComposerIpc.PCmdSetPerfMode && pcmd3.Arg0 == 0, "Param SetPerfMode mismatch.");
 });
 
 LocalDevTestHooks.Invoke(RunTest, Assert);

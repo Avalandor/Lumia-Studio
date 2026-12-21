@@ -104,6 +104,9 @@ public sealed class StudioConfig : IPluginConfiguration
     public string ViewfinderLiveViewers { get; set; } = "1.4K";
     public string ViewfinderLiveLikes { get; set; } = "12.4K";
     public string ViewfinderLiveAvatarFile { get; set; } = string.Empty; // Filename inside LiveAvatars\ (or full path)
+    public float ViewfinderLiveAvatarCropZoom { get; set; } = 1.0f;      // 1.0 .. 4.0 circular avatar zoom
+    public float ViewfinderLiveAvatarCropOffsetX { get; set; } = 0.0f;   // -0.5 .. +0.5 normalized horizontal pan
+    public float ViewfinderLiveAvatarCropOffsetY { get; set; } = 0.0f;   // -0.5 .. +0.5 normalized vertical pan
     public int ViewfinderLiveMaxComments { get; set; } = 6; // 0 .. 10 visible chat lines
     // Keep null by default so Newtonsoft.Json does not append saved entries onto a pre-populated list on reload
     public List<LiveChatEntry>? ViewfinderLiveComments { get; set; }
@@ -134,6 +137,8 @@ public sealed class StudioConfig : IPluginConfiguration
     public bool CompactBarMode { get; set; } = false;
     public bool HasSeenWelcomePopup { get; set; } = false;
     public string LastSeenPatchNotesVersion { get; set; } = string.Empty;
+    public bool CompanionMode { get; set; } = false; // false = All-in-One, true = Companion (Mix & Match)
+    public string LastCompanionPresetPath { get; set; } = string.Empty; // Remembers last external preset used in Companion Mode
     public List<string> FavoriteCameraProfiles { get; set; } = [];
     public List<string> FavoriteStarterLooks { get; set; } = [];
     public Dictionary<string, string> PresetGroupColors { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -207,6 +212,9 @@ public sealed class StudioConfig : IPluginConfiguration
         ViewfinderLiveViewers = "1.4K";
         ViewfinderLiveLikes = "12.4K";
         ViewfinderLiveAvatarFile = string.Empty;
+        ViewfinderLiveAvatarCropZoom = 1.0f;
+        ViewfinderLiveAvatarCropOffsetX = 0.0f;
+        ViewfinderLiveAvatarCropOffsetY = 0.0f;
         ViewfinderLiveMaxComments = 6;
         ViewfinderLiveComments = LiveChatEntry.CreateDefaults();
         ViewfinderSocialCaption = "Golden hour vibes in Eorzea #ffxiv #gpose";

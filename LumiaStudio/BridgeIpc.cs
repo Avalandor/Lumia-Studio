@@ -185,11 +185,17 @@ public sealed class BridgeIpc : BridgeChannelBase<HSBridgeDataV4, HSBridgeStatus
     {
     }
 
+    public MixMatchConflictFlags LiveConflicts { get; private set; }
+
     public ShaderConnectionStatus PollStatus()
     {
         if (!TryPollStatus(out var st, requireNonZeroHeartbeat: true))
+        {
+            LiveConflicts = MixMatchConflictFlags.None;
             return ShaderConnectionStatus.BridgeNotInstalled;
+        }
 
+        LiveConflicts = (MixMatchConflictFlags)st.Pad;
         return MapShaderStatus(ref st, checkShaderBeforeEffects: true);
     }
 

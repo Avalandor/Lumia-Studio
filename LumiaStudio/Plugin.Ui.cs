@@ -72,14 +72,24 @@ public sealed partial class Plugin
 
                     int prevMode = _workspaceMode;
                     bool hasShaderUpdate = HasPendingShaderUpdate();
-                    _workspaceMode = StudioIconButtons.DrawWorkspaceSwitcher(_workspaceMode, lightLive, colorLive, stageLive, HasUnreadPatchNotes(), hasShaderUpdate);
-                    if (_workspaceMode != prevMode && _workspaceMode <= 2)
+                    bool composerEnabled = _config.CompanionMode;
+                    if (!composerEnabled && _workspaceMode == 5)
+                        _workspaceMode = 0;
+                    bool composerLive = composerEnabled && (_composerIpc?.IsConnected ?? false);
+                    _workspaceMode = StudioIconButtons.DrawWorkspaceSwitcher(_workspaceMode, lightLive, colorLive, stageLive, HasUnreadPatchNotes(), hasShaderUpdate, composerLive, composerEnabled);
+                    if (_workspaceMode != prevMode)
                     {
-                        _config.LastWorkspaceMode = _workspaceMode;
-                        if (_config.StartupWorkspace == 3) SaveConfig();
+                        if (_workspaceMode == 5)
+                            _composerView.OnEnteredWorkspace(_composerIpc);
+                        if (_workspaceMode <= 2)
+                        {
+                            _config.LastWorkspaceMode = _workspaceMode;
+                            if (_config.StartupWorkspace == 3) SaveConfig();
+                        }
                     }
                     if (hasShaderUpdate && !_shaderUpdateBannerDismissed && _workspaceMode != 3)
                         DrawShaderUpdateBanner();
+                    DrawMixMatchConflictBanner();
                     ImGui.Spacing();
 
                     switch (_workspaceMode)
@@ -201,6 +211,18 @@ public sealed partial class Plugin
                                     s => DrawPopoutToolbarButton("##pop_stage_dock", false, s, () => _popoutStage = true),
                                     s => DrawCompareToolbarButton("##cmp_stage_dock", s));
                             }
+                            break;
+                        case 5:
+                            _composerView.DrawWorkspace(
+                                _composerIpc,
+                                _lightIpc,
+                                _config,
+                                _colorState,
+                                _bridgeLoader.ReShadeBasePath,
+                                SaveConfig,
+                                comp => { if (comp) SwitchToCompanionMode(); else SwitchToAllInOneMode(); },
+                                mode => _workspaceMode = mode,
+                                DrawUnifiedBridgeStatusBar);
                             break;
                     }
                 }
@@ -617,6 +639,7 @@ public sealed partial class Plugin
             }
 
             ImGui.Spacing();
+            DrawHubStudioModeSwitch(availW);
             ImGui.Spacing();
             ImGui.Separator();
             ImGui.Spacing();
@@ -1082,6 +1105,28 @@ public sealed partial class Plugin
 
         if (ImGui.BeginChild("HubPatchNotesChild", Vector2.Zero, true))
         {
+            ImGui.TextColored(verCol, "v1.3.0 - Preset Composer, Companion Mode & Profile Picture Cropper");
+            ImGui.Spacing();
+
+            ImGui.TextColored(subCol, "New Preset Composer Workspace (Mix & Match Without Leaving Lumia)");
+            DrawWrappedBullet("Full ReShade & GShade Control Inside Lumia Studio: Browse and switch presets with a folder-tree Preset Explorer, search hundreds of shaders smoothly, toggle techniques on/off, reorder shaders via Drag & Drop with a glowing placement guide, or jump any shader to Top / Bottom — all without ever opening the ReShade Home window.");
+            DrawWrappedBullet("Live External Shader Sliders & 1-Click Performance Mode Fix: Inspect and tweak sliders, color pickers, dropdowns, and checkboxes for your favorite external shaders (LUT, Bloom, MXAO, Launchpad, and more) directly in Lumia Studio, complete with per-slider Reset, Save*, and a 1-click button to turn off ReShade Performance Mode when sliders are locked.");
+            DrawWrappedBullet("Smart 3-Tier Auto-Sort, Quick Mix & 100-Step Undo/Redo: Automatically arrange active shaders, preset layers, and Lumia modules in optical order (Launchpad, Lighting, AO, Stage, AA, Optics DoF, Color/LUT, and Vertical Preview last), create non-destructive _Lumia.ini safe copies in one click, and step backward or forward up to 100 edits.");
+
+            ImGui.Spacing();
+            ImGui.TextColored(subCol, "Seamless All-in-One vs Companion Mode Workflow");
+            DrawWrappedBullet("Effortless Mode Switching: Stay in All-in-One Studio to automatically load Lumia's built-in Master Preset for a pure studio setup, or switch to Companion (Mix & Match) in the Hub to unlock Preset Composer, pause Lumia ColorStudio (0% GPU) so your external preset's colors stay untouched, and automatically restore your last external preset.");
+            DrawWrappedBullet("Live Shader Conflict Guard & Two-Way FX Sync: Get gentle 1-click advisories if duplicate KeepUI, external DoF, or Vertical Preview shaders overlap, while the FX ON/OFF pill stays synced live with your ReShade Shift+F3 hotkey.");
+
+            ImGui.Spacing();
+            ImGui.TextColored(subCol, "Profile Picture Cropper & Polish");
+            DrawWrappedBullet("Interactive Circular Avatar Cropper: Frame your Live Broadcast & Social Overlay profile photo just like Instagram or Discord — drag to pan, scroll or slide to zoom up to 4x, and save your exact circular crop for both live GPose previews and lossless PNG screenshots.");
+            DrawWrappedBullet("Reliability & Smoothness: Added Unicode preset folder support for Auto-Sort, ultra-smooth scrolling for 400+ shader stacks, and responsive top workspace tabs for compact studio windows.");
+
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
+
             ImGui.TextColored(verCol, "v1.2.1 - 3D Volumetric Beams, Portrait Depth Control & Smarter Eye-AF");
             ImGui.Spacing();
 
@@ -1429,6 +1474,321 @@ public sealed partial class Plugin
         }
     }
 
+    private void DrawHubStudioModeSwitch(float availW)
+    {
+        bool isComp = _config.CompanionMode;
+        Vector2 p0 = ImGui.GetCursorScreenPos();
+        const float h = 28f;
+        const float pad = 3f;
+        float w = MathF.Max(240f, availW);
+        float halfW = (w - pad * 3f) * 0.5f;
+
+        var dl = ImGui.GetWindowDrawList();
+        dl.AddRectFilled(p0, p0 + new Vector2(w, h), ImGui.ColorConvertFloat4ToU32(new Vector4(0.08f, 0.10f, 0.14f, 0.92f)), 7f);
+        dl.AddRect(p0, p0 + new Vector2(w, h), ImGui.ColorConvertFloat4ToU32(new Vector4(0.30f, 0.35f, 0.45f, 0.55f)), 7f, ImDrawFlags.None, 1f);
+
+        Vector4 accent = isComp ? new Vector4(0.95f, 0.72f, 0.28f, 1f) : new Vector4(0.24f, 0.82f, 0.78f, 1f);
+
+        // Left button: All-in-One
+        Vector2 b1Min = p0 + new Vector2(pad, pad);
+        Vector2 b1Sz = new(halfW, h - pad * 2f);
+        ImGui.SetCursorScreenPos(b1Min);
+        if (ImGui.InvisibleButton("##hub_mode_all", b1Sz) && isComp)
+        {
+            SwitchToAllInOneMode();
+        }
+        bool hov1 = ImGui.IsItemHovered();
+        if (!isComp)
+        {
+            dl.AddRectFilled(b1Min, b1Min + b1Sz, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.24f)), 5f);
+            dl.AddRect(b1Min, b1Min + b1Sz, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.80f)), 5f);
+        }
+        else if (hov1)
+        {
+            dl.AddRectFilled(b1Min, b1Min + b1Sz, ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 1f, 1f, 0.06f)), 5f);
+        }
+        const string lbl1 = "All-in-One Studio";
+        Vector2 ts1 = ImGui.CalcTextSize(lbl1);
+        dl.AddText(b1Min + new Vector2((b1Sz.X - ts1.X) * 0.5f, (b1Sz.Y - ts1.Y) * 0.5f),
+            ImGui.ColorConvertFloat4ToU32(!isComp ? accent : new Vector4(0.72f, 0.76f, 0.84f, 0.90f)), lbl1);
+        if (hov1)
+            ImGui.SetTooltip("Full Lumia Studio mode: Automatically activates LumiaStudio_Master.ini with Lighting, ColorStudio, Optics DoF & Framing.");
+
+        // Right button: Companion (Mix & Match)
+        Vector2 b2Min = p0 + new Vector2(pad * 2f + halfW, pad);
+        Vector2 b2Sz = new(halfW, h - pad * 2f);
+        ImGui.SetCursorScreenPos(b2Min);
+        if (ImGui.InvisibleButton("##hub_mode_comp", b2Sz) && !isComp)
+        {
+            SwitchToCompanionMode();
+        }
+        bool hov2 = ImGui.IsItemHovered();
+        if (isComp)
+        {
+            dl.AddRectFilled(b2Min, b2Min + b2Sz, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.24f)), 5f);
+            dl.AddRect(b2Min, b2Min + b2Sz, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.82f)), 5f);
+        }
+        else if (hov2)
+        {
+            dl.AddRectFilled(b2Min, b2Min + b2Sz, ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 1f, 1f, 0.06f)), 5f);
+        }
+        const string lbl2 = "Companion (Mix & Match)";
+        Vector2 ts2 = ImGui.CalcTextSize(lbl2);
+        dl.AddText(b2Min + new Vector2((b2Sz.X - ts2.X) * 0.5f, (b2Sz.Y - ts2.Y) * 0.5f),
+            ImGui.ColorConvertFloat4ToU32(isComp ? accent : new Vector4(0.72f, 0.76f, 0.84f, 0.90f)), lbl2);
+        if (hov2)
+            ImGui.SetTooltip("Mix & Match mode: Unlocks Preset Composer, pauses Lumia ColorStudio (0% GPU) so external preset colors stay 100% intact, and restores your last external preset.");
+
+        ImGui.SetCursorScreenPos(p0 + new Vector2(0f, h + 6f));
+
+        // Compact Obsidian Glass Strip for Preset Composer (unlocked in Companion Mode, disabled in All-in-One)
+        Vector2 stripMin = ImGui.GetCursorScreenPos();
+        const float stripH = 30f;
+        Vector2 stripMax = stripMin + new Vector2(w, stripH);
+
+        ImGui.BeginDisabled(!isComp);
+        bool stripClicked = ImGui.InvisibleButton("##hub_composer_strip", new Vector2(w, stripH));
+        bool stripHov = ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled);
+        bool stripHeld = ImGui.IsItemActive();
+        ImGui.EndDisabled();
+
+        Vector4 compAcc = isComp ? StudioTheme.AccentComposer : new Vector4(0.50f, 0.54f, 0.62f, 0.60f);
+        StudioTheme.DrawGlassCardBackground(dl, stripMin, stripMax, compAcc, 7f, active: isComp, hovered: isComp && stripHov, held: isComp && stripHeld);
+
+        // Stacked layers mini vector icon
+        Vector2 ic = new(stripMin.X + 16f, stripMin.Y + stripH * 0.5f);
+        uint uAcc = ImGui.ColorConvertFloat4ToU32(compAcc);
+        dl.AddQuad(ic + new Vector2(0f, -4.8f), ic + new Vector2(5.0f, -2.1f), ic + new Vector2(0f, 0.5f), ic + new Vector2(-5.0f, -2.1f), uAcc, 1.3f);
+        dl.AddLine(ic + new Vector2(-4.6f, 0.8f), ic + new Vector2(0f, 3.1f), uAcc, 1.25f);
+        dl.AddLine(ic + new Vector2(0f, 3.1f), ic + new Vector2(4.6f, 0.8f), uAcc, 1.25f);
+        dl.AddLine(ic + new Vector2(-4.6f, 3.1f), ic + new Vector2(0f, 5.2f), uAcc, 1.25f);
+        dl.AddLine(ic + new Vector2(0f, 5.2f), ic + new Vector2(4.6f, 3.1f), uAcc, 1.25f);
+
+        // Right-aligned "Open →" / "Locked" glass capsule
+        string pillTxt = isComp ? "Open →" : "Locked";
+        Vector2 pSz = ImGui.CalcTextSize(pillTxt);
+        float pillW = pSz.X + 16f;
+        Vector2 pm0 = new(stripMax.X - 7f - pillW, stripMin.Y + 5f);
+        Vector2 pm1 = new(stripMax.X - 7f, stripMax.Y - 5f);
+
+        const string titleTxt = "PRESET COMPOSER";
+        string subTxt = isComp
+            ? "— Companion · Mix & Sliders"
+            : "— Switch to Companion to unlock";
+        float cy = stripMin.Y + stripH * 0.5f;
+        Vector2 tSz = ImGui.CalcTextSize(titleTxt);
+
+        dl.PushClipRect(stripMin + new Vector2(26f, 2f), new Vector2(pm0.X - 6f, stripMax.Y - 2f), true);
+        dl.AddText(new Vector2(stripMin.X + 28f, cy - tSz.Y * 0.5f), uAcc, titleTxt);
+        dl.AddText(new Vector2(stripMin.X + 34f + tSz.X, cy - tSz.Y * 0.5f),
+            ImGui.ColorConvertFloat4ToU32(isComp ? new Vector4(0.68f, 0.73f, 0.82f, 0.92f) : new Vector4(0.48f, 0.52f, 0.60f, 0.72f)), subTxt);
+        dl.PopClipRect();
+
+        dl.AddRectFilled(pm0, pm1, ImGui.ColorConvertFloat4ToU32(new Vector4(compAcc.X, compAcc.Y, compAcc.Z, isComp && stripHov ? 0.28f : (isComp ? 0.16f : 0.08f))), 5f);
+        dl.AddRect(pm0, pm1, ImGui.ColorConvertFloat4ToU32(new Vector4(compAcc.X, compAcc.Y, compAcc.Z, isComp ? 0.65f : 0.30f)), 5f);
+        dl.AddText(pm0 + new Vector2((pillW - pSz.X) * 0.5f, ((pm1.Y - pm0.Y) - pSz.Y) * 0.5f), uAcc, pillTxt);
+
+        if (stripHov)
+            ImGui.SetTooltip(isComp
+                ? "Open Preset Composer workspace — switch ReShade presets, drag & drop shaders, edit external shader sliders, and Auto-Sort without opening ReShade Home."
+                : "Preset Composer is available in Companion (Mix & Match) mode.\nClick 'Companion (Mix & Match)' above to unlock.");
+
+        if (isComp && stripClicked)
+        {
+            _composerView.OnEnteredWorkspace(_composerIpc);
+            _workspaceMode = 5;
+        }
+    }
+
+    private string FindMasterPresetIniPath()
+    {
+        const string masterFile = "LumiaStudio_Master.ini";
+        if (_shaderInstaller != null)
+        {
+            if (!string.IsNullOrWhiteSpace(_shaderInstaller.DetectedPresetDir))
+            {
+                string p = Path.Combine(_shaderInstaller.DetectedPresetDir, masterFile);
+                if (File.Exists(p)) return p;
+            }
+            foreach (string dir in _shaderInstaller.CandidatePresetDirs)
+            {
+                string p = Path.Combine(dir, masterFile);
+                if (File.Exists(p)) return p;
+            }
+        }
+
+        string basePath = _bridgeLoader?.ReShadeBasePath ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(basePath) && Directory.Exists(basePath))
+        {
+            string[] subs = ["reshade-presets", "gshade-presets", "Presets", ""];
+            foreach (string sub in subs)
+            {
+                string p = string.IsNullOrEmpty(sub) ? Path.Combine(basePath, masterFile) : Path.Combine(basePath, sub, masterFile);
+                if (File.Exists(p)) return p;
+            }
+        }
+
+        if (_shaderInstaller != null && !string.IsNullOrWhiteSpace(_shaderInstaller.BundledPresetDir))
+        {
+            string p = Path.Combine(_shaderInstaller.BundledPresetDir, masterFile);
+            if (File.Exists(p)) return p;
+        }
+
+        return string.Empty;
+    }
+
+    private void SwitchToAllInOneMode()
+    {
+        _composerIpc?.PollSnapshot();
+        string curPreset = _composerIpc?.CurrentPresetPath ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(curPreset) && !string.IsNullOrWhiteSpace(_bridgeLoader?.ReShadeBasePath))
+            PresetComposer.TryDetectActivePresetPath(_bridgeLoader.ReShadeBasePath, out curPreset, out _);
+
+        if (!string.IsNullOrWhiteSpace(curPreset)
+            && File.Exists(curPreset)
+            && !Path.GetFileName(curPreset).Equals("LumiaStudio_Master.ini", StringComparison.OrdinalIgnoreCase))
+        {
+            _config.LastCompanionPresetPath = curPreset;
+        }
+
+        _config.CompanionMode = false;
+        _colorState.GradingEnabled = true;
+        if (_workspaceMode == 5)
+            _workspaceMode = 0;
+
+        string masterPath = FindMasterPresetIniPath();
+        if (!string.IsNullOrWhiteSpace(masterPath))
+            _composerIpc?.RequestSetPreset(masterPath);
+
+        SaveConfig();
+    }
+
+    private void SwitchToCompanionMode()
+    {
+        _config.CompanionMode = true;
+        _colorState.GradingEnabled = false;
+
+        _composerIpc?.PollSnapshot();
+        string curPreset = _composerIpc?.CurrentPresetPath ?? string.Empty;
+        bool isOnMaster = string.IsNullOrWhiteSpace(curPreset)
+            || Path.GetFileName(curPreset).Equals("LumiaStudio_Master.ini", StringComparison.OrdinalIgnoreCase);
+
+        if (isOnMaster
+            && !string.IsNullOrWhiteSpace(_config.LastCompanionPresetPath)
+            && File.Exists(_config.LastCompanionPresetPath))
+        {
+            _composerIpc?.RequestSetPreset(_config.LastCompanionPresetPath);
+        }
+
+        SaveConfig();
+    }
+
+    private MixMatchConflictFlags GetActiveActionableConflicts()
+    {
+        if (_lightIpc == null)
+            return MixMatchConflictFlags.None;
+
+        MixMatchConflictFlags raw = _lightIpc.LiveConflicts;
+        MixMatchConflictFlags active = MixMatchConflictFlags.None;
+
+        if ((raw & MixMatchConflictFlags.ExternalKeepUi) != 0 && _config.EnableNativePreUi)
+            active |= MixMatchConflictFlags.ExternalKeepUi;
+        if ((raw & MixMatchConflictFlags.ExternalDof) != 0 && _colorState.DoFEnabled)
+            active |= MixMatchConflictFlags.ExternalDof;
+        if ((raw & MixMatchConflictFlags.ExternalVerticalPreview) != 0 && _config.VerticalPreviewEnabled)
+            active |= MixMatchConflictFlags.ExternalVerticalPreview;
+        if ((raw & MixMatchConflictFlags.ExternalColorAboveLumia) != 0 && _colorState.GradingEnabled && _config.EnablePreTonemapHdr)
+            active |= MixMatchConflictFlags.ExternalColorAboveLumia;
+        if ((raw & MixMatchConflictFlags.VerticalPreviewNotLast) != 0 && _config.VerticalPreviewEnabled)
+            active |= MixMatchConflictFlags.VerticalPreviewNotLast;
+
+        return active;
+    }
+
+    private void DrawMixMatchConflictBanner()
+    {
+        MixMatchConflictFlags conflicts = GetActiveActionableConflicts();
+        if (conflicts == MixMatchConflictFlags.None)
+        {
+            _dismissedConflictFlags = MixMatchConflictFlags.None;
+            return;
+        }
+        if ((conflicts & ~_dismissedConflictFlags) == MixMatchConflictFlags.None)
+            return;
+
+        // Pick the highest-priority active conflict to show cleanly in 1 compact row
+        string msg;
+        string btnLabel;
+        Action fixAction;
+
+        if ((conflicts & MixMatchConflictFlags.ExternalKeepUi) != 0)
+        {
+            msg = "KeepUI / UIMask is active alongside Native Pre-UI.";
+            btnLabel = "Disable Pre-UI";
+            fixAction = () => { _config.EnableNativePreUi = false; SaveConfig(); };
+        }
+        else if ((conflicts & MixMatchConflictFlags.ExternalDof) != 0)
+        {
+            msg = "External DoF (ADOF/CinematicDOF) active alongside Lumia DoF.";
+            btnLabel = "Pause Lumia DoF";
+            fixAction = () => { _colorState.DoFEnabled = false; };
+        }
+        else if ((conflicts & MixMatchConflictFlags.ExternalVerticalPreview) != 0)
+        {
+            msg = "External VerticalPreviewer is active alongside Lumia Vertical.";
+            btnLabel = "Pause Lumia Vertical";
+            fixAction = () => { _config.VerticalPreviewEnabled = false; SaveConfig(); };
+        }
+        else if ((conflicts & MixMatchConflictFlags.ExternalColorAboveLumia) != 0)
+        {
+            msg = "External LUT/Color above Lumia Color with Pre-Tonemap HDR ON.";
+            btnLabel = "Companion Mode";
+            fixAction = SwitchToCompanionMode;
+        }
+        else
+        {
+            msg = "Lumia VerticalPreview is not last in ReShade technique order.";
+            btnLabel = "Preset Composer";
+            fixAction = () => { if (!_config.CompanionMode) SwitchToCompanionMode(); _composerView.OnEnteredWorkspace(_composerIpc); _workspaceMode = 5; };
+        }
+
+        ImGui.Spacing();
+        Vector2 p0 = ImGui.GetCursorScreenPos();
+        float availW = MathF.Max(220f, ImGui.GetContentRegionAvail().X);
+        const float bannerH = 30f;
+
+        var dl = ImGui.GetWindowDrawList();
+        dl.AddRectFilled(p0, p0 + new Vector2(availW, bannerH), ImGui.ColorConvertFloat4ToU32(new Vector4(0.28f, 0.20f, 0.06f, 0.82f)), 6f);
+        dl.AddRect(p0, p0 + new Vector2(availW, bannerH), ImGui.ColorConvertFloat4ToU32(new Vector4(1.00f, 0.76f, 0.26f, 0.62f)), 6f, ImDrawFlags.None, 1f);
+
+        float textY = p0.Y + (bannerH - ImGui.GetTextLineHeight()) * 0.5f;
+        float btnY = p0.Y + (bannerH - ImGui.GetFrameHeight()) * 0.5f;
+
+        float dismissW = 22f;
+        float fixW = ImGui.CalcTextSize(btnLabel).X + 16f;
+        float rightX = p0.X + availW - 6f;
+
+        ImGui.SetCursorScreenPos(new Vector2(p0.X + 8f, textY));
+        ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1.00f, 0.84f, 0.42f, 1f));
+        ImGui.TextUnformatted($"! {msg}");
+        ImGui.PopStyleColor();
+
+        ImGui.SetCursorScreenPos(new Vector2(rightX - dismissW - 4f - fixW, btnY));
+        ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.82f, 0.56f, 0.14f, 0.90f));
+        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.95f, 0.68f, 0.20f, 1.00f));
+        if (ImGui.SmallButton($"{btnLabel}##mm_fix"))
+            fixAction();
+        ImGui.PopStyleColor(2);
+
+        ImGui.SetCursorScreenPos(new Vector2(rightX - dismissW, btnY));
+        if (ImGui.SmallButton("X##mm_dismiss"))
+            _dismissedConflictFlags = conflicts;
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Dismiss until active shaders change.");
+
+        ImGui.SetCursorScreenPos(new Vector2(p0.X, p0.Y + bannerH + 2f));
+    }
+
     private void DrawShaderUpdateBanner()
     {
         GetPendingShaderUpdates(out int updateCount, out int missingCount, out string namesSummary);
@@ -1716,6 +2076,9 @@ public sealed partial class Plugin
         LiveViewers = _config.ViewfinderLiveViewers,
         LiveLikes = _config.ViewfinderLiveLikes,
         LiveAvatarFile = _config.ViewfinderLiveAvatarFile,
+        LiveAvatarCropZoom = _config.ViewfinderLiveAvatarCropZoom,
+        LiveAvatarCropOffsetX = _config.ViewfinderLiveAvatarCropOffsetX,
+        LiveAvatarCropOffsetY = _config.ViewfinderLiveAvatarCropOffsetY,
         LiveMaxComments = _config.ViewfinderLiveMaxComments,
         LiveComments = (_config.ViewfinderLiveComments ?? []).Take(10).Select(c => c.Clone()).ToList(),
         SocialCaption = _config.ViewfinderSocialCaption,
@@ -1743,6 +2106,9 @@ public sealed partial class Plugin
         _config.ViewfinderLiveViewers = v.LiveViewers;
         _config.ViewfinderLiveLikes = v.LiveLikes;
         _config.ViewfinderLiveAvatarFile = v.LiveAvatarFile;
+        _config.ViewfinderLiveAvatarCropZoom = v.LiveAvatarCropZoom;
+        _config.ViewfinderLiveAvatarCropOffsetX = v.LiveAvatarCropOffsetX;
+        _config.ViewfinderLiveAvatarCropOffsetY = v.LiveAvatarCropOffsetY;
         _config.ViewfinderLiveMaxComments = v.LiveMaxComments;
         if (v.LiveComments != null)
             _config.ViewfinderLiveComments = v.LiveComments.Take(10).Select(c => c.Clone()).ToList();
