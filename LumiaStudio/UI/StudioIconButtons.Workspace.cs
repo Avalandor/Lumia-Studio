@@ -392,7 +392,7 @@ public static partial class StudioIconButtons
         ImGui.SameLine(0, gap);
         // 1: Lighting & GI
         if (DrawSwitcherPill("##ws_light", lightLabel, new Vector2(wLight, h), activeMode == 1,
-            new Vector4(1.00f, 0.78f, 0.28f, 1f), lightingLive, 1, dl))
+            StudioTheme.AccentLighting, lightingLive, 1, dl))
             activeMode = 1;
         if (compact && ImGui.IsItemHovered())
             ImGui.SetTooltip(lightFull);
@@ -400,7 +400,7 @@ public static partial class StudioIconButtons
         ImGui.SameLine(0, gap);
         // 2: Camera & Color
         if (DrawSwitcherPill("##ws_color", colorLabel, new Vector2(wColor, h), activeMode == 2,
-            new Vector4(0.28f, 0.92f, 0.62f, 1f), colorLive, 2, dl))
+            StudioTheme.AccentColor, colorLive, 2, dl))
             activeMode = 2;
         if (compact && ImGui.IsItemHovered())
             ImGui.SetTooltip(colorFull);
@@ -431,7 +431,7 @@ public static partial class StudioIconButtons
         ImGui.SameLine(0, gap);
         // 3: Settings (Gear icon)
         if (DrawSwitcherGearButton("##ws_settings", new Vector2(gearW, h), activeMode == 3,
-            new Vector4(0.45f, 0.85f, 1.00f, 1f), dl, hasShaderUpdate))
+            StudioTheme.AccentSettings, dl, hasShaderUpdate))
             activeMode = 3;
 
         return activeMode;
@@ -462,7 +462,7 @@ public static partial class StudioIconButtons
                 ImGui.ColorConvertFloat4ToU32(accent), 1.5f);
         }
 
-        Vector4 fg = active ? accent : (hov ? new Vector4(0.92f, 0.94f, 0.98f, 1f) : new Vector4(0.72f, 0.75f, 0.82f, 0.94f));
+        Vector4 fg = active ? accent : (hov ? StudioTheme.UiTextPrimary : StudioTheme.UiTextSecondary);
         uint uFg = ImGui.ColorConvertFloat4ToU32(fg);
 
         Vector2 ic = new(origin.X + size.X * 0.5f, origin.Y + size.Y * 0.5f - (active ? 0.5f : 0f));
@@ -530,7 +530,7 @@ public static partial class StudioIconButtons
                 ImGui.ColorConvertFloat4ToU32(accent), 1.5f);
         }
 
-        Vector4 fg = active ? accent : (hov ? new Vector4(0.92f, 0.94f, 0.98f, 1f) : new Vector4(0.72f, 0.75f, 0.82f, 0.94f));
+        Vector4 fg = active ? accent : (hov ? StudioTheme.UiTextPrimary : StudioTheme.UiTextSecondary);
         uint uFg = ImGui.ColorConvertFloat4ToU32(fg);
 
         Vector2 c = new(origin.X + size.X * 0.5f, origin.Y + size.Y * 0.5f - (active ? 0.5f : 0f));
@@ -584,7 +584,7 @@ public static partial class StudioIconButtons
                 ImGui.ColorConvertFloat4ToU32(accent), 1.5f);
         }
 
-        Vector4 fg = active ? accent : (hov ? new Vector4(0.92f, 0.94f, 0.98f, 1f) : new Vector4(0.72f, 0.75f, 0.82f, 0.94f));
+        Vector4 fg = active ? accent : (hov ? StudioTheme.UiTextPrimary : StudioTheme.UiTextSecondary);
         uint uFg = ImGui.ColorConvertFloat4ToU32(fg);
 
         Vector2 textSize = ImGui.CalcTextSize(label);
@@ -678,6 +678,7 @@ public static partial class StudioIconButtons
         bool hov = ImGui.IsItemHovered();
         bool held = ImGui.IsItemActive();
 
+        accent = StudioTheme.ResolveAccent(accent);
         var dl = ImGui.GetWindowDrawList();
 
         StudioTheme.DrawGlassCardBackground(dl, origin, maxPos, accent, 9f, anyLive || hov, hov, held);
@@ -762,10 +763,10 @@ public static partial class StudioIconButtons
             dl.AddCircleFilled(ec + new Vector2(16f, 12f), 1.8f, vio, 12);
         }
 
-        // Centered typography
-        uint titleCol = ImGui.ColorConvertFloat4ToU32(hov ? accent : new Vector4(0.95f, 0.96f, 0.99f, 1f));
-        uint subCol   = U32(0.76f, 0.79f, 0.86f, 0.92f);
-        uint dimCol   = U32(0.58f, 0.61f, 0.68f, 0.90f);
+        // Centered typography (theme-aware for both dark glass & Daylight Paper light mode)
+        uint titleCol = ImGui.ColorConvertFloat4ToU32(hov ? accent : StudioTheme.UiTextPrimary);
+        uint subCol   = ImGui.ColorConvertFloat4ToU32(StudioTheme.UiTextSecondary);
+        uint dimCol   = ImGui.ColorConvertFloat4ToU32(StudioTheme.UiTextMuted);
 
         void DrawCenteredText(float y, uint col, string text)
         {
@@ -799,8 +800,8 @@ public static partial class StudioIconButtons
     public static int DrawHubSubTabs(int activeSubTab, bool highlightPatchNotes = false)
     {
         string[] labels = ["Full Scene Presets", "User Guide", "Patch Notes"];
-        Vector4 hubAccent = new(0.72f, 0.78f, 0.96f, 1f); // Uniform Studio Hub Lavender
-        Vector4 glowGold  = new(1.00f, 0.82f, 0.32f, 1f);
+        Vector4 hubAccent = StudioTheme.AccentHub;
+        Vector4 glowGold  = StudioTheme.StatusAmber;
         Vector4[] accents =
         [
             hubAccent,
@@ -829,20 +830,8 @@ public static partial class StudioIconButtons
             bool hov   = ImGui.IsItemHovered();
             bool isGlowing = i == 2 && highlightPatchNotes && !isAct;
 
-            Vector4 bg = isAct
-                ? new Vector4(0.19f, 0.20f, 0.25f, 1f)
-                : (isGlowing
-                    ? new Vector4(0.17f + pulse * 0.08f, 0.14f + pulse * 0.06f, 0.09f + pulse * 0.02f, 0.98f)
-                    : (hov ? new Vector4(0.15f, 0.16f, 0.20f, 1f) : new Vector4(0.11f, 0.11f, 0.14f, 0.94f)));
-            Vector4 border = isAct
-                ? new Vector4(accents[i].X, accents[i].Y, accents[i].Z, 0.70f)
-                : (isGlowing
-                    ? new Vector4(glowGold.X, glowGold.Y, glowGold.Z, 0.55f + pulse * 0.42f)
-                    : new Vector4(0.28f, 0.29f, 0.34f, hov ? 0.80f : 0.45f));
-
             if (isGlowing)
             {
-                // Soft outer breathing aura behind the Patch Notes tab
                 dl.AddRectFilled(
                     origin - new Vector2(1.5f, 1.5f),
                     maxPos + new Vector2(1.5f, 1.5f),
@@ -850,8 +839,7 @@ public static partial class StudioIconButtons
                     6f);
             }
 
-            dl.AddRectFilled(origin, maxPos, ImGui.ColorConvertFloat4ToU32(bg), 4.5f);
-            dl.AddRect(origin, maxPos, ImGui.ColorConvertFloat4ToU32(border), 4.5f, ImDrawFlags.None, isGlowing ? 1.4f : 1.0f);
+            StudioTheme.DrawGlassCardBackground(dl, origin, maxPos, isGlowing ? glowGold : accents[i], 5f, isAct || isGlowing, hov);
 
             if (isAct)
             {
@@ -878,8 +866,8 @@ public static partial class StudioIconButtons
             Vector4 fg = isAct
                 ? accents[i]
                 : (isGlowing
-                    ? new Vector4(1.00f, 0.90f + pulse * 0.08f, 0.56f + pulse * 0.14f, 1f)
-                    : (hov ? new Vector4(0.92f, 0.94f, 0.98f, 1f) : new Vector4(0.70f, 0.73f, 0.80f, 0.92f)));
+                    ? glowGold
+                    : (hov ? StudioTheme.UiTextPrimary : StudioTheme.UiTextSecondary));
             Vector2 ts = ImGui.CalcTextSize(labels[i]);
             dl.AddText(new Vector2(origin.X + (tabW - ts.X) * 0.5f, origin.Y + (tabH - ts.Y) * 0.5f - (isAct ? 0.5f : 0f)),
                 ImGui.ColorConvertFloat4ToU32(fg), labels[i]);
@@ -898,7 +886,7 @@ public static partial class StudioIconButtons
             "Diagnostics & System\nBridge Health, Support Report, Frame Pass Capture, Preset Folders & Reset",
         ];
 
-        Vector4 accent = new(0.45f, 0.85f, 1.00f, 1f);
+        Vector4 accent = StudioTheme.AccentSettings;
         float availW = ImGui.GetContentRegionAvail().X;
         const float gap = 4f;
         float tabW = MathF.Max(44f, MathF.Floor((availW - gap * 3f) / 4f));
@@ -927,7 +915,7 @@ public static partial class StudioIconButtons
             }
 
             Vector2 c = (p0 + p1) * 0.5f + new Vector2(0f, -0.5f);
-            uint col = ImGui.ColorConvertFloat4ToU32(isAct ? accent : (hov ? new Vector4(0.92f, 0.94f, 0.99f, 1f) : new Vector4(0.68f, 0.71f, 0.78f, 0.90f)));
+            uint col = ImGui.ColorConvertFloat4ToU32(isAct ? accent : (hov ? StudioTheme.UiTextPrimary : StudioTheme.UiTextSecondary));
 
             switch (i)
             {

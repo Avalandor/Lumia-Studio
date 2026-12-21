@@ -23,6 +23,11 @@ public sealed class StudioConfig : IPluginConfiguration
 
     // --- 2. Interface & 3D Gizmo ---
     public float WindowBgAlpha { get; set; } = 0.94f;
+    public int UiThemeId { get; set; } = 0; // 0=Obsidian Glass, 1=Sakura Dusk, 2=Nordic Frost, 3=Leica Carbon, 4=Matcha Velvet, 5=Daylight Paper
+    public bool UiUseCustomAccent { get; set; } = false;
+    public float UiCustomAccentR { get; set; } = 1.00f;
+    public float UiCustomAccentG { get; set; } = 0.52f;
+    public float UiCustomAccentB { get; set; } = 0.75f;
     public bool KeepVisibleInGpose { get; set; } = true;
     public bool HideWithGameUi { get; set; } = true; // Scroll Lock hides window cleanly for screenshots
     public float GizmoScale { get; set; } = 1.00f;   // 0.50 .. 1.75
@@ -154,6 +159,11 @@ public sealed class StudioConfig : IPluginConfiguration
         RememberModuleStates = true;
 
         WindowBgAlpha = 0.94f;
+        UiThemeId = 0;
+        UiUseCustomAccent = false;
+        UiCustomAccentR = 1.00f;
+        UiCustomAccentG = 0.52f;
+        UiCustomAccentB = 0.75f;
         KeepVisibleInGpose = true;
         HideWithGameUi = true;
         GizmoScale = 1.00f;

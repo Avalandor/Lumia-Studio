@@ -131,12 +131,12 @@ public sealed class SettingsView
             return;
         }
 
-        Vector4 hdrCyan  = new(0.38f, 0.86f, 1.00f, 1f);
-        Vector4 hdrAmber = new(1.00f, 0.80f, 0.30f, 1f);
-        Vector4 hdrMint  = new(0.32f, 0.94f, 0.62f, 1f);
-        Vector4 colGreen = new(0.25f, 0.95f, 0.55f, 1f);
-        Vector4 colAmber = new(1.00f, 0.78f, 0.22f, 1f);
-        Vector4 colRed   = new(1.00f, 0.42f, 0.35f, 1f);
+        Vector4 hdrCyan  = StudioTheme.AccentSettings;
+        Vector4 hdrAmber = StudioTheme.AccentLighting;
+        Vector4 hdrMint  = StudioTheme.AccentColor;
+        Vector4 colGreen = StudioTheme.StatusGreen;
+        Vector4 colAmber = StudioTheme.StatusAmber;
+        Vector4 colRed   = StudioTheme.StatusRed;
         bool dirty = false;
 
         // ====================================================================
@@ -168,7 +168,7 @@ public sealed class SettingsView
 
             if (!string.IsNullOrEmpty(bridgeLoader.DetailMessage))
             {
-                ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(0.75f, 0.78f, 0.84f, 1f));
+                ImGui.PushStyleColor(ImGuiCol.Text, StudioTheme.UiTextSecondary);
                 ImGui.PushTextWrapPos(0f);
                 ImGui.TextUnformatted(bridgeLoader.DetailMessage);
                 ImGui.PopTextWrapPos();
@@ -184,7 +184,7 @@ public sealed class SettingsView
             }
             else
             {
-                ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(0.72f, 0.75f, 0.82f, 1f));
+                ImGui.PushStyleColor(ImGuiCol.Text, StudioTheme.UiTextSecondary);
                 ImGui.TextUnformatted($"Path Source: {shaderInstaller.DetectionSource}");
                 ImGui.PopStyleColor();
 
@@ -352,7 +352,7 @@ public sealed class SettingsView
                 ImGui.Separator();
                 ImGui.Spacing();
                 ImGui.TextColored(hdrCyan, "Master Base ReShade Presets (Pre-Sorted Pipeline Order):");
-                ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(0.72f, 0.75f, 0.82f, 1f));
+                ImGui.PushStyleColor(ImGuiCol.Text, StudioTheme.UiTextSecondary);
                 ImGui.TextUnformatted($"Preset Source: {shaderInstaller.PresetDetectionSource}");
                 ImGui.PopStyleColor();
 
@@ -486,6 +486,130 @@ public sealed class SettingsView
         if (StudioTheme.GlassCollapsingHeader("Interface & 3D Gizmo", hdrMint, ImGuiTreeNodeFlags.DefaultOpen))
         {
             ImGui.Indent(6f);
+
+            // --- Studio UI Color Theme (Option 2: 6 Curated Palettes + Accent Mode) ---
+            ImGui.TextColored(StudioTheme.AccentSettings, "Studio UI Theme");
+            ImGui.Spacing();
+
+            float themeAvailW = MathF.Max(220f, ImGui.GetContentRegionAvail().X - 4f);
+            const float swGap = 6f;
+            float swW = MathF.Floor((themeAvailW - swGap) * 0.5f);
+            const float swH = 28f;
+            var dl = ImGui.GetWindowDrawList();
+            var palettes = StudioTheme.Palettes;
+
+            for (int i = 0; i < palettes.Length; i++)
+            {
+                if (i % 2 == 1) ImGui.SameLine(0, swGap);
+                var pal = palettes[i];
+                bool selected = cfg.UiThemeId == i;
+                Vector2 p0 = ImGui.GetCursorScreenPos();
+                Vector2 p1 = p0 + new Vector2(swW, swH);
+
+                bool clicked = ImGui.InvisibleButton($"##ui_theme_{i}", new Vector2(swW, swH));
+                bool hov = ImGui.IsItemHovered();
+                bool held = ImGui.IsItemActive();
+
+                StudioTheme.DrawGlassCardBackground(dl, p0, p1, pal.AccentHub, 6f, selected, hov, held, respectUnifiedAccent: false);
+
+                // Mini split swatch preview (surface + theme primary accent corner)
+                Vector2 s0 = p0 + new Vector2(6f, 5f);
+                Vector2 s1 = s0 + new Vector2(18f, 18f);
+                dl.AddRectFilled(s0, s1, ImGui.ColorConvertFloat4ToU32(new Vector4(pal.WinBg.X, pal.WinBg.Y, pal.WinBg.Z, 1f)), 4f);
+                dl.AddRectFilled(s0 + new Vector2(9f, 9f), s1, ImGui.ColorConvertFloat4ToU32(pal.AccentHub), 3f);
+                dl.AddRect(s0, s1, ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 1f, 1f, pal.IsLight ? 0.45f : 0.28f)), 4f);
+
+                Vector4 lblCol = selected ? StudioTheme.ActiveAccent : StudioTheme.ActivePalette.Text;
+                Vector2 ts = ImGui.CalcTextSize(pal.Name);
+                dl.AddText(new Vector2(s1.X + 8f, p0.Y + (swH - ts.Y) * 0.5f), ImGui.ColorConvertFloat4ToU32(lblCol), pal.Name);
+
+                if (clicked && !selected)
+                {
+                    cfg.UiThemeId = i;
+                    StudioTheme.ApplyConfig(cfg);
+                    dirty = true;
+                }
+            }
+
+            ImGui.Spacing();
+
+            // Accent Mode Segmented Toggle: Per-Workspace vs Single Custom Accent
+            float segW = MathF.Floor((themeAvailW - swGap) * 0.5f);
+            const float segH = 24f;
+            for (int m = 0; m < 2; m++)
+            {
+                if (m == 1) ImGui.SameLine(0, swGap);
+                bool isAct = (m == 0) ? !cfg.UiUseCustomAccent : cfg.UiUseCustomAccent;
+                string segLabel = m == 0 ? "Per-Workspace Accent" : "Single Custom Accent";
+                Vector2 sp0 = ImGui.GetCursorScreenPos();
+                Vector2 sp1 = sp0 + new Vector2(segW, segH);
+
+                bool clicked = ImGui.InvisibleButton($"##ui_acc_mode_{m}", new Vector2(segW, segH));
+                bool hov = ImGui.IsItemHovered();
+                bool held = ImGui.IsItemActive();
+
+                StudioTheme.DrawGlassCardBackground(dl, sp0, sp1, StudioTheme.ActiveAccent, 5f, isAct, hov, held);
+                Vector2 ts = ImGui.CalcTextSize(segLabel);
+                Vector4 fg = isAct ? StudioTheme.ActiveAccent : StudioTheme.ActivePalette.TextDisabled;
+                dl.AddText(sp0 + new Vector2((segW - ts.X) * 0.5f, (segH - ts.Y) * 0.5f), ImGui.ColorConvertFloat4ToU32(fg), segLabel);
+
+                if (clicked && !isAct)
+                {
+                    cfg.UiUseCustomAccent = (m == 1);
+                    StudioTheme.ApplyConfig(cfg);
+                    dirty = true;
+                }
+            }
+
+            if (cfg.UiUseCustomAccent)
+            {
+                ImGui.Spacing();
+                var quickAccs = StudioTheme.QuickAccents;
+                for (int q = 0; q < quickAccs.Length; q++)
+                {
+                    if (q > 0) ImGui.SameLine(0, 6f);
+                    var qa = quickAccs[q];
+                    Vector2 dp0 = ImGui.GetCursorScreenPos();
+                    const float dotSz = 20f;
+                    bool clicked = ImGui.InvisibleButton($"##ui_qacc_{q}", new Vector2(dotSz, dotSz));
+                    bool hov = ImGui.IsItemHovered();
+                    bool match = MathF.Abs(cfg.UiCustomAccentR - qa.Rgb.X) < 0.03f
+                              && MathF.Abs(cfg.UiCustomAccentG - qa.Rgb.Y) < 0.03f
+                              && MathF.Abs(cfg.UiCustomAccentB - qa.Rgb.Z) < 0.03f;
+                    Vector2 c = dp0 + new Vector2(dotSz * 0.5f, dotSz * 0.5f);
+                    dl.AddCircleFilled(c, 8.5f, ImGui.ColorConvertFloat4ToU32(new Vector4(qa.Rgb.X, qa.Rgb.Y, qa.Rgb.Z, 1f)), 20);
+                    if (match || hov)
+                        dl.AddCircle(c, 9.5f, ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 1f, 1f, match ? 0.95f : 0.55f)), 20, match ? 2.0f : 1.2f);
+                    if (hov)
+                        ImGui.SetTooltip(qa.Name);
+                    if (clicked)
+                    {
+                        cfg.UiCustomAccentR = qa.Rgb.X;
+                        cfg.UiCustomAccentG = qa.Rgb.Y;
+                        cfg.UiCustomAccentB = qa.Rgb.Z;
+                        StudioTheme.ApplyConfig(cfg);
+                        dirty = true;
+                    }
+                }
+
+                ImGui.SameLine(0, 10f);
+                var customCol = new Vector3(cfg.UiCustomAccentR, cfg.UiCustomAccentG, cfg.UiCustomAccentB);
+                ImGui.SetNextItemWidth(MathF.Max(110f, ImGui.GetContentRegionAvail().X - 4f));
+                if (ImGui.ColorEdit3("##ui_custom_acc", ref customCol, ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.PickerHueWheel))
+                {
+                    cfg.UiCustomAccentR = Math.Clamp(customCol.X, 0.05f, 1f);
+                    cfg.UiCustomAccentG = Math.Clamp(customCol.Y, 0.05f, 1f);
+                    cfg.UiCustomAccentB = Math.Clamp(customCol.Z, 0.05f, 1f);
+                    StudioTheme.ApplyConfig(cfg);
+                    dirty = true;
+                }
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("Pick any custom accent color for Lumia Studio.");
+            }
+
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
 
             float bgPct = Math.Clamp(cfg.WindowBgAlpha, 0.35f, 1.00f) * 100f;
             ImGui.SetNextItemWidth(220f);

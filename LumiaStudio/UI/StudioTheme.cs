@@ -9,20 +9,193 @@ namespace LumiaStudio.UI;
 /// </summary>
 public static class StudioTheme
 {
-    // Workspace Soft Accents
-    public static readonly Vector4 AccentHub      = new(0.64f, 0.74f, 1.00f, 1f); // Soft Periwinkle
-    public static readonly Vector4 AccentLighting = new(1.00f, 0.78f, 0.30f, 1f); // Warm Luminous Amber
-    public static readonly Vector4 AccentColor    = new(0.28f, 0.92f, 0.64f, 1f); // Luminous Studio Mint
-    public static readonly Vector4 AccentSettings = new(0.40f, 0.86f, 1.00f, 1f); // Frosted Sky Cyan
-    public static readonly Vector4 AccentStage    = new(0.72f, 0.54f, 1.00f, 1f); // Luminous Studio Violet
-    public static readonly Vector4 AccentComposer = new(0.96f, 0.62f, 0.34f, 1f); // Warm Composer Coral-Amber
+    public sealed class StudioPalette
+    {
+        public string Name { get; init; } = string.Empty;
+        public bool IsLight { get; init; }
+        public Vector3 WinBg { get; init; }
+        public Vector3 ChildBg { get; init; }
+        public Vector3 PopupBg { get; init; }
+        public Vector3 TitleBg { get; init; }
+        public Vector3 FrameBg { get; init; }
+        public Vector3 ButtonBg { get; init; }
+        public Vector3 CardTop { get; init; }
+        public Vector3 CardBot { get; init; }
+        public Vector4 Text { get; init; }
+        public Vector4 TextDisabled { get; init; }
+        public Vector4 Border { get; init; }
+        public Vector4 AccentHub { get; init; }
+        public Vector4 AccentLighting { get; init; }
+        public Vector4 AccentColor { get; init; }
+        public Vector4 AccentSettings { get; init; }
+        public Vector4 AccentStage { get; init; }
+        public Vector4 AccentComposer { get; init; }
+    }
+
+    public static readonly StudioPalette[] Palettes =
+    [
+        // 0: Obsidian Glass (Default)
+        new StudioPalette
+        {
+            Name = "Obsidian Glass", IsLight = false,
+            WinBg = new(0.072f, 0.082f, 0.110f), ChildBg = new(0.105f, 0.118f, 0.156f), PopupBg = new(0.085f, 0.096f, 0.130f),
+            TitleBg = new(0.064f, 0.073f, 0.098f), FrameBg = new(0.135f, 0.150f, 0.198f), ButtonBg = new(0.150f, 0.168f, 0.222f),
+            CardTop = new(0.112f, 0.124f, 0.164f), CardBot = new(0.082f, 0.090f, 0.120f),
+            Text = new(0.94f, 0.96f, 0.99f, 1.00f), TextDisabled = new(0.58f, 0.63f, 0.73f, 0.92f),
+            Border = new(0.72f, 0.82f, 1.00f, 0.15f),
+            AccentHub = new(0.64f, 0.74f, 1.00f, 1f), AccentLighting = new(1.00f, 0.78f, 0.30f, 1f),
+            AccentColor = new(0.28f, 0.92f, 0.64f, 1f), AccentSettings = new(0.40f, 0.86f, 1.00f, 1f),
+            AccentStage = new(0.72f, 0.54f, 1.00f, 1f), AccentComposer = new(0.96f, 0.62f, 0.34f, 1f),
+        },
+        // 1: Sakura Dusk
+        new StudioPalette
+        {
+            Name = "Sakura Dusk", IsLight = false,
+            WinBg = new(0.118f, 0.078f, 0.110f), ChildBg = new(0.162f, 0.108f, 0.152f), PopupBg = new(0.135f, 0.088f, 0.126f),
+            TitleBg = new(0.102f, 0.066f, 0.096f), FrameBg = new(0.205f, 0.135f, 0.192f), ButtonBg = new(0.228f, 0.150f, 0.212f),
+            CardTop = new(0.180f, 0.118f, 0.168f), CardBot = new(0.128f, 0.084f, 0.120f),
+            Text = new(0.99f, 0.95f, 0.97f, 1.00f), TextDisabled = new(0.76f, 0.63f, 0.72f, 0.92f),
+            Border = new(1.00f, 0.70f, 0.85f, 0.22f),
+            AccentHub = new(1.00f, 0.64f, 0.82f, 1f), AccentLighting = new(1.00f, 0.81f, 0.44f, 1f),
+            AccentColor = new(1.00f, 0.56f, 0.78f, 1f), AccentSettings = new(0.86f, 0.72f, 1.00f, 1f),
+            AccentStage = new(0.83f, 0.62f, 1.00f, 1f), AccentComposer = new(1.00f, 0.62f, 0.50f, 1f),
+        },
+        // 2: Nordic Frost
+        new StudioPalette
+        {
+            Name = "Nordic Frost", IsLight = false,
+            WinBg = new(0.094f, 0.118f, 0.156f), ChildBg = new(0.130f, 0.162f, 0.212f), PopupBg = new(0.108f, 0.135f, 0.180f),
+            TitleBg = new(0.082f, 0.104f, 0.138f), FrameBg = new(0.168f, 0.205f, 0.268f), ButtonBg = new(0.186f, 0.228f, 0.294f),
+            CardTop = new(0.145f, 0.180f, 0.236f), CardBot = new(0.104f, 0.130f, 0.172f),
+            Text = new(0.93f, 0.94f, 0.96f, 1.00f), TextDisabled = new(0.62f, 0.69f, 0.78f, 0.92f),
+            Border = new(0.53f, 0.75f, 0.82f, 0.22f),
+            AccentHub = new(0.53f, 0.75f, 0.82f, 1f), AccentLighting = new(0.92f, 0.80f, 0.55f, 1f),
+            AccentColor = new(0.56f, 0.74f, 0.73f, 1f), AccentSettings = new(0.51f, 0.63f, 0.76f, 1f),
+            AccentStage = new(0.71f, 0.56f, 0.68f, 1f), AccentComposer = new(0.82f, 0.53f, 0.44f, 1f),
+        },
+        // 3: Leica Carbon
+        new StudioPalette
+        {
+            Name = "Leica Carbon", IsLight = false,
+            WinBg = new(0.068f, 0.068f, 0.075f), ChildBg = new(0.102f, 0.102f, 0.114f), PopupBg = new(0.082f, 0.082f, 0.092f),
+            TitleBg = new(0.056f, 0.056f, 0.062f), FrameBg = new(0.138f, 0.138f, 0.154f), ButtonBg = new(0.158f, 0.158f, 0.174f),
+            CardTop = new(0.118f, 0.118f, 0.132f), CardBot = new(0.080f, 0.080f, 0.090f),
+            Text = new(0.96f, 0.96f, 0.95f, 1.00f), TextDisabled = new(0.62f, 0.62f, 0.66f, 0.92f),
+            Border = new(1.00f, 1.00f, 1.00f, 0.13f),
+            AccentHub = new(0.92f, 0.28f, 0.28f, 1f), AccentLighting = new(0.91f, 0.73f, 0.33f, 1f),
+            AccentColor = new(0.94f, 0.30f, 0.30f, 1f), AccentSettings = new(0.84f, 0.84f, 0.87f, 1f),
+            AccentStage = new(0.82f, 0.76f, 0.96f, 1f), AccentComposer = new(0.98f, 0.46f, 0.16f, 1f),
+        },
+        // 4: Matcha Velvet
+        new StudioPalette
+        {
+            Name = "Matcha Velvet", IsLight = false,
+            WinBg = new(0.070f, 0.102f, 0.086f), ChildBg = new(0.102f, 0.146f, 0.124f), PopupBg = new(0.082f, 0.118f, 0.100f),
+            TitleBg = new(0.060f, 0.088f, 0.074f), FrameBg = new(0.132f, 0.186f, 0.158f), ButtonBg = new(0.148f, 0.208f, 0.176f),
+            CardTop = new(0.114f, 0.162f, 0.138f), CardBot = new(0.080f, 0.114f, 0.098f),
+            Text = new(0.94f, 0.98f, 0.95f, 1.00f), TextDisabled = new(0.60f, 0.72f, 0.65f, 0.92f),
+            Border = new(0.53f, 0.94f, 0.67f, 0.18f),
+            AccentHub = new(0.50f, 0.92f, 0.70f, 1f), AccentLighting = new(0.94f, 0.81f, 0.40f, 1f),
+            AccentColor = new(0.43f, 0.91f, 0.72f, 1f), AccentSettings = new(0.62f, 0.94f, 0.82f, 1f),
+            AccentStage = new(0.68f, 0.90f, 0.78f, 1f), AccentComposer = new(0.95f, 0.65f, 0.40f, 1f),
+        },
+        // 5: Daylight Paper (Warm Studio Paper — soft on eyes, crisp card depth)
+        new StudioPalette
+        {
+            Name = "Daylight Paper", IsLight = true,
+            WinBg = new(0.914f, 0.925f, 0.945f), ChildBg = new(0.962f, 0.968f, 0.980f), PopupBg = new(0.976f, 0.980f, 0.988f),
+            TitleBg = new(0.862f, 0.880f, 0.914f), FrameBg = new(0.855f, 0.875f, 0.910f), ButtonBg = new(0.832f, 0.856f, 0.898f),
+            CardTop = new(0.992f, 0.994f, 0.998f), CardBot = new(0.908f, 0.920f, 0.944f),
+            Text = new(0.10f, 0.13f, 0.19f, 1.00f), TextDisabled = new(0.34f, 0.39f, 0.48f, 0.96f),
+            Border = new(0.14f, 0.20f, 0.32f, 0.26f),
+            AccentHub = new(0.20f, 0.40f, 0.78f, 1f), AccentLighting = new(0.72f, 0.45f, 0.02f, 1f),
+            AccentColor = new(0.05f, 0.54f, 0.38f, 1f), AccentSettings = new(0.07f, 0.44f, 0.72f, 1f),
+            AccentStage = new(0.40f, 0.23f, 0.78f, 1f), AccentComposer = new(0.76f, 0.33f, 0.08f, 1f),
+        },
+    ];
+
+    public static readonly (string Name, Vector3 Rgb)[] QuickAccents =
+    [
+        ("Mint",    new(0.28f, 0.92f, 0.64f)),
+        ("Sakura",  new(1.00f, 0.52f, 0.75f)),
+        ("Gold",    new(1.00f, 0.78f, 0.30f)),
+        ("Sky",     new(0.30f, 0.82f, 1.00f)),
+        ("Violet",  new(0.72f, 0.54f, 1.00f)),
+        ("Coral",   new(0.96f, 0.62f, 0.34f)),
+        ("Crimson", new(0.95f, 0.34f, 0.40f)),
+    ];
+
+    private static int _activeThemeId = 0;
+    private static bool _useCustomAccent = false;
+    private static Vector4 _customAccent = new(1.00f, 0.52f, 0.75f, 1f);
+
+    public static StudioPalette ActivePalette => Palettes[Math.Clamp(_activeThemeId, 0, Palettes.Length - 1)];
+    public static bool IsLightTheme => ActivePalette.IsLight;
+
+    // Semantic theme-aware foreground & surface helpers for custom ImDrawList widgets
+    public static Vector4 UiTextPrimary   => ActivePalette.Text;
+    public static Vector4 UiTextSecondary => IsLightTheme
+        ? new(0.24f, 0.29f, 0.38f, 0.96f)
+        : new(0.76f, 0.80f, 0.88f, 0.94f);
+    public static Vector4 UiTextMuted     => ActivePalette.TextDisabled;
+    public static Vector4 UiTrackBg       => IsLightTheme
+        ? new(0.86f, 0.89f, 0.93f, 0.96f)
+        : new(ActivePalette.WinBg.X * 0.95f, ActivePalette.WinBg.Y * 0.95f, ActivePalette.WinBg.Z * 0.95f, 0.92f);
+
+    /// <summary>
+    /// True on any non-default theme (Sakura, Nordic, Leica, Matcha, Daylight) or when Single Custom Accent is ON.
+    /// Keeps Obsidian Glass default in classic multi-accent per-workspace mode.
+    /// </summary>
+    public static bool UseUnifiedThemeAccent => _useCustomAccent || _activeThemeId != 0;
+
+    public static Vector4 UnifiedThemeAccent => _useCustomAccent ? _customAccent : ActivePalette.AccentHub;
+
+    public static Vector4 ResolveAccent(Vector4? requested = null)
+        => UseUnifiedThemeAccent ? UnifiedThemeAccent : (requested ?? ActiveAccent);
+
+    /// <summary>
+    /// Automatically deepens bright pastel text colors when Daylight Paper (Light Mode) is active
+    /// so headings, group labels, and notices stay razor-sharp while preserving their hue.
+    /// </summary>
+    public static Vector4 AdaptText(Vector4 col)
+    {
+        if (!IsLightTheme)
+            return col;
+        float lum = 0.299f * col.X + 0.587f * col.Y + 0.114f * col.Z;
+        if (lum <= 0.42f)
+            return col;
+        float scale = 0.40f / MathF.Max(0.01f, lum);
+        return new Vector4(
+            Math.Clamp(col.X * scale, 0f, 1f),
+            Math.Clamp(col.Y * scale, 0f, 1f),
+            Math.Clamp(col.Z * scale, 0f, 1f),
+            col.W);
+    }
+
+    public static void ApplyConfig(StudioConfig cfg)
+    {
+        _activeThemeId = Math.Clamp(cfg.UiThemeId, 0, Palettes.Length - 1);
+        _useCustomAccent = cfg.UiUseCustomAccent;
+        float r = float.IsFinite(cfg.UiCustomAccentR) ? Math.Clamp(cfg.UiCustomAccentR, 0.05f, 1f) : 1.00f;
+        float g = float.IsFinite(cfg.UiCustomAccentG) ? Math.Clamp(cfg.UiCustomAccentG, 0.05f, 1f) : 0.52f;
+        float b = float.IsFinite(cfg.UiCustomAccentB) ? Math.Clamp(cfg.UiCustomAccentB, 0.05f, 1f) : 0.75f;
+        _customAccent = new Vector4(r, g, b, 1f);
+    }
+
+    // Workspace Soft Accents (unified on non-default themes / custom accent; classic per-workspace on Obsidian Glass)
+    public static Vector4 AccentHub      => UseUnifiedThemeAccent ? UnifiedThemeAccent : ActivePalette.AccentHub;
+    public static Vector4 AccentLighting => UseUnifiedThemeAccent ? UnifiedThemeAccent : ActivePalette.AccentLighting;
+    public static Vector4 AccentColor    => UseUnifiedThemeAccent ? UnifiedThemeAccent : ActivePalette.AccentColor;
+    public static Vector4 AccentSettings => UseUnifiedThemeAccent ? UnifiedThemeAccent : ActivePalette.AccentSettings;
+    public static Vector4 AccentStage    => UseUnifiedThemeAccent ? UnifiedThemeAccent : ActivePalette.AccentStage;
+    public static Vector4 AccentComposer => UseUnifiedThemeAccent ? UnifiedThemeAccent : ActivePalette.AccentComposer;
 
     // Semantic Status Accents
-    public static readonly Vector4 StatusGreen = new(0.26f, 0.94f, 0.58f, 1f);
-    public static readonly Vector4 StatusAmber = new(1.00f, 0.78f, 0.26f, 1f);
-    public static readonly Vector4 StatusRed   = new(0.96f, 0.44f, 0.40f, 1f);
+    public static Vector4 StatusGreen => IsLightTheme ? new(0.08f, 0.62f, 0.36f, 1f) : new(0.26f, 0.94f, 0.58f, 1f);
+    public static Vector4 StatusAmber => IsLightTheme ? new(0.78f, 0.52f, 0.02f, 1f) : new(1.00f, 0.78f, 0.26f, 1f);
+    public static Vector4 StatusRed   => IsLightTheme ? new(0.80f, 0.20f, 0.20f, 1f) : new(0.96f, 0.44f, 0.40f, 1f);
 
-    public static Vector4 ActiveAccent { get; private set; } = AccentHub;
+    public static Vector4 ActiveAccent { get; private set; } = new(0.64f, 0.74f, 1.00f, 1f);
 
     public static Vector4 GetWorkspaceAccent(int workspaceMode) => workspaceMode switch
     {
@@ -65,44 +238,52 @@ public static class StudioTheme
         void PushVarF(ImGuiStyleVar idx, float val) { ImGui.PushStyleVar(idx, val); v++; }
         void PushVarV(ImGuiStyleVar idx, Vector2 val) { ImGui.PushStyleVar(idx, val); v++; }
 
-        // Translucent deep obsidian glass surfaces
-        float childAlpha = Math.Clamp(alpha * 0.68f, 0.38f, 0.76f);
-        float frameAlpha = Math.Clamp(alpha * 0.82f, 0.52f, 0.82f);
+        // Translucent glass surfaces driven by ActivePalette
+        var p = ActivePalette;
+        float childAlpha = p.IsLight ? Math.Clamp(alpha * 0.90f, 0.68f, 0.95f) : Math.Clamp(alpha * 0.68f, 0.38f, 0.76f);
+        float frameAlpha = p.IsLight ? Math.Clamp(alpha * 0.92f, 0.72f, 0.95f) : Math.Clamp(alpha * 0.82f, 0.52f, 0.82f);
 
-        PushCol(ImGuiCol.Text,               new(0.94f, 0.96f, 0.99f, 1.00f));
-        PushCol(ImGuiCol.TextDisabled,       new(0.58f, 0.63f, 0.73f, 0.92f));
-        PushCol(ImGuiCol.WindowBg,           new(0.072f, 0.082f, 0.110f, alpha));
-        PushCol(ImGuiCol.ChildBg,            new(0.105f, 0.118f, 0.156f, childAlpha));
-        PushCol(ImGuiCol.PopupBg,            new(0.085f, 0.096f, 0.130f, 0.96f));
-        PushCol(ImGuiCol.Border,             new(0.72f, 0.82f, 1.00f, 0.15f));
+        static Vector4 Blend(Vector3 baseCol, Vector4 tint, float t, float a)
+            => new(
+                Math.Clamp(baseCol.X + (tint.X - baseCol.X) * t, 0f, 1f),
+                Math.Clamp(baseCol.Y + (tint.Y - baseCol.Y) * t, 0f, 1f),
+                Math.Clamp(baseCol.Z + (tint.Z - baseCol.Z) * t, 0f, 1f),
+                a);
+
+        PushCol(ImGuiCol.Text,               p.Text);
+        PushCol(ImGuiCol.TextDisabled,       p.TextDisabled);
+        PushCol(ImGuiCol.WindowBg,           new(p.WinBg.X, p.WinBg.Y, p.WinBg.Z, alpha));
+        PushCol(ImGuiCol.ChildBg,            new(p.ChildBg.X, p.ChildBg.Y, p.ChildBg.Z, childAlpha));
+        PushCol(ImGuiCol.PopupBg,            new(p.PopupBg.X, p.PopupBg.Y, p.PopupBg.Z, 0.96f));
+        PushCol(ImGuiCol.Border,             p.Border);
         PushCol(ImGuiCol.BorderShadow,       new(0.00f, 0.00f, 0.00f, 0.00f));
 
-        PushCol(ImGuiCol.TitleBg,            new(0.064f, 0.073f, 0.098f, Math.Clamp(alpha + 0.04f, 0.58f, 0.98f)));
-        PushCol(ImGuiCol.TitleBgActive,      new(0.082f + acc.X * 0.045f, 0.092f + acc.Y * 0.045f, 0.125f + acc.Z * 0.045f, Math.Clamp(alpha + 0.05f, 0.62f, 0.98f)));
-        PushCol(ImGuiCol.TitleBgCollapsed,   new(0.064f, 0.073f, 0.098f, 0.82f));
+        PushCol(ImGuiCol.TitleBg,            new(p.TitleBg.X, p.TitleBg.Y, p.TitleBg.Z, Math.Clamp(alpha + 0.04f, 0.58f, 0.98f)));
+        PushCol(ImGuiCol.TitleBgActive,      Blend(p.TitleBg, acc, p.IsLight ? 0.12f : 0.07f, Math.Clamp(alpha + 0.05f, 0.62f, 0.98f)));
+        PushCol(ImGuiCol.TitleBgCollapsed,   new(p.TitleBg.X, p.TitleBg.Y, p.TitleBg.Z, 0.84f));
 
-        PushCol(ImGuiCol.FrameBg,            new(0.135f, 0.150f, 0.198f, frameAlpha));
-        PushCol(ImGuiCol.FrameBgHovered,     new(0.165f + acc.X * 0.05f, 0.182f + acc.Y * 0.05f, 0.238f + acc.Z * 0.05f, Math.Clamp(frameAlpha + 0.10f, 0.65f, 0.92f)));
-        PushCol(ImGuiCol.FrameBgActive,      new(0.155f + acc.X * 0.11f, 0.172f + acc.Y * 0.11f, 0.228f + acc.Z * 0.11f, 0.95f));
+        PushCol(ImGuiCol.FrameBg,            new(p.FrameBg.X, p.FrameBg.Y, p.FrameBg.Z, frameAlpha));
+        PushCol(ImGuiCol.FrameBgHovered,     Blend(p.FrameBg, acc, p.IsLight ? 0.14f : 0.10f, Math.Clamp(frameAlpha + 0.10f, 0.65f, 0.95f)));
+        PushCol(ImGuiCol.FrameBgActive,      Blend(p.FrameBg, acc, p.IsLight ? 0.22f : 0.16f, 0.96f));
 
-        PushCol(ImGuiCol.Button,             new(0.150f, 0.168f, 0.222f, Math.Clamp(frameAlpha + 0.06f, 0.62f, 0.88f)));
-        PushCol(ImGuiCol.ButtonHovered,      new(0.175f + acc.X * 0.14f, 0.195f + acc.Y * 0.14f, 0.252f + acc.Z * 0.14f, 0.94f));
-        PushCol(ImGuiCol.ButtonActive,       new(0.150f + acc.X * 0.22f, 0.170f + acc.Y * 0.22f, 0.220f + acc.Z * 0.22f, 1.00f));
+        PushCol(ImGuiCol.Button,             new(p.ButtonBg.X, p.ButtonBg.Y, p.ButtonBg.Z, Math.Clamp(frameAlpha + 0.06f, 0.62f, 0.92f)));
+        PushCol(ImGuiCol.ButtonHovered,      Blend(p.ButtonBg, acc, p.IsLight ? 0.20f : 0.18f, 0.95f));
+        PushCol(ImGuiCol.ButtonActive,       Blend(p.ButtonBg, acc, p.IsLight ? 0.30f : 0.26f, 1.00f));
 
-        PushCol(ImGuiCol.Header,             new(0.135f + acc.X * 0.04f, 0.152f + acc.Y * 0.04f, 0.202f + acc.Z * 0.04f, 0.72f));
-        PushCol(ImGuiCol.HeaderHovered,      new(0.165f + acc.X * 0.12f, 0.185f + acc.Y * 0.12f, 0.240f + acc.Z * 0.12f, 0.88f));
-        PushCol(ImGuiCol.HeaderActive,       new(0.160f + acc.X * 0.18f, 0.180f + acc.Y * 0.18f, 0.235f + acc.Z * 0.18f, 0.95f));
+        PushCol(ImGuiCol.Header,             Blend(p.FrameBg, acc, p.IsLight ? 0.14f : 0.08f, 0.78f));
+        PushCol(ImGuiCol.HeaderHovered,      Blend(p.FrameBg, acc, p.IsLight ? 0.22f : 0.16f, 0.90f));
+        PushCol(ImGuiCol.HeaderActive,       Blend(p.FrameBg, acc, p.IsLight ? 0.30f : 0.24f, 0.96f));
 
         PushCol(ImGuiCol.CheckMark,          acc);
         PushCol(ImGuiCol.SliderGrab,         new(acc.X, acc.Y, acc.Z, 0.88f));
         PushCol(ImGuiCol.SliderGrabActive,   acc);
 
-        PushCol(ImGuiCol.Separator,          new(0.72f, 0.82f, 1.00f, 0.14f));
+        PushCol(ImGuiCol.Separator,          new(p.Border.X, p.Border.Y, p.Border.Z, p.Border.W));
         PushCol(ImGuiCol.SeparatorHovered,   new(acc.X, acc.Y, acc.Z, 0.55f));
         PushCol(ImGuiCol.SeparatorActive,    acc);
 
-        PushCol(ImGuiCol.ScrollbarBg,        new(0.05f, 0.06f, 0.08f, 0.14f));
-        PushCol(ImGuiCol.ScrollbarGrab,      new(0.62f, 0.70f, 0.86f, 0.28f));
+        PushCol(ImGuiCol.ScrollbarBg,        p.IsLight ? new(0.86f, 0.88f, 0.92f, 0.40f) : new(0.05f, 0.06f, 0.08f, 0.14f));
+        PushCol(ImGuiCol.ScrollbarGrab,      p.IsLight ? new(0.50f, 0.56f, 0.68f, 0.42f) : new(0.62f, 0.70f, 0.86f, 0.28f));
         PushCol(ImGuiCol.ScrollbarGrabHovered, new(acc.X, acc.Y, acc.Z, 0.55f));
         PushCol(ImGuiCol.ScrollbarGrabActive,  new(acc.X, acc.Y, acc.Z, 0.80f));
 
@@ -110,9 +291,9 @@ public static class StudioTheme
         PushCol(ImGuiCol.ResizeGripHovered,  new(acc.X, acc.Y, acc.Z, 0.55f));
         PushCol(ImGuiCol.ResizeGripActive,   new(acc.X, acc.Y, acc.Z, 0.85f));
 
-        PushCol(ImGuiCol.Tab,                new(0.12f, 0.135f, 0.18f, 0.75f));
-        PushCol(ImGuiCol.TabHovered,         new(0.18f + acc.X * 0.14f, 0.20f + acc.Y * 0.14f, 0.26f + acc.Z * 0.14f, 0.92f));
-        PushCol(ImGuiCol.TabActive,          new(0.16f + acc.X * 0.18f, 0.18f + acc.Y * 0.18f, 0.24f + acc.Z * 0.18f, 0.96f));
+        PushCol(ImGuiCol.Tab,                new(p.FrameBg.X, p.FrameBg.Y, p.FrameBg.Z, 0.78f));
+        PushCol(ImGuiCol.TabHovered,         Blend(p.FrameBg, acc, 0.20f, 0.92f));
+        PushCol(ImGuiCol.TabActive,          Blend(p.FrameBg, acc, 0.26f, 0.96f));
 
         // Soft rounded glass geometry & airy spacing
         PushVarF(ImGuiStyleVar.WindowRounding,    10f);
@@ -164,19 +345,27 @@ public static class StudioTheme
     /// Reusable frosted-glass card/pill background with vertical gradient, soft accent wash, top specular edge, and hairline border.
     /// </summary>
     public static void DrawGlassCardBackground(
-        ImDrawListPtr dl, Vector2 min, Vector2 max, Vector4 accent, float rounding, bool active, bool hovered, bool held = false)
+        ImDrawListPtr dl, Vector2 min, Vector2 max, Vector4 accent, float rounding, bool active, bool hovered, bool held = false, bool respectUnifiedAccent = true)
     {
-        float mul = held ? 0.88f : 1.0f;
-        Vector4 topCol = active
-            ? new Vector4((0.165f + accent.X * 0.08f) * mul, (0.180f + accent.Y * 0.08f) * mul, (0.235f + accent.Z * 0.08f) * mul, 0.94f)
-            : (hovered
-                ? new Vector4((0.148f + accent.X * 0.045f) * mul, (0.162f + accent.Y * 0.045f) * mul, (0.212f + accent.Z * 0.045f) * mul, 0.92f)
-                : new Vector4(0.112f * mul, 0.124f * mul, 0.164f * mul, 0.86f));
-        Vector4 botCol = active
-            ? new Vector4((0.105f + accent.X * 0.03f) * mul, (0.116f + accent.Y * 0.03f) * mul, (0.155f + accent.Z * 0.03f) * mul, 0.96f)
-            : (hovered
-                ? new Vector4(0.100f * mul, 0.110f * mul, 0.146f * mul, 0.94f)
-                : new Vector4(0.082f * mul, 0.090f * mul, 0.120f * mul, 0.90f));
+        if (respectUnifiedAccent)
+            accent = ResolveAccent(accent);
+        var p = ActivePalette;
+        float mul = held ? (p.IsLight ? 0.94f : 0.88f) : 1.0f;
+        float topBlend = active ? (p.IsLight ? 0.16f : 0.14f) : (hovered ? (p.IsLight ? 0.09f : 0.08f) : 0f);
+        float botBlend = active ? (p.IsLight ? 0.10f : 0.06f) : 0f;
+
+        Vector3 ct = p.CardTop;
+        Vector3 cb = p.CardBot;
+        Vector4 topCol = new(
+            Math.Clamp((ct.X + (accent.X - ct.X) * topBlend) * mul, 0f, 1f),
+            Math.Clamp((ct.Y + (accent.Y - ct.Y) * topBlend) * mul, 0f, 1f),
+            Math.Clamp((ct.Z + (accent.Z - ct.Z) * topBlend) * mul, 0f, 1f),
+            active ? 0.95f : (hovered ? 0.93f : 0.88f));
+        Vector4 botCol = new(
+            Math.Clamp((cb.X + (accent.X - cb.X) * botBlend) * mul, 0f, 1f),
+            Math.Clamp((cb.Y + (accent.Y - cb.Y) * botBlend) * mul, 0f, 1f),
+            Math.Clamp((cb.Z + (accent.Z - cb.Z) * botBlend) * mul, 0f, 1f),
+            active ? 0.97f : (hovered ? 0.95f : 0.91f));
 
         // Base rounded fill + vertical glass gradient overlay
         dl.AddRectFilled(min, max, ImGui.ColorConvertFloat4ToU32(botCol), rounding);
@@ -193,13 +382,15 @@ public static class StudioTheme
         dl.AddLine(
             new Vector2(min.X + rounding, min.Y + 1f),
             new Vector2(max.X - rounding, min.Y + 1f),
-            U32(1f, 1f, 1f, active ? 0.22f : (hovered ? 0.18f : 0.10f)), 1.0f);
+            p.IsLight
+                ? U32(1f, 1f, 1f, active ? 0.65f : 0.45f)
+                : U32(1f, 1f, 1f, active ? 0.22f : (hovered ? 0.18f : 0.10f)), 1.0f);
 
         Vector4 borderCol = active
             ? new Vector4(accent.X, accent.Y, accent.Z, hovered ? 0.95f : 0.72f)
             : (hovered
                 ? new Vector4(accent.X * 0.65f + 0.35f, accent.Y * 0.65f + 0.35f, accent.Z * 0.65f + 0.35f, 0.55f)
-                : new Vector4(0.72f, 0.82f, 1.00f, 0.18f));
+                : new Vector4(p.Border.X, p.Border.Y, p.Border.Z, MathF.Max(0.18f, p.Border.W)));
         dl.AddRect(min, max, ImGui.ColorConvertFloat4ToU32(borderCol), rounding, ImDrawFlags.None, active ? 1.35f : 1.0f);
     }
 
@@ -209,7 +400,7 @@ public static class StudioTheme
     /// </summary>
     public static bool SliderFloatGlass(string label, ref float val, float min, float max, string fmt, Vector4? accentOverride = null, ImGuiSliderFlags flags = ImGuiSliderFlags.None)
     {
-        Vector4 acc = accentOverride ?? ActiveAccent;
+        Vector4 acc = ResolveAccent(accentOverride);
         ImGui.PushStyleColor(ImGuiCol.SliderGrab, new Vector4(0f, 0f, 0f, 0f));
         ImGui.PushStyleColor(ImGuiCol.SliderGrabActive, new Vector4(0f, 0f, 0f, 0f));
         bool changed = ImGui.SliderFloat(label, ref val, min, max, fmt, flags);
@@ -235,7 +426,7 @@ public static class StudioTheme
     /// </summary>
     public static bool SliderIntGlass(string label, ref int val, int min, int max, Vector4? accentOverride = null)
     {
-        Vector4 acc = accentOverride ?? ActiveAccent;
+        Vector4 acc = ResolveAccent(accentOverride);
         ImGui.PushStyleColor(ImGuiCol.SliderGrab, new Vector4(0f, 0f, 0f, 0f));
         ImGui.PushStyleColor(ImGuiCol.SliderGrabActive, new Vector4(0f, 0f, 0f, 0f));
         bool changed = ImGui.SliderInt(label, ref val, min, max);
@@ -320,6 +511,7 @@ public static class StudioTheme
     /// </summary>
     public static bool GlassCollapsingHeader(string label, Vector4 accent, ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags.None)
     {
+        accent = ResolveAccent(accent);
         bool open = ImGui.CollapsingHeader(label, flags);
         Vector2 rMin = ImGui.GetItemRectMin();
         Vector2 rMax = ImGui.GetItemRectMax();
@@ -380,11 +572,13 @@ public static class StudioTheme
         dl.AddCircleFilled(dot, 4.2f, U32(col.X, col.Y, col.Z, 0.26f), 12);
         dl.AddCircleFilled(dot, 2.4f, U32(col.X, col.Y, col.Z, 1.00f), 12);
 
-        uint txtCol = U32(
-            MathF.Min(1f, col.X * 0.45f + 0.58f),
-            MathF.Min(1f, col.Y * 0.45f + 0.58f),
-            MathF.Min(1f, col.Z * 0.45f + 0.58f),
-            1.0f);
+        uint txtCol = IsLightTheme
+            ? U32(col.X * 0.86f, col.Y * 0.86f, col.Z * 0.86f, 1.0f)
+            : U32(
+                MathF.Min(1f, col.X * 0.45f + 0.58f),
+                MathF.Min(1f, col.Y * 0.45f + 0.58f),
+                MathF.Min(1f, col.Z * 0.45f + 0.58f),
+                1.0f);
         dl.AddText(new Vector2(origin.X + padX + dotArea, origin.Y + (h - textSize.Y) * 0.5f), txtCol, display);
 
         if (hov)
@@ -416,9 +610,10 @@ public static class StudioTheme
         ImGui.Dummy(size);
         bool hov = ImGui.IsItemHovered();
 
+        accent = AdaptText(accent);
         var dl = ImGui.GetWindowDrawList();
-        dl.AddRectFilled(origin, maxPos, U32(accent.X, accent.Y, accent.Z, 0.14f), h * 0.5f);
-        dl.AddRect(origin, maxPos, U32(accent.X, accent.Y, accent.Z, 0.45f), h * 0.5f);
+        dl.AddRectFilled(origin, maxPos, U32(accent.X, accent.Y, accent.Z, IsLightTheme ? 0.16f : 0.14f), h * 0.5f);
+        dl.AddRect(origin, maxPos, U32(accent.X, accent.Y, accent.Z, IsLightTheme ? 0.52f : 0.45f), h * 0.5f);
         dl.AddText(new Vector2(origin.X + 7f, origin.Y + (h - ts.Y) * 0.5f), U32(accent.X, accent.Y, accent.Z, 1f), text);
 
         if (hov && !string.IsNullOrEmpty(tooltip))
@@ -445,7 +640,7 @@ public static class StudioTheme
 
         Vector4 accent = isReloading
             ? StatusAmber
-            : (enabled ? new Vector4(0.38f, 0.86f, 1.00f, 1f) : new Vector4(0.55f, 0.58f, 0.65f, 1f));
+            : (enabled ? AccentSettings : UiTextMuted);
         float bgAlpha = !enabled ? 0.08f : (held ? 0.30f : (hov ? 0.24f : 0.14f));
         float rimAlpha = !enabled ? 0.25f : (hov ? 0.78f : 0.45f);
         float iconAlpha = !enabled ? 0.45f : 0.96f;

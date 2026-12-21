@@ -96,7 +96,7 @@ public static class PresetGroupUi
     public static Vector4 ResolveGroupAccent(StudioConfig? config, string scope, string groupName)
     {
         if (string.IsNullOrWhiteSpace(groupName))
-            return new Vector4(UserPresetStore.UngroupedColor, 1f);
+            return StudioTheme.AdaptText(new Vector4(UserPresetStore.UngroupedColor, 1f));
 
         if (config?.PresetGroupColors != null)
         {
@@ -104,11 +104,11 @@ public static class PresetGroupUi
             if (config.PresetGroupColors.TryGetValue(key, out string? hex) &&
                 UserPresetStore.TryParseHexColor(hex, out var custom))
             {
-                return new Vector4(custom, 1f);
+                return StudioTheme.AdaptText(new Vector4(custom, 1f));
             }
         }
 
-        return new Vector4(UserPresetStore.GetDefaultGroupColor(groupName), 1f);
+        return StudioTheme.AdaptText(new Vector4(UserPresetStore.GetDefaultGroupColor(groupName), 1f));
     }
 
     public static void SetGroupColor(StudioConfig? config, Action? saveConfig, string scope, string groupName, Vector3? rgb)
@@ -635,7 +635,7 @@ public static class PresetGroupUi
     {
         if (selection.Count <= 1) return;
 
-        ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(0.45f, 0.85f, 1.00f, 1f));
+        ImGui.PushStyleColor(ImGuiCol.Text, StudioTheme.AccentSettings);
         ImGui.TextUnformatted($"{selection.Count} presets selected — Right-click to Move to Group or Delete");
         ImGui.PopStyleColor();
         ImGui.SameLine(0, 8);

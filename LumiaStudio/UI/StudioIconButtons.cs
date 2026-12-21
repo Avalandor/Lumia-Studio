@@ -27,37 +27,56 @@ public static partial class StudioIconButtons
         Vector4 activeBorder,
         Vector4 activeFill)
     {
+        var p = StudioTheme.ActivePalette;
         Vector4 fill;
         Vector4 border;
 
         if (state == ToggleVisualState.Active)
         {
-            fill = activeFill;
+            if (StudioTheme.UseUnifiedThemeAccent)
+            {
+                Vector4 ua = StudioTheme.UnifiedThemeAccent;
+                activeBorder = ua;
+                activeFill = new Vector4(ua.X * 0.24f + 0.06f, ua.Y * 0.24f + 0.06f, ua.Z * 0.24f + 0.07f, 1.00f);
+            }
+            fill = p.IsLight
+                ? new Vector4(
+                    Math.Clamp(p.CardTop.X * 0.78f + activeBorder.X * 0.22f, 0f, 1f),
+                    Math.Clamp(p.CardTop.Y * 0.78f + activeBorder.Y * 0.22f, 0f, 1f),
+                    Math.Clamp(p.CardTop.Z * 0.78f + activeBorder.Z * 0.22f, 0f, 1f),
+                    1.00f)
+                : activeFill;
             border = activeBorder;
         }
         else if (state == ToggleVisualState.Standby)
         {
-            fill = new Vector4(0.22f, 0.19f, 0.11f, 1.00f);
-            border = new Vector4(0.95f, 0.74f, 0.24f, 0.88f);
+            fill = p.IsLight
+                ? new Vector4(0.98f, 0.93f, 0.80f, 1.00f)
+                : new Vector4(0.22f, 0.19f, 0.11f, 1.00f);
+            border = p.IsLight
+                ? new Vector4(0.78f, 0.54f, 0.06f, 0.90f)
+                : new Vector4(0.95f, 0.74f, 0.24f, 0.88f);
         }
         else
         {
-            fill = new Vector4(0.14f, 0.14f, 0.16f, 1.00f);
-            border = new Vector4(0.34f, 0.35f, 0.40f, 0.75f);
+            fill = new Vector4(p.ButtonBg.X, p.ButtonBg.Y, p.ButtonBg.Z, 0.96f);
+            border = new Vector4(p.Border.X, p.Border.Y, p.Border.Z, p.IsLight ? 0.32f : 0.45f);
         }
 
         if (hovered)
         {
+            float delta = p.IsLight ? -0.05f : 0.06f;
             fill = new Vector4(
-                Math.Min(fill.X + 0.06f, 1f),
-                Math.Min(fill.Y + 0.06f, 1f),
-                Math.Min(fill.Z + 0.06f, 1f),
+                Math.Clamp(fill.X + delta, 0f, 1f),
+                Math.Clamp(fill.Y + delta, 0f, 1f),
+                Math.Clamp(fill.Z + delta, 0f, 1f),
                 1f);
-            border.W = 1f;
+            border.W = MathF.Min(1f, border.W + 0.30f);
         }
         if (held)
         {
-            fill = new Vector4(fill.X * 0.85f, fill.Y * 0.85f, fill.Z * 0.85f, 1f);
+            float m = p.IsLight ? 0.92f : 0.85f;
+            fill = new Vector4(fill.X * m, fill.Y * m, fill.Z * m, 1f);
         }
 
         dl.AddRectFilled(min, max, ImGui.ColorConvertFloat4ToU32(fill), 6f);
@@ -117,41 +136,59 @@ public static partial class StudioIconButtons
         rightClicked  = enabled && hovered && ImGui.IsMouseClicked(ImGuiMouseButton.Right);
         bool clicked  = enabled && rawClick;
 
+        var p = StudioTheme.ActivePalette;
+        activeAccent = StudioTheme.ResolveAccent(activeAccent);
         Vector4 fill;
         Vector4 border;
         Vector4 fg;
 
         if (!enabled)
         {
-            fill   = new Vector4(0.10f, 0.10f, 0.12f, 0.72f);
-            border = new Vector4(0.24f, 0.25f, 0.29f, 0.35f);
-            fg     = new Vector4(0.42f, 0.44f, 0.48f, 0.48f);
+            fill   = new Vector4(p.FrameBg.X, p.FrameBg.Y, p.FrameBg.Z, 0.60f);
+            border = new Vector4(p.Border.X, p.Border.Y, p.Border.Z, 0.22f);
+            fg     = new Vector4(p.TextDisabled.X, p.TextDisabled.Y, p.TextDisabled.Z, 0.48f);
         }
         else if (active)
         {
-            fill   = new Vector4(activeAccent.X * 0.24f + 0.06f, activeAccent.Y * 0.24f + 0.06f, activeAccent.Z * 0.24f + 0.07f, 1.0f);
+            fill   = p.IsLight
+                ? new Vector4(
+                    Math.Clamp(p.CardTop.X * 0.80f + activeAccent.X * 0.20f, 0f, 1f),
+                    Math.Clamp(p.CardTop.Y * 0.80f + activeAccent.Y * 0.20f, 0f, 1f),
+                    Math.Clamp(p.CardTop.Z * 0.80f + activeAccent.Z * 0.20f, 0f, 1f),
+                    1.0f)
+                : new Vector4(activeAccent.X * 0.24f + 0.06f, activeAccent.Y * 0.24f + 0.06f, activeAccent.Z * 0.24f + 0.07f, 1.0f);
             border = new Vector4(activeAccent.X, activeAccent.Y, activeAccent.Z, hovered ? 1.0f : 0.80f);
-            fg     = new Vector4(
-                Math.Min(activeAccent.X + 0.12f, 1f),
-                Math.Min(activeAccent.Y + 0.12f, 1f),
-                Math.Min(activeAccent.Z + 0.12f, 1f),
-                1.0f);
+            fg     = p.IsLight
+                ? activeAccent
+                : new Vector4(
+                    Math.Min(activeAccent.X + 0.12f, 1f),
+                    Math.Min(activeAccent.Y + 0.12f, 1f),
+                    Math.Min(activeAccent.Z + 0.12f, 1f),
+                    1.0f);
         }
         else if (dangerHover && hovered)
         {
-            fill   = new Vector4(0.32f, 0.13f, 0.15f, 1.0f);
-            border = new Vector4(0.96f, 0.38f, 0.40f, 0.92f);
-            fg     = new Vector4(1.00f, 0.62f, 0.62f, 1.0f);
+            fill   = p.IsLight ? new Vector4(0.98f, 0.86f, 0.86f, 1.0f) : new Vector4(0.32f, 0.13f, 0.15f, 1.0f);
+            border = new Vector4(0.92f, 0.30f, 0.32f, 0.92f);
+            fg     = p.IsLight ? new Vector4(0.76f, 0.16f, 0.18f, 1.0f) : new Vector4(1.00f, 0.62f, 0.62f, 1.0f);
         }
         else
         {
-            fill   = hovered ? new Vector4(0.20f, 0.21f, 0.25f, 1.0f) : new Vector4(0.13f, 0.13f, 0.16f, 0.96f);
-            border = hovered ? new Vector4(0.50f, 0.53f, 0.62f, 0.90f) : new Vector4(0.30f, 0.31f, 0.36f, 0.60f);
-            fg     = hovered ? new Vector4(0.95f, 0.96f, 0.99f, 1.0f) : new Vector4(0.76f, 0.78f, 0.84f, 0.94f);
+            float hShift = p.IsLight ? -0.05f : 0.06f;
+            fill   = hovered
+                ? new Vector4(Math.Clamp(p.ButtonBg.X + hShift, 0f, 1f), Math.Clamp(p.ButtonBg.Y + hShift, 0f, 1f), Math.Clamp(p.ButtonBg.Z + hShift, 0f, 1f), 1.0f)
+                : new Vector4(p.ButtonBg.X, p.ButtonBg.Y, p.ButtonBg.Z, 0.96f);
+            border = hovered
+                ? new Vector4(StudioTheme.ActiveAccent.X, StudioTheme.ActiveAccent.Y, StudioTheme.ActiveAccent.Z, 0.65f)
+                : new Vector4(p.Border.X, p.Border.Y, p.Border.Z, p.IsLight ? 0.32f : 0.45f);
+            fg     = hovered ? StudioTheme.UiTextPrimary : StudioTheme.UiTextSecondary;
         }
 
         if (enabled && held)
-            fill = new Vector4(fill.X * 0.82f, fill.Y * 0.82f, fill.Z * 0.82f, 1.0f);
+        {
+            float m = p.IsLight ? 0.92f : 0.82f;
+            fill = new Vector4(fill.X * m, fill.Y * m, fill.Z * m, 1.0f);
+        }
 
         var dl = ImGui.GetWindowDrawList();
         dl.AddRectFilled(origin, maxPos, ImGui.ColorConvertFloat4ToU32(fill), 4.5f);

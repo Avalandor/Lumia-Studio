@@ -1356,7 +1356,7 @@ public sealed class PresetComposerView
                 ImGui.ColorConvertFloat4ToU32(accent), 1.5f);
         }
 
-        Vector4 fg = active ? accent : (hov ? new Vector4(0.92f, 0.95f, 0.99f, 1f) : new Vector4(0.68f, 0.73f, 0.82f, 0.92f));
+        Vector4 fg = active ? accent : (hov ? StudioTheme.UiTextPrimary : StudioTheme.UiTextSecondary);
         Vector2 ts = ImGui.CalcTextSize(label);
         dl.AddText(origin + new Vector2((size.X - ts.X) * 0.5f, (size.Y - ts.Y) * 0.5f - (active ? 0.5f : 0f)),
             ImGui.ColorConvertFloat4ToU32(fg), label);
@@ -1379,8 +1379,8 @@ public sealed class PresetComposerView
         StudioTheme.DrawGlassCardBackground(dl, origin, maxPos, accent, 5f, active && enabled, hov && enabled, held && enabled);
 
         Vector4 fg = !enabled
-            ? new Vector4(0.45f, 0.49f, 0.58f, 0.55f)
-            : (active ? accent : (hov ? accent : new Vector4(0.80f, 0.85f, 0.94f, 0.95f)));
+            ? new Vector4(StudioTheme.UiTextMuted.X, StudioTheme.UiTextMuted.Y, StudioTheme.UiTextMuted.Z, 0.55f)
+            : (active ? accent : (hov ? accent : StudioTheme.UiTextSecondary));
         DrawVectorIcon(dl, icon, origin + size * 0.5f, MathF.Min(size.X, size.Y) * 0.28f, ImGui.ColorConvertFloat4ToU32(fg));
 
         if (hov && !string.IsNullOrEmpty(tooltip))
@@ -1407,8 +1407,8 @@ public sealed class PresetComposerView
         StudioTheme.DrawGlassCardBackground(dl, origin, maxPos, accent, 5.5f, active && enabled, hov && enabled, held && enabled);
 
         Vector4 fg = !enabled
-            ? new Vector4(0.48f, 0.52f, 0.60f, 0.55f)
-            : (active ? accent : (hov ? new Vector4(0.95f, 0.97f, 1f, 1f) : new Vector4(0.82f, 0.86f, 0.94f, 0.95f)));
+            ? new Vector4(StudioTheme.UiTextMuted.X, StudioTheme.UiTextMuted.Y, StudioTheme.UiTextMuted.Z, 0.55f)
+            : (active ? accent : (hov ? StudioTheme.UiTextPrimary : StudioTheme.UiTextSecondary));
         uint uFg = ImGui.ColorConvertFloat4ToU32(fg);
 
         Vector2 ts = ImGui.CalcTextSize(label);

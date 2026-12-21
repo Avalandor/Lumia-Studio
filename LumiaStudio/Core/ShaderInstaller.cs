@@ -191,9 +191,44 @@ public sealed class ShaderInstaller
             }
         }
 
-        // Priority: folder that already contains Lumia master presets -> Custom presets -> reshade-presets -> base path
+        // Priority: folder that already contains Lumia master presets -> recursive subfolder scan -> Custom presets -> reshade-presets -> base path
         string? existingDir = CandidatePresetDirs.FirstOrDefault(d =>
             Directory.Exists(d) && CorePresetFiles.Any(f => File.Exists(Path.Combine(d, f))));
+
+        if (string.IsNullOrEmpty(existingDir) && !string.IsNullOrWhiteSpace(reshadeBasePath) && Directory.Exists(reshadeBasePath))
+        {
+            string[] scanRoots =
+            [
+                Path.Combine(reshadeBasePath, "gshade-presets"),
+                Path.Combine(reshadeBasePath, "reshade-presets"),
+                Path.Combine(reshadeBasePath, "Presets"),
+            ];
+            var enumOpts = new EnumerationOptions
+            {
+                IgnoreInaccessible = true,
+                RecurseSubdirectories = true,
+                MatchCasing = MatchCasing.CaseInsensitive,
+            };
+            foreach (string root in scanRoots)
+            {
+                if (!Directory.Exists(root)) continue;
+                try
+                {
+                    string? found = Directory.EnumerateFiles(root, CorePresetFiles[0], enumOpts).FirstOrDefault();
+                    if (!string.IsNullOrEmpty(found))
+                    {
+                        string? foundDir = Path.GetDirectoryName(found);
+                        if (!string.IsNullOrWhiteSpace(foundDir) && !IsManagedGShadePath(foundDir))
+                        {
+                            AddCandidate(foundDir);
+                            existingDir = foundDir;
+                            break;
+                        }
+                    }
+                }
+                catch { }
+            }
+        }
 
         DetectedPresetDir = existingDir
                          ?? CandidatePresetDirs.FirstOrDefault(d => Directory.Exists(d) && d.Contains("gshade-presets", StringComparison.OrdinalIgnoreCase))

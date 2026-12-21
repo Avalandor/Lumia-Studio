@@ -1255,6 +1255,8 @@ namespace LumiaStudioLight
             int    steps       = GetShadowSteps();
             float  invSteps    = rcp(float(max(steps, 1)));
             float  softFactor  = clamp(Lgt.size * 0.20 * max(Lgt.shadowSoftness, 0.15), 0.03, 0.55);
+            float  castGrowth  = max(softFactor, 0.24);
+            float  maxCastThk  = max(baseThick * 2.6, 0.55);
             float  prevT       = 0.0;
 
             [loop]
@@ -1264,7 +1266,7 @@ namespace LumiaStudioLight
                     break;
 
                 float u = (float(i) + rayJitter) * invSteps;
-                float t = maxDist * lerp(u, u * u, 0.72);
+                float t = maxDist * lerp(u, u * u, 0.52);
                 float3 samplePos = rayOrigin + toLight * t;
 
                 if (samplePos.z <= 0.05)
@@ -1280,7 +1282,7 @@ namespace LumiaStudioLight
 
                 float nearMask   = smoothstep(0.0, 0.22, t);
                 float localBias  = max((lerp(0.0042, 0.0078, nearMask) + t * 0.012) * lerp(1.75, 1.0, smoothstep(0.0, 0.38, NdotL_ray)), mainPxBias);
-                float localThick = lerp(baseThick * 0.42, baseThick * (1.0 + t * softFactor), nearMask);
+                float localThick = lerp(baseThick * 0.42, min(baseThick * (1.0 + t * castGrowth), maxCastThk), nearMask);
 
                 if (deltaZ > localBias && deltaZ < localThick)
                 {
@@ -1302,7 +1304,7 @@ namespace LumiaStudioLight
                         float midDZ   = midPos.z - midZ;
                         float midNear = smoothstep(0.0, 0.22, tMid);
                         float midBias = max((lerp(0.0042, 0.0078, midNear) + tMid * 0.012) * lerp(1.75, 1.0, smoothstep(0.0, 0.38, NdotL_ray)), mainPxBias);
-                        float midThk  = lerp(baseThick * 0.42, baseThick * (1.0 + tMid * softFactor), midNear);
+                        float midThk  = lerp(baseThick * 0.42, min(baseThick * (1.0 + tMid * castGrowth), maxCastThk), midNear);
 
                         if (midDZ > midBias && midDZ < midThk)
                         {
@@ -1319,12 +1321,12 @@ namespace LumiaStudioLight
 
                     float bNear  = smoothstep(0.0, 0.22, bestT);
                     float bBias  = max((lerp(0.0042, 0.0078, bNear) + bestT * 0.012) * lerp(1.75, 1.0, smoothstep(0.0, 0.38, NdotL_ray)), mainPxBias);
-                    float bThick = lerp(baseThick * 0.42, baseThick * (1.0 + bestT * softFactor), bNear);
+                    float bThick = lerp(baseThick * 0.42, min(baseThick * (1.0 + bestT * castGrowth), maxCastThk), bNear);
 
                     float enterSpan = lerp(0.0035, 0.009, bNear);
                     float enterFade = smoothstep(bBias, bBias * 2.0 + enterSpan, bestDeltaZ);
-                    float exitFade  = 1.0 - smoothstep(bThick * 0.54, bThick, bestDeltaZ);
-                    float distFade  = 1.0 - smoothstep(maxDist * 0.65, maxDist, bestT);
+                    float exitFade  = 1.0 - smoothstep(bThick * 0.68, bThick, bestDeltaZ);
+                    float distFade  = 1.0 - smoothstep(maxDist * 0.78, maxDist, bestT);
                     float edgeFade  = ComputeScreenEdgeFade(bestUV);
                     occlusion = max(occlusion, enterFade * exitFade * distFade * edgeFade);
                     if (occlusion >= 0.99)
@@ -2955,6 +2957,10 @@ namespace LumiaStudioLight
                             cone *= 0.30 + 0.70 * smoothstep(0.12, 0.35, abs(length(gp) - 0.35));
                     }
                 }
+                else if (Lgt.type == 8)
+                {
+                    cone = SampleIesProfile(Lgt.gobo, dot(Ldir, spotFwd));
+                }
                 else if (Lgt.type == 0)
                 {
                     cone = smoothstep(-0.15, 0.75, dot(Ldir, spotFwd));
@@ -2962,10 +2968,11 @@ namespace LumiaStudioLight
 
                 if (cone > 1e-4)
                 {
-                    // Smooth near-field & physical 3D distance attenuation (zero near-bulb stipple!)
+                    // Smooth near-field & physical 3D distance attenuation (Spot/IES connect seamlessly into bright origin)
                     float rangeFade = saturate(1.0 - distL / R);
                     rangeFade *= rangeFade;
-                    float nearFade = smoothstep(0.0, nearRadius, distL);
+                    float baseNear = smoothstep(0.0, nearRadius, distL);
+                    float nearFade = (Lgt.type == 1 || Lgt.type == 8) ? lerp(0.38, 1.0, baseNear) : baseNear;
                     float att = (rangeFade * nearFade) / (0.90 + distL * distL * 0.22);
 
                     // Henyey-Greenstein forward scattering (g = 0.58) for backlit silver-lining glow
@@ -3006,6 +3013,26 @@ namespace LumiaStudioLight
                 }
 
                 tCur += stepLen;
+            }
+
+            // Analytic luminous origin hotspot & optical glare for Spot (1) and IES (8) lamps
+            if ((Lgt.type == 1 || Lgt.type == 8) && b > 0.12 && b < pixelDist + 0.08)
+            {
+                float3 closestP = rayDir * b;
+                float  perpDist = length(closestP - C);
+                float  coreR    = clamp(Lgt.size * 0.55, 0.10, 0.45);
+                float  d2       = perpDist * perpDist;
+                float  coreGlow = exp(-d2 / max(coreR * coreR * 0.36, 0.002));
+                float  haloGlow = exp(-d2 / max(coreR * coreR * 4.20, 0.02)) * 0.32;
+
+                float cosView = dot(-rayDir, spotFwd);
+                float viewIntoBeam = (Lgt.type == 1)
+                    ? smoothstep(cosOuter - 0.24, max(cosInner, cosOuter + 0.12), cosView)
+                    : SampleIesProfile(Lgt.gobo, cosView);
+                float dirBoost = 0.28 + 0.72 * viewIntoBeam;
+                float distFade = 1.0 / (1.0 + b * b * 0.015);
+                float originAmt = (coreGlow * 1.45 + haloGlow) * dirBoost * distFade * clamp(volFog, 0.0, 2.0) * min(Lgt.intensity, 4.0) * 0.42;
+                volTotal += lightCol * originAmt;
             }
 
             volTotal += accum * (volFog * Lgt.intensity * 0.18);

@@ -47,6 +47,8 @@ public sealed partial class Plugin
             LogDrawException(ex);
         }
 
+        StudioTheme.ApplyConfig(_config);
+
         _holdCompareOriginal = false;
         if (_windowOpen)
         {
@@ -446,7 +448,7 @@ public sealed partial class Plugin
                 string.Empty,
                 string.Empty,
                 lightAnyLive,
-                new Vector4(1.00f, 0.78f, 0.28f, 1f)))
+                StudioTheme.AccentLighting))
             {
                 _workspaceMode = 1;
             }
@@ -503,7 +505,7 @@ public sealed partial class Plugin
                 string.Empty,
                 string.Empty,
                 colorAnyLive,
-                new Vector4(0.28f, 0.92f, 0.62f, 1f)))
+                StudioTheme.AccentColor))
             {
                 _workspaceMode = 2;
             }
@@ -1100,8 +1102,8 @@ public sealed partial class Plugin
 
     private static void DrawHubPatchNotes()
     {
-        Vector4 verCol = new(1.00f, 0.80f, 0.30f, 1f);
-        Vector4 subCol = new(0.72f, 0.78f, 0.96f, 1f);
+        Vector4 verCol = StudioTheme.AdaptText(new(1.00f, 0.80f, 0.30f, 1f));
+        Vector4 subCol = StudioTheme.AccentHub;
 
         if (ImGui.BeginChild("HubPatchNotesChild", Vector2.Zero, true))
         {
@@ -1262,7 +1264,7 @@ public sealed partial class Plugin
                           _godRaysStatus == ShaderConnectionStatus.ReshadeEffectsOff;
         if (effectsOff)
         {
-            ImGui.TextColored(new Vector4(1.00f, 0.65f, 0.20f, 1f), "● ReShade / GShade Global Effects: OFF");
+            ImGui.TextColored(StudioTheme.StatusAmber, "● ReShade / GShade Global Effects: OFF");
             ImGui.SameLine();
             if (ImGui.SmallButton("Enable All"))
             {
@@ -1484,10 +1486,12 @@ public sealed partial class Plugin
         float halfW = (w - pad * 3f) * 0.5f;
 
         var dl = ImGui.GetWindowDrawList();
-        dl.AddRectFilled(p0, p0 + new Vector2(w, h), ImGui.ColorConvertFloat4ToU32(new Vector4(0.08f, 0.10f, 0.14f, 0.92f)), 7f);
-        dl.AddRect(p0, p0 + new Vector2(w, h), ImGui.ColorConvertFloat4ToU32(new Vector4(0.30f, 0.35f, 0.45f, 0.55f)), 7f, ImDrawFlags.None, 1f);
+        var pal = StudioTheme.ActivePalette;
+        dl.AddRectFilled(p0, p0 + new Vector2(w, h), ImGui.ColorConvertFloat4ToU32(StudioTheme.UiTrackBg), 7f);
+        dl.AddRect(p0, p0 + new Vector2(w, h), ImGui.ColorConvertFloat4ToU32(new Vector4(pal.Border.X, pal.Border.Y, pal.Border.Z, pal.IsLight ? 0.34f : 0.45f)), 7f, ImDrawFlags.None, 1f);
 
-        Vector4 accent = isComp ? new Vector4(0.95f, 0.72f, 0.28f, 1f) : new Vector4(0.24f, 0.82f, 0.78f, 1f);
+        Vector4 accent = isComp ? StudioTheme.AccentComposer : StudioTheme.AccentColor;
+        Vector4 hoverTint = pal.IsLight ? new Vector4(0f, 0f, 0f, 0.05f) : new Vector4(1f, 1f, 1f, 0.06f);
 
         // Left button: All-in-One
         Vector2 b1Min = p0 + new Vector2(pad, pad);
@@ -1500,17 +1504,17 @@ public sealed partial class Plugin
         bool hov1 = ImGui.IsItemHovered();
         if (!isComp)
         {
-            dl.AddRectFilled(b1Min, b1Min + b1Sz, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.24f)), 5f);
+            dl.AddRectFilled(b1Min, b1Min + b1Sz, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, pal.IsLight ? 0.16f : 0.24f)), 5f);
             dl.AddRect(b1Min, b1Min + b1Sz, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.80f)), 5f);
         }
         else if (hov1)
         {
-            dl.AddRectFilled(b1Min, b1Min + b1Sz, ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 1f, 1f, 0.06f)), 5f);
+            dl.AddRectFilled(b1Min, b1Min + b1Sz, ImGui.ColorConvertFloat4ToU32(hoverTint), 5f);
         }
         const string lbl1 = "All-in-One Studio";
         Vector2 ts1 = ImGui.CalcTextSize(lbl1);
         dl.AddText(b1Min + new Vector2((b1Sz.X - ts1.X) * 0.5f, (b1Sz.Y - ts1.Y) * 0.5f),
-            ImGui.ColorConvertFloat4ToU32(!isComp ? accent : new Vector4(0.72f, 0.76f, 0.84f, 0.90f)), lbl1);
+            ImGui.ColorConvertFloat4ToU32(!isComp ? accent : StudioTheme.UiTextSecondary), lbl1);
         if (hov1)
             ImGui.SetTooltip("Full Lumia Studio mode: Automatically activates LumiaStudio_Master.ini with Lighting, ColorStudio, Optics DoF & Framing.");
 
@@ -1525,17 +1529,17 @@ public sealed partial class Plugin
         bool hov2 = ImGui.IsItemHovered();
         if (isComp)
         {
-            dl.AddRectFilled(b2Min, b2Min + b2Sz, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.24f)), 5f);
+            dl.AddRectFilled(b2Min, b2Min + b2Sz, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, pal.IsLight ? 0.16f : 0.24f)), 5f);
             dl.AddRect(b2Min, b2Min + b2Sz, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.82f)), 5f);
         }
         else if (hov2)
         {
-            dl.AddRectFilled(b2Min, b2Min + b2Sz, ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 1f, 1f, 0.06f)), 5f);
+            dl.AddRectFilled(b2Min, b2Min + b2Sz, ImGui.ColorConvertFloat4ToU32(hoverTint), 5f);
         }
         const string lbl2 = "Companion (Mix & Match)";
         Vector2 ts2 = ImGui.CalcTextSize(lbl2);
         dl.AddText(b2Min + new Vector2((b2Sz.X - ts2.X) * 0.5f, (b2Sz.Y - ts2.Y) * 0.5f),
-            ImGui.ColorConvertFloat4ToU32(isComp ? accent : new Vector4(0.72f, 0.76f, 0.84f, 0.90f)), lbl2);
+            ImGui.ColorConvertFloat4ToU32(isComp ? accent : StudioTheme.UiTextSecondary), lbl2);
         if (hov2)
             ImGui.SetTooltip("Mix & Match mode: Unlocks Preset Composer, pauses Lumia ColorStudio (0% GPU) so external preset colors stay 100% intact, and restores your last external preset.");
 
@@ -1581,7 +1585,7 @@ public sealed partial class Plugin
         dl.PushClipRect(stripMin + new Vector2(26f, 2f), new Vector2(pm0.X - 6f, stripMax.Y - 2f), true);
         dl.AddText(new Vector2(stripMin.X + 28f, cy - tSz.Y * 0.5f), uAcc, titleTxt);
         dl.AddText(new Vector2(stripMin.X + 34f + tSz.X, cy - tSz.Y * 0.5f),
-            ImGui.ColorConvertFloat4ToU32(isComp ? new Vector4(0.68f, 0.73f, 0.82f, 0.92f) : new Vector4(0.48f, 0.52f, 0.60f, 0.72f)), subTxt);
+            ImGui.ColorConvertFloat4ToU32(isComp ? StudioTheme.UiTextSecondary : StudioTheme.UiTextMuted), subTxt);
         dl.PopClipRect();
 
         dl.AddRectFilled(pm0, pm1, ImGui.ColorConvertFloat4ToU32(new Vector4(compAcc.X, compAcc.Y, compAcc.Z, isComp && stripHov ? 0.28f : (isComp ? 0.16f : 0.08f))), 5f);
@@ -1625,6 +1629,27 @@ public sealed partial class Plugin
             {
                 string p = string.IsNullOrEmpty(sub) ? Path.Combine(basePath, masterFile) : Path.Combine(basePath, sub, masterFile);
                 if (File.Exists(p)) return p;
+            }
+
+            // Also search subfolders inside gshade-presets / reshade-presets / Presets (e.g. gshade-presets\Helesthetic\)
+            var enumOpts = new EnumerationOptions
+            {
+                IgnoreInaccessible = true,
+                RecurseSubdirectories = true,
+                MatchCasing = MatchCasing.CaseInsensitive,
+            };
+            string[] scanSubs = ["gshade-presets", "reshade-presets", "Presets"];
+            foreach (string sub in scanSubs)
+            {
+                string root = Path.Combine(basePath, sub);
+                if (!Directory.Exists(root)) continue;
+                try
+                {
+                    string? found = Directory.EnumerateFiles(root, masterFile, enumOpts).FirstOrDefault();
+                    if (!string.IsNullOrEmpty(found))
+                        return found;
+                }
+                catch { }
             }
         }
 
@@ -1758,8 +1783,14 @@ public sealed partial class Plugin
         const float bannerH = 30f;
 
         var dl = ImGui.GetWindowDrawList();
-        dl.AddRectFilled(p0, p0 + new Vector2(availW, bannerH), ImGui.ColorConvertFloat4ToU32(new Vector4(0.28f, 0.20f, 0.06f, 0.82f)), 6f);
-        dl.AddRect(p0, p0 + new Vector2(availW, bannerH), ImGui.ColorConvertFloat4ToU32(new Vector4(1.00f, 0.76f, 0.26f, 0.62f)), 6f, ImDrawFlags.None, 1f);
+        Vector4 bannerBg = StudioTheme.IsLightTheme
+            ? new Vector4(0.99f, 0.94f, 0.82f, 0.95f)
+            : new Vector4(0.28f, 0.20f, 0.06f, 0.82f);
+        Vector4 bannerBd = StudioTheme.IsLightTheme
+            ? new Vector4(0.80f, 0.54f, 0.08f, 0.70f)
+            : new Vector4(1.00f, 0.76f, 0.26f, 0.62f);
+        dl.AddRectFilled(p0, p0 + new Vector2(availW, bannerH), ImGui.ColorConvertFloat4ToU32(bannerBg), 6f);
+        dl.AddRect(p0, p0 + new Vector2(availW, bannerH), ImGui.ColorConvertFloat4ToU32(bannerBd), 6f, ImDrawFlags.None, 1f);
 
         float textY = p0.Y + (bannerH - ImGui.GetTextLineHeight()) * 0.5f;
         float btnY = p0.Y + (bannerH - ImGui.GetFrameHeight()) * 0.5f;
@@ -1769,7 +1800,7 @@ public sealed partial class Plugin
         float rightX = p0.X + availW - 6f;
 
         ImGui.SetCursorScreenPos(new Vector2(p0.X + 8f, textY));
-        ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1.00f, 0.84f, 0.42f, 1f));
+        ImGui.PushStyleColor(ImGuiCol.Text, StudioTheme.StatusAmber);
         ImGui.TextUnformatted($"! {msg}");
         ImGui.PopStyleColor();
 
