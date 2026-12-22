@@ -1107,6 +1107,27 @@ public sealed partial class Plugin
 
         if (ImGui.BeginChild("HubPatchNotesChild", Vector2.Zero, true))
         {
+            ImGui.TextColored(verCol, "v1.3.1 - Studio Color Themes, 12 World-Locked Gobos, Disco Mirror Ball & Composer Polish");
+            ImGui.Spacing();
+
+            ImGui.TextColored(subCol, "Studio Color Themes & Light Mode");
+            DrawWrappedBullet("6 Curated Studio Palettes + Custom Accents: Personalize Lumia Studio with Obsidian Glass, Sakura Dusk, Nordic Frost, Leica Carbon, Matcha Velvet, or Daylight Paper (warm light mode), and pick either per-workspace accents or one unified custom accent color.");
+            DrawWrappedBullet("Smarter Master Preset Detection: Subfolders inside gshade-presets, reshade-presets, and Presets are now scanned automatically so your Master Preset stays detected even when organized into nested folders.");
+
+            ImGui.Spacing();
+            ImGui.TextColored(subCol, "3D Gobos, Disco Mirror Ball, IES Volumetric Beams & Solid Shadows");
+            DrawWrappedBullet("12 World-Locked Procedural & RGB Gobos: Project Window Panes, Cathedral Arches, Dappled Foliage, Palm Fronds, Sunbursts, Jewel-Tone Stained Glass, and Disco Prisms onto surfaces and 3D volumetric fog shafts — locked to 3D world space so orbiting the camera never spins your pattern.");
+            DrawWrappedBullet("360° Disco Mirror Ball & Stacked DoF Auto-Freeze: Switch Sphere Lights to Disco Mirror Ball (360°) for a spinning faceted mirror orb synced 1:1 with projected disco spots and rays, which automatically pause while capturing Stacked Optical DoF so multi-frame shots stay tack-sharp.");
+            DrawWrappedBullet("10 Photometric IES Profiles, IES Volumetric Beams & Origin Glow: Added 4 new architectural IES curves, matched IES volumetric fog to exact polar shapes, added an opt-in Show Lamp Origin Glow toggle for Spot/IES bulbs, and upgraded cast shadows so torsos and legs stay solid on the floor.");
+
+            ImGui.Spacing();
+            ImGui.TextColored(subCol, "Preset Composer Reliability");
+            DrawWrappedBullet("1-Click MultiLUT & Dynamic Shader Controls: Toggling extra shader passes (like MultiLUT Pass 2/3) or changing bound LUT selectors now updates smoothly in a single click without snapping back or flickering, and duplicate technique names toggle at their exact stack position.");
+
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
+
             ImGui.TextColored(verCol, "v1.3.0 - Preset Composer, Companion Mode & Profile Picture Cropper");
             ImGui.Spacing();
 

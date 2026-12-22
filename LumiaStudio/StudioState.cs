@@ -932,7 +932,7 @@ public sealed class StudioState
                     ? ClampF(item.SpotAngle, -180f, 180f, 0f)
                     : ClampF(item.SpotAngle, 5f, 85f, 35f),
                 SpotSoftness = ClampF(item.SpotSoftness, 0.0f, 1.0f, 0.45f),
-                Gobo = Math.Clamp(item.Gobo, 0, 4),
+                Gobo = Math.Clamp(item.Gobo, 0, 15),
                 CastShadow = item.CastShadow,
                 ShadowStrength = ClampF(item.ShadowStrength, 0f, 1f, 0.95f),
                 ShadowSoftness = ClampF(item.ShadowSoftness, 0f, 2.0f, 1.0f),

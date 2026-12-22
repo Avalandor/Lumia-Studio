@@ -52,10 +52,25 @@ public sealed partial class LightingView
     private static readonly string[] LightTypes =
         ["Softbox (Area)", "Spotlight (Cone)", "Point Light", "Directional (Sun)", "Tube Light (LED Bar)", "Ring Light (Halo)", "Spline Light (3D Curve)", "Plane Light (Rect)", "IES Light (Photometric)", "Spiral Light (3D Helix)", "Sphere Light (Neon Orb)"];
     private static readonly string[] LightTypeBadges = ["SOFT", "SPOT", "PNT", "SUN", "TUBE", "RING", "SPLN", "PLN", "IES", "SPIR", "ORB"];
-    private static readonly string[] GoboTypes = ["None", "Window Blinds", "Vertical Slats", "Studio Ring"];
+    private static readonly string[] GoboTypes =
+    [
+        "None",
+        "Window Blinds",
+        "Vertical Slats",
+        "Studio Ring",
+        "Window Pane (Cross)",
+        "Cathedral Arch",
+        "Dappled Foliage",
+        "Palm Fronds",
+        "Diamond Lattice",
+        "Perforated Dots",
+        "Radial Sunburst",
+        "Stained Glass (Color)",
+        "Disco Ball (Prism)",
+    ];
     private static readonly string[] SplineShapeTypes = ["Smooth Arch (Bezier)", "S-Curve Wave", "Closed Halo Loop"];
     private static readonly string[] SpiralStyleTypes = ["Single Helix", "Double Helix (DNA)", "Tapered Vortex", "Spindle Coil", "Flat Spiral (Portal)"];
-    private static readonly string[] SphereStyleTypes = ["Solid Neon", "Hollow Rim (Plasma)", "Soft Frosted (Moon)"];
+    private static readonly string[] SphereStyleTypes = ["Solid Neon", "Hollow Rim (Plasma)", "Soft Frosted (Moon)", "Disco Mirror Ball (360°)"];
     private static readonly string[] SpawnAnchorModes =
         ["Camera Focus (Brio/Ktisis)", "Selected Target (GPose)", "Local Player"];
     private static readonly string[] LightDebugViews =

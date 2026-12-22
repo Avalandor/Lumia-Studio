@@ -24,7 +24,7 @@ public sealed class IesProfileEntry
 }
 
 /// <summary>
-/// Parses real IESNA LM-63 (.ies) photometric files, provides 6 built-in studio IES profiles,
+/// Parses real IESNA LM-63 (.ies) photometric files, provides 10 built-in studio IES profiles,
 /// dynamically allocates up to 4 simultaneous live IES slots for active lights, and publishes
 /// them via Local\LumiaIesIPC_v1 to LumiaStudioBridge v1.1.0.
 /// </summary>
@@ -197,7 +197,7 @@ public sealed class IesProfileManager : IDisposable
     }
 
     // ========================================================================
-    //  6 BUILT-IN PHOTOMETRIC STUDIO IES PROFILES
+    //  10 BUILT-IN PHOTOMETRIC STUDIO IES PROFILES
     // ========================================================================
     private void AddBuiltInProfiles()
     {
@@ -248,6 +248,42 @@ public sealed class IesProfileManager : IDisposable
             float peak = MathF.Exp(-MathF.Pow((deg - 26f) / 10f, 2f)) * 1.00f;
             float rim  = MathF.Exp(-MathF.Pow((deg - 52f) / 8f, 2f)) * 0.55f;
             return dip + peak + rim;
+        }));
+
+        // 7. Cathedral Shaft (ultra-tight 6.5-deg gothic shaft + subtle atmospheric skirt)
+        Profiles.Add(BuildAnalytic("builtin:cathedral", "Built-in: Cathedral Shaft", deg =>
+        {
+            float shaft = MathF.Exp(-MathF.Pow(deg / 6.5f, 3.8f)) * 1.00f;
+            float skirt = MathF.Exp(-MathF.Pow(deg / 24f, 2.0f)) * 0.14f;
+            return shaft + skirt;
+        }));
+
+        // 8. Up-Down Sconce (bidirectional architectural wall sconce: crisp 0-deg + 180-deg cones, dark waist at 90-deg)
+        Profiles.Add(BuildAnalytic("builtin:sconce", "Built-in: Up-Down Sconce", deg =>
+        {
+            float downCone = MathF.Exp(-MathF.Pow(deg / 24f, 2.6f)) * 1.00f;
+            float upCone   = MathF.Exp(-MathF.Pow((180f - deg) / 26f, 2.6f)) * 0.88f;
+            return downCone + upCone;
+        }));
+
+        // 9. Halo Eclipse Ring (hollow dark core + razor-bright luminous ring at 22 deg)
+        Profiles.Add(BuildAnalytic("builtin:eclipse", "Built-in: Halo Eclipse Ring", deg =>
+        {
+            float core = MathF.Exp(-MathF.Pow(deg / 8f, 2.0f)) * 0.06f;
+            float ring = MathF.Exp(-MathF.Pow((deg - 22f) / 5.2f, 2.2f)) * 1.00f;
+            float glow = MathF.Exp(-MathF.Pow((deg - 34f) / 10f, 2.0f)) * 0.18f;
+            return core + ring + glow;
+        }));
+
+        // 10. Triple-Tier Chandelier (cascading 3-lobe crystal dispersion + warm ambient wrap)
+        Profiles.Add(BuildAnalytic("builtin:chandelier", "Built-in: Triple-Tier Chandelier", deg =>
+        {
+            float c0   = MathF.Exp(-MathF.Pow(deg / 11f, 2.4f)) * 0.90f;
+            float l1   = MathF.Exp(-MathF.Pow((deg - 22f) / 6.5f, 2.0f)) * 0.82f;
+            float l2   = MathF.Exp(-MathF.Pow((deg - 42f) / 7.5f, 2.0f)) * 0.66f;
+            float l3   = MathF.Exp(-MathF.Pow((deg - 66f) / 9.0f, 2.0f)) * 0.48f;
+            float wrap = MathF.Exp(-MathF.Pow(deg / 115f, 2.4f)) * 0.16f;
+            return c0 + l1 + l2 + l3 + wrap;
         }));
     }
 

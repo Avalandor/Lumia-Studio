@@ -88,6 +88,8 @@ struct HCompOrderSnap
 static std::vector<HCompOrderSnap> g_compUndoStack;
 static std::vector<HCompOrderSnap> g_compRedoStack;
 
+static void CancelPendingUiBindBackup();
+
 static void ClearComposerOrderHistory()
 {
     g_compUndoStack.clear();
@@ -386,6 +388,7 @@ static void UpdateComposerOnPresent(effect_runtime *runtime, uint32_t presentTic
             if (IsSafePresetIniPath(cmd.textArg))
             {
                 ClearComposerOrderHistory();
+                CancelPendingUiBindBackup();
                 runtime->set_current_preset_path(cmd.textArg);
             }
             else
@@ -398,25 +401,27 @@ static void UpdateComposerOnPresent(effect_runtime *runtime, uint32_t presentTic
 
         case HCOMP_CMD_SET_TECH:
         {
-            effect_technique target = { 0 };
+            effect_technique exactTarget    = { 0 };
+            effect_technique fallbackTarget = { 0 };
             int32_t idx = 0;
             runtime->enumerate_techniques(nullptr, [&](effect_runtime *rt, effect_technique tech) {
-                if (target.handle != 0) return;
-                if (cmd.textArg[0] != '\0')
+                char nm[64] = {};
+                size_t nl = sizeof(nm);
+                rt->get_technique_name(tech, nm, &nl);
+                nm[sizeof(nm) - 1] = '\0';
+
+                const bool nameMatches = (cmd.textArg[0] == '\0') || (std::strcmp(nm, cmd.textArg) == 0);
+                if (idx == cmd.arg0 && nameMatches)
                 {
-                    char nm[64] = {};
-                    size_t nl = sizeof(nm);
-                    rt->get_technique_name(tech, nm, &nl);
-                    nm[sizeof(nm) - 1] = '\0';
-                    if (std::strcmp(nm, cmd.textArg) == 0)
-                        target = tech;
+                    exactTarget = tech;
                 }
-                else if (idx == cmd.arg0)
+                else if (fallbackTarget.handle == 0 && cmd.textArg[0] != '\0' && std::strcmp(nm, cmd.textArg) == 0)
                 {
-                    target = tech;
+                    fallbackTarget = tech;
                 }
                 ++idx;
             });
+            effect_technique target = (exactTarget.handle != 0) ? exactTarget : fallbackTarget;
             if (target.handle != 0)
                 runtime->set_technique_state(target, cmd.arg1 != 0);
             else
@@ -519,6 +524,7 @@ static void UpdateComposerOnPresent(effect_runtime *runtime, uint32_t presentTic
         case HCOMP_CMD_RELOAD_ALL:
         {
             ClearComposerOrderHistory();
+            CancelPendingUiBindBackup();
             char curVal[16] = {};
             size_t curSize = sizeof(curVal);
             const bool hasVal = runtime->get_preprocessor_definition("LUMIA_RELOAD", curVal, &curSize);

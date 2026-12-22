@@ -47,7 +47,7 @@ static void OnBridgeReloadedEffects(effect_runtime *runtime)
 {
     OnReloadedEffects(runtime);
     OnComposerReloadedEffects();
-    OnComposerParamReloadedEffects();
+    OnComposerParamReloadedEffects(runtime);
     MarkGBufferBindingsDirtyForReload();
     MarkHdrBindingsDirtyForReload();
     MarkStageTextureBindingsDirtyForReload();
@@ -89,6 +89,7 @@ static void OnBeginEffects(effect_runtime *runtime, command_list *, resource_vie
     static uint32_t frameTick = 0;
     ++frameTick;
 
+    SyncPendingUiBindOnBeginEffects(runtime);
     SyncGBufferBindingsOnBeginEffects(runtime);
     SyncHdrBindingsOnBeginEffects(runtime);
 

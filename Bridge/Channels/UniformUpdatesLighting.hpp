@@ -85,11 +85,27 @@ static void UpdateStudioChannel(effect_runtime *runtime, uint32_t frameTick)
         SafeFloat(snap.skinSSSColor[0], 0.0f, 1.0f, 0.95f),
         SafeFloat(snap.skinSSSColor[1], 0.0f, 1.0f, 0.32f),
         SafeFloat(snap.skinSSSColor[2], 0.0f, 1.0f, 0.16f));
+    // Auto-freeze animated studio light patterns (e.g. Disco Ball) while Stacked Optical DoF is stacking or holding
+    static ULONGLONG g_lastStudioAnimTickMs = 0;
+    static float     g_studioAnimTimeSec    = 1.0f;
+    const ULONGLONG  nowTickMs = GetTickCount64();
+    const bool opticsStackFrozen = g_hasLastOpticsSnap && g_lastOpticsSnap.active == 1u
+        && (static_cast<uint32_t>(g_lastOpticsSnap.bokehInt[3]) & 3u) != 0u;
+    if (g_lastStudioAnimTickMs != 0 && !opticsStackFrozen)
+    {
+        const float dtSec = static_cast<float>(nowTickMs - g_lastStudioAnimTickMs) * 0.001f;
+        if (dtSec > 0.0f && dtSec < 0.25f)
+            g_studioAnimTimeSec += dtSec;
+        if (g_studioAnimTimeSec > 100000.0f)
+            g_studioAnimTimeSec -= 100000.0f;
+    }
+    g_lastStudioAnimTickMs = nowTickMs;
+
     SetFloat4(runtime, g_u.mat2,
         SafeFloat(snap.highlightRolloff, 0.0f, 2.0f, 0.65f),
         SafeFloat(snap.normalSmoothRadius, 0.0f, 5.0f, 1.40f),
         SafeFloat(snap.normalEdgePreserve, 0.1f, 16.0f, 2.00f),
-        0.0f);
+        g_studioAnimTimeSec);
     SetInt4  (runtime, g_u.shadInt,
         SafeInt(snap.enableProgressiveShadows, 0, 1),
         SafeInt(snap.maxAccumFrames, 1, 64),
@@ -137,7 +153,7 @@ static void UpdateStudioChannel(effect_runtime *runtime, uint32_t frameTick)
         const int32_t flags[4]   = {
             SafeInt(L.enabled, 0, 1),
             SafeInt(L.type, 0, 10),
-            SafeInt(L.gobo, 0, 8),
+            SafeInt(L.gobo, 0, 15),
             SafeInt(L.castShadow, -1, 7)
         };
 

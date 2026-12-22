@@ -1,6 +1,6 @@
 // ============================================================================
 //  Lumia_StudioLight.fx  (v1.9.0)
-//  @version 1.2.0
+//  @version 1.2.1
 //  Pure Plugin-Driven 8-Light Studio Lighting, Contact-Hardening Shadows,
 //  and V-Ray Style Tube / Ring / 3D Curved Spline Lights + Visible 3D Neon
 //  for FFXIV GPose — 100% Controlled by LumiaStudio Dalamud Plugin
@@ -64,7 +64,7 @@ uniform int    HSB_LightCount       < hidden = true; > = 0;
 // Packed Material, Shadow Engine & Debug uniforms
 uniform float4 HSB_Mat0    < hidden = true; > = float4(0.45, 0.48, 0.22, 0.80);  // Specular, Roughness, WrapDiffuse, BacklightOcc
 uniform float4 HSB_Mat1    < hidden = true; > = float4(0.28, 0.95, 0.32, 0.16);  // SkinSSSStrength, SkinSSSColor.rgb
-uniform float4 HSB_Mat2    < hidden = true; > = float4(0.65, 1.40, 2.00, 0.00);  // HighlightRolloff, NormalSmoothRadius, NormalEdgePreserve, 0
+uniform float4 HSB_Mat2    < hidden = true; > = float4(0.65, 1.40, 2.00, 0.00);  // HighlightRolloff, NormalSmoothRadius, NormalEdgePreserve, AnimTimeSec (frozen during Stacked DoF)
 uniform int4   HSB_ShadInt < hidden = true; > = int4(1, 32, 18, 0);              // EnableProg, MaxAccumFrames, ShadowSteps, DebugView
 uniform float4 HSB_Shad0   < hidden = true; > = float4(1.00, 1.60, 0.16, 0.022); // PenumbraScale, MaxDist, Thickness, Bias
 uniform float4 HSB_Shad1   < hidden = true; > = float4(0.92, 1.50, 0.985, 0.50); // ShadowStrength, BlurRadius, SkyCutoff, SplitPos
@@ -77,6 +77,7 @@ uniform float4 HSB_Params[HSL_MAX_LIGHTS]  < hidden = true; >; // x = range, y =
 uniform float4 HSB_ShadCfg[HSL_MAX_LIGHTS] < hidden = true; >; // x = shadowStrength, y = shadowSoftness, z = wrapSoftness
 uniform int4   HSB_Flags[HSL_MAX_LIGHTS]   < hidden = true; >; // x = enabled, y = type, z = gobo/slot, w = castShadow
 uniform float4 HSB_IesLUT[32]              < hidden = true; >; // 4 IES slots x 8 float4 (32 polar samples each, 0..180 deg)
+uniform float  HSB_Timer                   < source = "timer"; >;
 uniform int    HSB_HasGBuffer              < hidden = true; > = 0;                             // Engine v2.0 Phase 3: 1 = HS_GBUF_RT0..2 bound
 uniform float4 HSB_CamRight                < hidden = true; > = float4(1.0, 0.0, 0.0, 0.0);    // World->View Camera Right.xyz, w = valid
 uniform float4 HSB_CamUp                   < hidden = true; > = float4(0.0, 1.0, 0.0, 0.0);    // World->View Camera Up.xyz
@@ -148,6 +149,7 @@ namespace LumiaStudioLight
     float  GetHighlightRolloff()   { return HSB_Mat2.x; }
     float  GetNormalSmoothRadius() { return HSB_Mat2.y; }
     float  GetNormalEdgePreserve() { return HSB_Mat2.z; }
+    float  GetStudioAnimTime()     { return (HSB_Mat2.w > 0.001) ? HSB_Mat2.w : (HSB_Timer * 0.001); }
 
     bool   GetEnableProgShadows()  { return (HSB_ShadInt.x != 0); }
     int    GetMaxAccumFrames()     { return clamp(HSB_ShadInt.y, 1, 64); }
@@ -1343,30 +1345,212 @@ namespace LumiaStudioLight
     // ========================================================================
     //  STUDIO LIGHT EVALUATION (Softbox / Spotlight / Point / Directional + SSS)
     // ========================================================================
-    float EvaluateGobo(float3 lightToPixel, float3 spotDir, int goboType, float coneCos)
+    float3 ViewDirToWorld(float3 vd)
+    {
+        if (HSB_CamRight.w > 0.5)
+            return normalize(HSB_CamRight.xyz * vd.x + HSB_CamUp.xyz * vd.y + HSB_CamFwd.xyz * vd.z + 1e-6);
+        return normalize(vd + 1e-6);
+    }
+
+    // 360-degree World-Space Rotating Disco Mirror Ball projection (used on Sphere Light Style 3)
+    float3 EvaluateDiscoSphere360(float3 viewDirFromLight)
+    {
+        float  animT = GetStudioAnimTime();
+        float3 wDir  = ViewDirToWorld(viewDirFromLight);
+        float  theta = asin(clamp(wDir.y, -0.999, 0.999)); // -PI/2 .. +PI/2
+        float  phi   = atan2(wDir.z, wDir.x) + animT * 0.32; // Smooth World-Space Y spin (auto-freezes during Stacked DoF!)
+
+        float rows = 14.0;
+        float rowF = (theta / HSL_PI + 0.5) * rows;
+        float rowI = floor(rowF);
+        float rowC = (rowI + 0.5) / rows - 0.5;
+        float cols = max(floor(28.0 * cos(rowC * HSL_PI)), 6.0);
+        float colF = frac(phi / (2.0 * HSL_PI)) * cols;
+        float colI = floor(colF);
+
+        float2 cell = float2(colI, rowI);
+        float2 f    = float2(frac(colF), frac(rowF)) - 0.5;
+
+        float h1 = frac(sin(dot(cell, float2(127.1, 311.7))) * 43758.5453);
+        float h2 = frac(sin(dot(cell, float2(269.5, 183.3))) * 43758.5453);
+
+        // Crisp square mirror-tile reflections scattered cleanly across all 360 degrees
+        float2 jitter = (float2(h1, h2) - 0.5) * 0.24;
+        float2 dTile  = abs(f - jitter);
+        float  sq     = max(dTile.x, dTile.y);
+        float  tile   = (1.0 - smoothstep(0.16, 0.26, sq)) * step(0.24, h1);
+
+        float shimmer = 0.75 + 0.25 * sin(animT * 2.4 + h2 * 18.85);
+        float hue     = frac(h2 + animT * 0.04);
+        float3 prism  = saturate(abs(frac(hue + float3(0.0, 0.6667, 0.3333)) * 6.0 - 3.0) - 1.0);
+        float3 spotCol = lerp(float3(1.0, 0.98, 0.96), prism * 1.40, 0.72);
+        return spotCol * (tile * shimmer * 1.65);
+    }
+
+    float3 EvaluateGobo(float3 lightToPixel, float3 spotDir, int goboType, float coneCos)
     {
         if (goboType == 0)
-            return 1.0;
+            return float3(1.0, 1.0, 1.0);
 
-        float3 upRef = (abs(spotDir.y) > 0.95) ? float3(1.0, 0.0, 0.0) : float3(0.0, 1.0, 0.0);
-        float3 right = normalize(cross(upRef, spotDir));
-        float3 up    = cross(spotDir, right);
+        // Lock Gobo projection basis to 3D World Space so orbiting/tilting the camera NEVER spins the Gobo!
+        float3 wSpot  = ViewDirToWorld(spotDir);
+        float3 wRay   = ViewDirToWorld(lightToPixel);
+        float3 upRef  = (abs(wSpot.y) > 0.98) ? float3(0.0, 0.0, 1.0) : float3(0.0, 1.0, 0.0);
+        float3 right  = normalize(cross(upRef, wSpot));
+        float3 up     = cross(wSpot, right);
 
-        float projZ = max(dot(lightToPixel, spotDir), 1e-4);
-        float2 p = float2(dot(lightToPixel, right), dot(lightToPixel, up)) / projZ;
+        float projZ = max(dot(wRay, wSpot), 1e-4);
+        float2 p = float2(dot(wRay, right), dot(wRay, up)) / projZ;
+        float maxR = sqrt(max(1.0 - coneCos * coneCos, 1e-4)) / max(coneCos, 1e-4);
+        float2 pn = p / max(maxR, 1e-4); // Normalized [-1..1] across spotlight cone
 
-        if (goboType == 1)
-            return smoothstep(-0.2, 0.25, sin(p.y * 28.0));
-        if (goboType == 2)
-            return smoothstep(-0.2, 0.25, sin(p.x * 28.0));
-        if (goboType == 3)
+        if (goboType == 1) // Window Blinds
+            return smoothstep(-0.2, 0.25, sin(p.y * 28.0)).xxx;
+        if (goboType == 2) // Vertical Slats
+            return smoothstep(-0.2, 0.25, sin(p.x * 28.0)).xxx;
+        if (goboType == 3) // Studio Ring
         {
-            float r = length(p);
-            float maxR = sqrt(max(1.0 - coneCos * coneCos, 1e-4)) / max(coneCos, 1e-4);
-            float rn = r / max(maxR, 1e-4);
-            return smoothstep(0.25, 0.45, rn) * (1.0 - smoothstep(0.75, 0.98, rn));
+            float rn = length(pn);
+            return (smoothstep(0.25, 0.45, rn) * (1.0 - smoothstep(0.75, 0.98, rn))).xxx;
         }
-        return 1.0;
+        if (goboType == 4) // Window Pane (Cross)
+        {
+            float frameX = 1.0 - smoothstep(0.70, 0.78, abs(pn.x));
+            float frameY = 1.0 - smoothstep(0.70, 0.78, abs(pn.y));
+            float barX   = smoothstep(0.055, 0.095, abs(pn.x));
+            float barY   = smoothstep(0.055, 0.095, abs(pn.y));
+            return (frameX * frameY * barX * barY).xxx;
+        }
+        if (goboType == 5) // Cathedral Arch
+        {
+            float ax = abs(pn.x);
+            float archTop = 0.86 - 0.88 * pow(saturate(ax / 0.72), 1.65);
+            float inArch = (1.0 - smoothstep(0.66, 0.73, ax))
+                         * smoothstep(-0.80, -0.72, pn.y)
+                         * (1.0 - smoothstep(archTop - 0.06, archTop + 0.02, pn.y));
+            float mullionV = smoothstep(0.032, 0.062, abs(ax - 0.23));
+            float transomH = smoothstep(0.032, 0.062, abs(pn.y + 0.14));
+            float roseRing = smoothstep(0.030, 0.058, abs(length(pn - float2(0.0, 0.26)) - 0.19));
+            return (inArch * mullionV * transomH * roseRing).xxx;
+        }
+        if (goboType == 6) // Dappled Foliage (Komorebi tree canopy)
+        {
+            float2 q1 = pn * 5.2;
+            float2 q2 = float2(pn.x * 0.435 - pn.y * 0.900, pn.x * 0.900 + pn.y * 0.435) * 7.8;
+            float2 q3 = float2(pn.x * -0.675 - pn.y * 0.738, pn.x * 0.738 - pn.y * 0.675) * 11.4;
+            float n1 = sin(q1.x) * cos(q1.y);
+            float n2 = sin(q2.x + 1.3) * cos(q2.y - 0.7);
+            float n3 = sin(q3.x - 2.1) * cos(q3.y + 1.8);
+            float canopy = n1 * 0.50 + n2 * 0.34 + n3 * 0.16;
+            return smoothstep(-0.18, 0.32, canopy).xxx;
+        }
+        if (goboType == 7) // Palm Fronds
+        {
+            float u = (pn.x * 0.766 + pn.y * 0.643);
+            float v = (-pn.x * 0.643 + pn.y * 0.766);
+            float curve = v - 0.28 * u * u;
+            float stem  = smoothstep(0.035, 0.075, abs(curve));
+            float blade = smoothstep(-0.22, 0.26, sin((u * 13.5 - abs(curve) * 6.5) * 1.4));
+            float frondMask = smoothstep(0.62, 0.22, abs(curve));
+            return lerp(1.0, stem * (0.18 + 0.82 * blade), frondMask).xxx;
+        }
+        if (goboType == 8) // Diamond Lattice
+        {
+            float d1 = abs(sin((pn.x + pn.y) * 9.5));
+            float d2 = abs(sin((pn.x - pn.y) * 9.5));
+            return smoothstep(0.18, 0.34, min(d1, d2)).xxx;
+        }
+        if (goboType == 9) // Perforated Dots
+        {
+            float2 cell = frac(pn * 3.1 + 0.5) - 0.5;
+            float d = length(cell);
+            return (1.0 - smoothstep(0.24, 0.33, d)).xxx;
+        }
+        if (goboType == 10) // Radial Sunburst
+        {
+            float ang = atan2(pn.y, pn.x);
+            float rays = smoothstep(-0.18, 0.24, sin(ang * 10.0));
+            float hub = 1.0 - smoothstep(0.12, 0.24, length(pn));
+            return max(rays, hub).xxx;
+        }
+        if (goboType == 11) // Stained Glass (Cathedral Jewel-Tone RGB Kaca Patri)
+        {
+            float ax = abs(pn.x);
+            float archTop = 0.88 - 0.86 * pow(saturate(ax / 0.76), 1.65);
+            float inArch = (1.0 - smoothstep(0.70, 0.77, ax))
+                         * smoothstep(-0.82, -0.74, pn.y)
+                         * (1.0 - smoothstep(archTop - 0.05, archTop + 0.02, pn.y));
+            if (inArch <= 0.001)
+                return float3(0.0, 0.0, 0.0);
+
+            // Lead frame cames: vertical lancet mullions, transom, & diamond glass quarrels
+            float mulV = smoothstep(0.024, 0.048, abs(ax - 0.25));
+            float traH = smoothstep(0.024, 0.048, abs(pn.y + 0.08));
+            float q1   = abs(sin((pn.x + pn.y) * 14.0));
+            float q2   = abs(sin((pn.x - pn.y) * 14.0));
+            float leadGrid = lerp(0.28, 1.0, smoothstep(0.06, 0.16, min(q1, q2)));
+
+            // Upper Rose Medallion (centered at 0, 0.28)
+            float2 rp = pn - float2(0.0, 0.28);
+            float  rr = length(rp);
+            float  ra = atan2(rp.y, rp.x);
+            float  roseMask = 1.0 - smoothstep(0.22, 0.25, rr);
+            float  roseRim  = smoothstep(0.022, 0.042, abs(rr - 0.24)) * smoothstep(0.018, 0.036, abs(rr - 0.09));
+            float  roseSpoke = smoothstep(0.06, 0.16, abs(sin(ra * 4.0)));
+
+            // Jewel-tone glass palette (Sapphire, Ruby, Gold, Emerald, Amethyst)
+            float3 colRuby     = float3(1.15, 0.14, 0.22);
+            float3 colSapphire = float3(0.14, 0.42, 1.20);
+            float3 colGold     = float3(1.20, 0.82, 0.16);
+            float3 colEmerald  = float3(0.16, 0.96, 0.48);
+            float3 colAmethyst = float3(0.84, 0.24, 1.15);
+
+            // Lower lancet panels by column + quarrel parity
+            float alt = step(0.0, sin((pn.x + pn.y) * 7.0) * sin((pn.x - pn.y) * 7.0));
+            float3 panelCol = (ax < 0.25)
+                ? lerp(colRuby, colGold, alt * 0.72)
+                : ((pn.x < 0.0) ? lerp(colSapphire, colAmethyst, alt * 0.65) : lerp(colEmerald, colSapphire, alt * 0.55));
+            if (pn.y < -0.08)
+                panelCol = lerp(panelCol, colGold, 0.22 * alt);
+
+            // Rose medallion petals + golden center
+            float petalIdx = frac((ra / 6.2831853) * 4.0 + 0.5);
+            float3 roseCol = (rr < 0.09)
+                ? colGold
+                : ((petalIdx < 0.5) ? colRuby : colSapphire);
+
+            float3 glassCol = lerp(panelCol * mulV * traH * leadGrid, roseCol * roseSpoke, roseMask);
+            return glassCol * (inArch * roseRim);
+        }
+        if (goboType == 12) // Disco Ball (Rotating Prismatic Mirror-Ball Facets)
+        {
+            float animT = GetStudioAnimTime();
+            float ang = animT * 0.26;
+            float ca = cos(ang);
+            float sa = sin(ang);
+            float2 rp = float2(pn.x * ca - pn.y * sa, pn.x * sa + pn.y * ca);
+
+            float2 grid = rp * 6.8;
+            float2 cell = floor(grid);
+            float2 f    = frac(grid) - 0.5;
+
+            float h1 = frac(sin(dot(cell, float2(127.1, 311.7))) * 43758.5453);
+            float h2 = frac(sin(dot(cell, float2(269.5, 183.3))) * 43758.5453);
+
+            // Crisp tilted mirror-tile reflection dot
+            float2 jitter = (float2(h1, h2) - 0.5) * 0.28;
+            float2 dTile  = abs(f - jitter);
+            float  sq     = max(dTile.x, dTile.y);
+            float  tile   = (1.0 - smoothstep(0.14, 0.25, sq)) * step(0.28, h1);
+
+            // Subtle disco sparkle shimmer + vibrant prismatic hue per facet
+            float shimmer = 0.72 + 0.28 * sin(animT * 2.2 + h2 * 18.85);
+            float hue = frac(h2 + animT * 0.04);
+            float3 prism = saturate(abs(frac(hue + float3(0.0, 0.6667, 0.3333)) * 6.0 - 3.0) - 1.0);
+            float3 facetCol = lerp(float3(1.0, 0.98, 0.95), prism * 1.35, 0.78);
+            return facetCol * (tile * shimmer * 1.45);
+        }
+        return float3(1.0, 1.0, 1.0);
     }
 
     // Height-Correlated Smith GGX Visibility Function (Heitz 2014 / Frostbite / UE4 PBR)
@@ -1669,6 +1853,13 @@ namespace LumiaStudioLight
             specL = normalize(toSphere + centerToRay * tSoft + 1e-5);
             customSpec   = true;
             customRadius = clamp(sphereR, 0.04, 0.65);
+
+            // Style 3: 360-degree World-Space Rotating Disco Mirror Ball projection!
+            if (Lgt.gobo == 3)
+            {
+                float3 discoRgb = EvaluateDiscoSphere360(-L);
+                lightColor *= (float3(0.06, 0.06, 0.08) + discoRgb);
+            }
         }
         else
         {
@@ -1703,8 +1894,10 @@ namespace LumiaStudioLight
             float outerCos = cos(radians(Lgt.spotAngle));
             float innerCos = cos(radians(Lgt.spotAngle * (1.0 - Lgt.spotSoftness * 0.85)));
             float cone = smoothstep(outerCos, max(innerCos, outerCos + 1e-4), cosTheta);
-            float gobo = EvaluateGobo(lightToPixel, spotDir, Lgt.gobo, outerCos);
-            attenuation *= cone * gobo;
+            float3 goboRgb = EvaluateGobo(lightToPixel, spotDir, Lgt.gobo, outerCos);
+            lightColor *= goboRgb;
+            float goboPeak = max(goboRgb.r, max(goboRgb.g, goboRgb.b));
+            attenuation *= cone * step(1e-4, goboPeak);
         }
 
         if (attenuation <= 1e-4)
@@ -2801,6 +2994,35 @@ namespace LumiaStudioLight
                             coreOut = frostCol * (orbMask * 1.28 * occCore);
                             haloOut = neonCol * ((haloNear * 0.72 + haloFar * 0.90) * occHalo);
                         }
+                        else if (Lgt.gobo == 3)
+                        {
+                            // Style 3: Faceted Spinning 3D Disco Mirror Ball (1:1 synced with EvaluateDiscoSphere360!)
+                            float  animT  = GetStudioAnimTime();
+                            float  tFront = max(dot(Lgt.viewPos, rayDir) - sqrt(max(tubeR * tubeR - bestDist2, 0.0)), 0.08);
+                            float3 surfN  = normalize(rayDir * tFront - Lgt.viewPos);
+                            float3 wN     = ViewDirToWorld(surfN);
+                            float  th     = asin(clamp(wN.y, -0.999, 0.999));
+                            float  ph     = atan2(wN.z, wN.x) + animT * 0.32;
+                            float  rows   = 14.0;
+                            float  rF     = (th / HSL_PI + 0.5) * rows;
+                            float  rI     = floor(rF);
+                            float  cols   = max(floor(28.0 * cos(((rI + 0.5) / rows - 0.5) * HSL_PI)), 6.0);
+                            float  cF     = frac(ph / (2.0 * HSL_PI)) * cols;
+                            float2 cell   = float2(floor(cF), rI);
+                            float2 ff     = abs(float2(frac(cF), frac(rF)) - 0.5);
+                            float  grout  = 1.0 - smoothstep(0.41, 0.47, max(ff.x, ff.y));
+                            float  h1     = frac(sin(dot(cell, float2(127.1, 311.7))) * 43758.5453);
+                            float  h2     = frac(sin(dot(cell, float2(269.5, 183.3))) * 43758.5453);
+                            float  litFac = step(0.24, h1);
+                            float  shim   = 0.75 + 0.25 * sin(animT * 2.4 + h2 * 18.85);
+                            float  hue    = frac(h2 + animT * 0.04);
+                            float3 prism  = saturate(abs(frac(hue + float3(0.0, 0.6667, 0.3333)) * 6.0 - 3.0) - 1.0);
+                            float3 spotC  = lerp(float3(1.0, 0.98, 0.96), prism * 1.40, 0.72);
+                            float3 darkM  = lerp(float3(0.14, 0.16, 0.20), float3(0.36, 0.38, 0.44), ndotv);
+                            float3 tileCol = lerp(darkM, spotC * (1.25 * shim), litFac) * grout;
+                            coreOut = (tileCol * neonCol) * (orbMask * occCore);
+                            haloOut = neonCol * ((haloNear * 0.45 + haloFar * 0.35) * occHalo);
+                        }
                         else
                         {
                             // Style 0: Solid Neon Orb (incandescent core + vibrant neon shell + bloom)
@@ -2916,10 +3138,6 @@ namespace LumiaStudioLight
 
             // Spot / Softbox 3D cone basis
             float3 spotFwd = normalize(Lgt.viewTarget - Lgt.viewPos + float3(0.0, 0.0, 1e-5));
-            float3 spotU = float3(1.0, 0.0, 0.0);
-            float3 spotV = float3(0.0, 1.0, 0.0);
-            if (Lgt.type == 1 && Lgt.gobo > 0)
-                BuildChordBasis(spotFwd, spotU, spotV);
 
             float halfRad  = radians(clamp(Lgt.spotAngle, 3.0, 88.0));
             float cosOuter = cos(halfRad);
@@ -2940,26 +3158,28 @@ namespace LumiaStudioLight
                 float  distL = length(Lvec);
                 float3 Ldir = Lvec / max(distL, 1e-4);
 
-                // 3D Cone / Omni angular mask
+                // 3D Cone / Omni angular mask + RGB Color Gobo tint
                 float cone = 1.0;
+                float3 goboTint = float3(1.0, 1.0, 1.0);
                 if (Lgt.type == 1)
                 {
                     float cosA = dot(Ldir, spotFwd);
                     cone = smoothstep(cosOuter, max(cosInner, cosOuter + 0.008), cosA);
                     if (cone > 1e-4 && Lgt.gobo > 0)
                     {
-                        float2 gp = float2(dot(Ldir, spotU), dot(Ldir, spotV)) / max(cosA, 0.15);
-                        if (Lgt.gobo == 1)      // Blinds
-                            cone *= 0.25 + 0.75 * smoothstep(-0.2, 0.2, sin(gp.y * 22.0));
-                        else if (Lgt.gobo == 2) // Slats
-                            cone *= 0.25 + 0.75 * smoothstep(-0.2, 0.2, sin(gp.x * 20.0));
-                        else if (Lgt.gobo == 3) // Ring
-                            cone *= 0.30 + 0.70 * smoothstep(0.12, 0.35, abs(length(gp) - 0.35));
+                        float3 gRgb = EvaluateGobo(Ldir, spotFwd, Lgt.gobo, cosOuter);
+                        goboTint = (Lgt.gobo >= 11)
+                            ? (float3(0.06, 0.06, 0.06) + 0.94 * gRgb)
+                            : (float3(0.22, 0.22, 0.22) + 0.78 * gRgb);
                     }
                 }
                 else if (Lgt.type == 8)
                 {
                     cone = SampleIesProfile(Lgt.gobo, dot(Ldir, spotFwd));
+                }
+                else if (Lgt.type == 10 && Lgt.gobo == 3)
+                {
+                    goboTint = float3(0.06, 0.06, 0.08) + 0.94 * EvaluateDiscoSphere360(Ldir);
                 }
                 else if (Lgt.type == 0)
                 {
@@ -2972,7 +3192,7 @@ namespace LumiaStudioLight
                     float rangeFade = saturate(1.0 - distL / R);
                     rangeFade *= rangeFade;
                     float baseNear = smoothstep(0.0, nearRadius, distL);
-                    float nearFade = (Lgt.type == 1 || Lgt.type == 8) ? lerp(0.38, 1.0, baseNear) : baseNear;
+                    float nearFade = ((Lgt.type == 1 || Lgt.type == 8) && Lgt.visibleGlow > 0.05) ? lerp(0.38, 1.0, baseNear) : baseNear;
                     float att = (rangeFade * nearFade) / (0.90 + distL * distL * 0.22);
 
                     // Henyey-Greenstein forward scattering (g = 0.58) for backlit silver-lining glow
@@ -3009,14 +3229,14 @@ namespace LumiaStudioLight
                     // 3D Tyndall Dust Motes strictly inside the lit (unshadowed) 3D cone
                     float dust3D = (shadowVis > 0.35) ? Eval3DTyndallDust(P) : 0.0;
 
-                    accum += lightCol * (att * cone * phase * shadowVis * (1.0 + dust3D * 0.85) * stepLen);
+                    accum += (lightCol * goboTint) * (att * cone * phase * shadowVis * (1.0 + dust3D * 0.85) * stepLen);
                 }
 
                 tCur += stepLen;
             }
 
-            // Analytic luminous origin hotspot & optical glare for Spot (1) and IES (8) lamps
-            if ((Lgt.type == 1 || Lgt.type == 8) && b > 0.12 && b < pixelDist + 0.08)
+            // Analytic luminous origin hotspot & optical glare for Spot (1) and IES (8) lamps (opt-in via VisibleGlow)
+            if ((Lgt.type == 1 || Lgt.type == 8) && Lgt.visibleGlow > 0.05 && b > 0.12 && b < pixelDist + 0.08)
             {
                 float3 closestP = rayDir * b;
                 float  perpDist = length(closestP - C);

@@ -698,6 +698,18 @@ public sealed partial class LightingView
                     light.VolumetricFog = vFog;
                 if (ImGui.IsItemHovered())
                     ImGui.SetTooltip("True 3D raymarched volumetric light beam, shadow tunnel, and 3D Tyndall dust.\nPlace a Spot Light behind/above your character for real 3D backlit shafts occluded by their silhouette!");
+
+                if ((light.Type == 1 || light.Type == 8) && light.VolumetricFog > 0.001f)
+                {
+                    bool originGlow = light.VisibleGlow > 0.05f;
+                    if (ImGui.Checkbox("Show Lamp Origin Glow##lgt_org_glow", ref originGlow))
+                    {
+                        PushUndo();
+                        light.VisibleGlow = originGlow ? 1.0f : 0.0f;
+                    }
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip("Renders a bright stage-lamp hotspot & optical glare right at the light's origin (auto-occluded by characters/walls).");
+                }
             }
 
             int activeShadows = _studio.Lights.Count(l => _studio.IsLightEffectivelyEnabled(l) && l.CastShadow);

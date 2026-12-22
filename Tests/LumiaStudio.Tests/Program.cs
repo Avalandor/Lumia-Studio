@@ -211,7 +211,7 @@ RunTest("IesProfileManager: Built-in profiles & LM-63 .ies parsing", () =>
         Assert(lut[0] >= lut[8] && lut[8] >= lut[16], "Spot falloff should decrease with angle");
 
         using var mgr = new IesProfileManager(tmpDir);
-        Assert(mgr.Profiles.Count >= 7, $"Expected >= 6 built-ins + 1 custom .ies, got {mgr.Profiles.Count}");
+        Assert(mgr.Profiles.Count >= 11, $"Expected >= 10 built-ins + 1 custom .ies, got {mgr.Profiles.Count}");
     }
     finally
     {
