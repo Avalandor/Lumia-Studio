@@ -1107,6 +1107,17 @@ public sealed partial class Plugin
 
         if (ImGui.BeginChild("HubPatchNotesChild", Vector2.Zero, true))
         {
+            ImGui.TextColored(verCol, "v1.3.2 - Hotfix: Clean All-in-One <-> Companion Mode Switching");
+            ImGui.Spacing();
+
+            ImGui.TextColored(subCol, "Seamless Mode Switching Guard");
+            DrawWrappedBullet("Remember Your Companion Setup: Switching from Companion Mode back to All-in-One Studio now automatically saves your latest preset edits first — so shaders you turned off (like Bloom) stay off when you return to Companion Mode.");
+            DrawWrappedBullet("Clean All-in-One Studio Pipeline: Returning to All-in-One Studio now automatically turns off leftover external shaders and keeps your 8 core Lumia modules neatly ordered at the top, even if GShade's auto-save had mixed your Master Preset.");
+
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
+
             ImGui.TextColored(verCol, "v1.3.1 - Studio Color Themes, 12 World-Locked Gobos, Disco Mirror Ball & Composer Polish");
             ImGui.Spacing();
 
@@ -1690,9 +1701,11 @@ public sealed partial class Plugin
         if (string.IsNullOrWhiteSpace(curPreset) && !string.IsNullOrWhiteSpace(_bridgeLoader?.ReShadeBasePath))
             PresetComposer.TryDetectActivePresetPath(_bridgeLoader.ReShadeBasePath, out curPreset, out _);
 
-        if (!string.IsNullOrWhiteSpace(curPreset)
+        bool isExternalPreset = !string.IsNullOrWhiteSpace(curPreset)
             && File.Exists(curPreset)
-            && !Path.GetFileName(curPreset).Equals("LumiaStudio_Master.ini", StringComparison.OrdinalIgnoreCase))
+            && !Path.GetFileName(curPreset).Equals("LumiaStudio_Master.ini", StringComparison.OrdinalIgnoreCase);
+
+        if (isExternalPreset)
         {
             _config.LastCompanionPresetPath = curPreset;
         }
@@ -1704,7 +1717,7 @@ public sealed partial class Plugin
 
         string masterPath = FindMasterPresetIniPath();
         if (!string.IsNullOrWhiteSpace(masterPath))
-            _composerIpc?.RequestSetPreset(masterPath);
+            _composerIpc?.RequestSetPreset(masterPath, saveCurrentFirst: isExternalPreset, enforceLumiaOnly: true);
 
         SaveConfig();
     }

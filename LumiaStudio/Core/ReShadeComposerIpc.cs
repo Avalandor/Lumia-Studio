@@ -225,7 +225,11 @@ public sealed unsafe class ReShadeComposerIpc : IDisposable
     }
 
     public uint RequestRefresh() => SendCommand(CmdRefresh, 0, 0, null);
-    public uint RequestSetPreset(string fullIniPath) => SendCommand(CmdSetPreset, 0, 0, fullIniPath);
+    public uint RequestSetPreset(string fullIniPath, bool saveCurrentFirst = false, bool enforceLumiaOnly = false)
+    {
+        int flags = (saveCurrentFirst ? 1 : 0) | (enforceLumiaOnly ? 2 : 0);
+        return SendCommand(CmdSetPreset, flags, 0, fullIniPath);
+    }
     public uint RequestSavePreset() => SendCommand(CmdSavePreset, 0, 0, null);
     public uint RequestSetTechniqueState(string techName, int index, bool enabled) => SendCommand(CmdSetTech, index, enabled ? 1 : 0, techName);
     public uint RequestMoveTechnique(int index, int delta) => SendCommand(CmdMoveTech, index, delta < 0 ? -1 : 1, null);

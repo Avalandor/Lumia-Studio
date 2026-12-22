@@ -27,6 +27,9 @@ static constexpr uint32_t HCOMP_CMD_UNDO_ORDER    = 10u;
 static constexpr uint32_t HCOMP_CMD_REDO_ORDER    = 11u;
 static constexpr uint32_t HCOMP_HISTORY_MAX       = 100u;
 
+static constexpr int32_t  HCOMP_PRESET_FLAG_SAVE_FIRST         = 1;
+static constexpr int32_t  HCOMP_PRESET_FLAG_ENFORCE_LUMIA_ONLY = 2;
+
 #pragma pack(push, 4)
 struct HCompCmdV1
 {
@@ -77,6 +80,7 @@ static uint32_t        g_compHeartbeat    = 0u;
 static uint32_t        g_compWriteSeq     = 0u;
 static bool            g_compDirtySnap    = true;
 static int             g_compLastEffects  = -1;
+static int             g_compEnforceLumiaFrames = 0;
 static HCompStatusV1   g_compScratchSnap  = {};
 
 struct HCompOrderSnap
@@ -168,7 +172,83 @@ static void CloseComposerSharedMemory()
     if (g_compStatusHandle != nullptr){ CloseHandle(g_compStatusHandle);  g_compStatusHandle = nullptr; }
     g_compLastCmdSeq = 0u;
     g_compDirtySnap  = true;
+    g_compEnforceLumiaFrames = 0;
     ClearComposerOrderHistory();
+}
+
+static int ComputeLumiaSortRank(const char *techName);
+
+static bool EnforceLumiaOnlyPipeline(effect_runtime *runtime)
+{
+    if (runtime == nullptr)
+        return false;
+
+    struct LumiaItem { effect_technique tech; int rank; };
+    static LumiaItem items[HCOMP_MAX_TECHS] = {};
+    uint32_t count = 0u;
+    bool mutated = false;
+
+    runtime->enumerate_techniques(nullptr, [&](effect_runtime *rt, effect_technique tech) {
+        if (count >= HCOMP_MAX_TECHS)
+            return;
+        char nm[64] = {};
+        size_t nl = sizeof(nm);
+        rt->get_technique_name(tech, nm, &nl);
+        nm[sizeof(nm) - 1] = '\0';
+
+        const bool isLumia  = ContainsCaseInsensitive(nm, "LUMIA_");
+        const bool isActive = rt->get_technique_state(tech);
+        if (isLumia && !isActive)
+        {
+            rt->set_technique_state(tech, true);
+            mutated = true;
+        }
+        else if (!isLumia && isActive)
+        {
+            rt->set_technique_state(tech, false);
+            mutated = true;
+        }
+
+        items[count].tech = tech;
+        items[count].rank = isLumia ? ComputeLumiaSortRank(nm) : 300;
+        ++count;
+    });
+
+    if (count == 0u)
+        return false;
+
+    bool alreadyOrdered = true;
+    for (uint32_t i = 1u; i < count; ++i)
+    {
+        if (items[i - 1u].rank > items[i].rank)
+        {
+            alreadyOrdered = false;
+            break;
+        }
+    }
+
+    if (!alreadyOrdered)
+    {
+        for (uint32_t i = 1u; i < count; ++i)
+        {
+            LumiaItem key = items[i];
+            uint32_t j = i;
+            while (j > 0u && items[j - 1u].rank > key.rank)
+            {
+                items[j] = items[j - 1u];
+                --j;
+            }
+            items[j] = key;
+        }
+
+        static effect_technique ordered[HCOMP_MAX_TECHS] = {};
+        for (uint32_t i = 0u; i < count; ++i)
+            ordered[i] = items[i].tech;
+        runtime->reorder_techniques(count, ordered);
+        mutated = true;
+    }
+
+    return mutated;
 }
 
 static void OnComposerReloadedEffects()
@@ -389,7 +469,18 @@ static void UpdateComposerOnPresent(effect_runtime *runtime, uint32_t presentTic
             {
                 ClearComposerOrderHistory();
                 CancelPendingUiBindBackup();
+                if ((cmd.arg0 & HCOMP_PRESET_FLAG_SAVE_FIRST) != 0)
+                    runtime->save_current_preset();
                 runtime->set_current_preset_path(cmd.textArg);
+                if ((cmd.arg0 & HCOMP_PRESET_FLAG_ENFORCE_LUMIA_ONLY) != 0)
+                {
+                    EnforceLumiaOnlyPipeline(runtime);
+                    g_compEnforceLumiaFrames = 10;
+                }
+                else
+                {
+                    g_compEnforceLumiaFrames = 0;
+                }
             }
             else
                 cmdResult = 1u;
@@ -634,6 +725,13 @@ static void UpdateComposerOnPresent(effect_runtime *runtime, uint32_t presentTic
 
         g_compDirtySnap = true;
         g_hasScannedConflicts = false; // Immediately re-scan conflict flags too
+    }
+
+    if (g_compEnforceLumiaFrames > 0)
+    {
+        --g_compEnforceLumiaFrames;
+        if (EnforceLumiaOnlyPipeline(runtime))
+            g_compDirtySnap = true;
     }
 
     // Keep global FX ON/OFF synced when user toggles via ReShade hotkey (e.g. Shift+F3)
