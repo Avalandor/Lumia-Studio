@@ -29,43 +29,64 @@ public static partial class StudioIconButtons
         Vector2 pGreen = c + new Vector2(-spread * 0.94f, spread * 0.72f);
         Vector2 pBlue  = c + new Vector2( spread * 0.94f, spread * 0.72f);
 
+        bool isLight = StudioTheme.IsLightTheme;
         if (state == ToggleVisualState.Active)
         {
-            // Soft outer neon glow halos
-            dl.AddCircleFilled(pRed,   circleR * 1.48f, U32(1.00f, 0.20f, 0.26f, 0.22f), 24);
-            dl.AddCircleFilled(pGreen, circleR * 1.48f, U32(0.16f, 0.95f, 0.42f, 0.22f), 24);
-            dl.AddCircleFilled(pBlue,  circleR * 1.48f, U32(0.22f, 0.55f, 1.00f, 0.24f), 24);
+            if (isLight)
+            {
+                // Saturated ink-vivid R / G / B discs that stay crisp on Warm Porcelain surfaces
+                dl.AddCircleFilled(pRed,   circleR, U32(0.90f, 0.20f, 0.26f, 0.86f), 24);
+                dl.AddCircleFilled(pGreen, circleR, U32(0.07f, 0.66f, 0.34f, 0.84f), 24);
+                dl.AddCircleFilled(pBlue,  circleR, U32(0.14f, 0.44f, 0.90f, 0.86f), 24);
 
-            // Vibrant R / G / B translucent overlapping discs
-            dl.AddCircleFilled(pRed,   circleR, U32(1.00f, 0.24f, 0.30f, 0.86f), 24);
-            dl.AddCircleFilled(pGreen, circleR, U32(0.18f, 0.92f, 0.42f, 0.82f), 24);
-            dl.AddCircleFilled(pBlue,  circleR, U32(0.24f, 0.56f, 1.00f, 0.84f), 24);
+                dl.AddCircle(pRed,   circleR, U32(0.72f, 0.12f, 0.18f, 0.92f), 24, 1.2f);
+                dl.AddCircle(pGreen, circleR, U32(0.04f, 0.48f, 0.24f, 0.92f), 24, 1.2f);
+                dl.AddCircle(pBlue,  circleR, U32(0.09f, 0.30f, 0.70f, 0.92f), 24, 1.2f);
 
-            // Crisp luminous rims
-            dl.AddCircle(pRed,   circleR, U32(1.00f, 0.62f, 0.66f, 0.95f), 24, 1.25f);
-            dl.AddCircle(pGreen, circleR, U32(0.62f, 1.00f, 0.74f, 0.95f), 24, 1.25f);
-            dl.AddCircle(pBlue,  circleR, U32(0.65f, 0.82f, 1.00f, 0.95f), 24, 1.25f);
+                dl.AddCircleFilled(c + new Vector2(0f, spread * 0.12f), circleR * 0.34f, U32(1f, 1f, 1f, 0.88f), 16);
+            }
+            else
+            {
+                // Soft outer neon glow halos
+                dl.AddCircleFilled(pRed,   circleR * 1.48f, U32(1.00f, 0.20f, 0.26f, 0.22f), 24);
+                dl.AddCircleFilled(pGreen, circleR * 1.48f, U32(0.16f, 0.95f, 0.42f, 0.22f), 24);
+                dl.AddCircleFilled(pBlue,  circleR * 1.48f, U32(0.22f, 0.55f, 1.00f, 0.24f), 24);
 
-            // Subtle bright additive white core where R+G+B converge
-            dl.AddCircleFilled(c + new Vector2(0f, spread * 0.12f), circleR * 0.34f, U32(1f, 1f, 1f, 0.68f), 16);
+                // Vibrant R / G / B translucent overlapping discs
+                dl.AddCircleFilled(pRed,   circleR, U32(1.00f, 0.24f, 0.30f, 0.86f), 24);
+                dl.AddCircleFilled(pGreen, circleR, U32(0.18f, 0.92f, 0.42f, 0.82f), 24);
+                dl.AddCircleFilled(pBlue,  circleR, U32(0.24f, 0.56f, 1.00f, 0.84f), 24);
+
+                // Crisp luminous rims
+                dl.AddCircle(pRed,   circleR, U32(1.00f, 0.62f, 0.66f, 0.95f), 24, 1.25f);
+                dl.AddCircle(pGreen, circleR, U32(0.62f, 1.00f, 0.74f, 0.95f), 24, 1.25f);
+                dl.AddCircle(pBlue,  circleR, U32(0.65f, 0.82f, 1.00f, 0.95f), 24, 1.25f);
+
+                // Subtle bright additive white core where R+G+B converge
+                dl.AddCircleFilled(c + new Vector2(0f, spread * 0.12f), circleR * 0.34f, U32(1f, 1f, 1f, 0.68f), 16);
+            }
         }
         else if (state == ToggleVisualState.Standby)
         {
             // Dimmed warm-tinted R/G/B when armed for GPose Only
-            dl.AddCircleFilled(pRed,   circleR, U32(0.85f, 0.36f, 0.32f, 0.48f), 24);
-            dl.AddCircleFilled(pGreen, circleR, U32(0.38f, 0.75f, 0.42f, 0.45f), 24);
-            dl.AddCircleFilled(pBlue,  circleR, U32(0.36f, 0.56f, 0.85f, 0.48f), 24);
+            dl.AddCircleFilled(pRed,   circleR, U32(0.85f, 0.32f, 0.28f, isLight ? 0.55f : 0.48f), 24);
+            dl.AddCircleFilled(pGreen, circleR, U32(0.20f, 0.64f, 0.34f, isLight ? 0.52f : 0.45f), 24);
+            dl.AddCircleFilled(pBlue,  circleR, U32(0.24f, 0.48f, 0.82f, isLight ? 0.55f : 0.48f), 24);
 
-            dl.AddCircle(pRed,   circleR, U32(1.00f, 0.78f, 0.32f, 0.75f), 24, 1.1f);
-            dl.AddCircle(pGreen, circleR, U32(1.00f, 0.78f, 0.32f, 0.75f), 24, 1.1f);
-            dl.AddCircle(pBlue,  circleR, U32(1.00f, 0.78f, 0.32f, 0.75f), 24, 1.1f);
+            uint sRim = isLight ? U32(0.76f, 0.48f, 0.04f, 0.88f) : U32(1.00f, 0.78f, 0.32f, 0.75f);
+            dl.AddCircle(pRed,   circleR, sRim, 24, 1.1f);
+            dl.AddCircle(pGreen, circleR, sRim, 24, 1.1f);
+            dl.AddCircle(pBlue,  circleR, sRim, 24, 1.1f);
         }
         else
         {
-            // Clean monochrome gray OFF state
-            float alpha = hovered ? 0.82f : 0.58f;
-            uint fill = U32(0.62f, 0.64f, 0.68f, alpha * 0.32f);
-            uint rim  = U32(0.74f, 0.76f, 0.82f, alpha);
+            // Clean monochrome OFF state
+            uint fill = isLight
+                ? U32(0.306f, 0.365f, 0.459f, hovered ? 0.22f : 0.14f)
+                : U32(0.62f, 0.64f, 0.68f, (hovered ? 0.82f : 0.58f) * 0.32f);
+            uint rim  = isLight
+                ? ImGui.ColorConvertFloat4ToU32(hovered ? StudioTheme.UiIconOffHover : StudioTheme.UiIconOff)
+                : U32(0.74f, 0.76f, 0.82f, hovered ? 0.82f : 0.58f);
 
             dl.AddCircleFilled(pRed,   circleR, fill, 24);
             dl.AddCircleFilled(pGreen, circleR, fill, 24);
@@ -122,49 +143,66 @@ public static partial class StudioIconButtons
         float lensOuterR = bodyH * 0.36f;
         float lensInnerR = bodyH * 0.17f;
 
+        bool isLight = StudioTheme.IsLightTheme;
         if (state == ToggleVisualState.Active)
         {
-            // Illuminated camera body
-            uint bodyCol = U32(0.86f, 0.94f, 0.98f, 0.95f);
+            // Illuminated camera body (sleek graphite on Light Theme, crisp silver-white on Dark Theme)
+            uint bodyCol = isLight
+                ? U32(0.176f, 0.227f, 0.310f, 0.98f)
+                : U32(0.86f, 0.94f, 0.98f, 0.95f);
+            uint shutterCol = isLight
+                ? U32(0.055f, 0.624f, 0.431f, 1.0f)
+                : U32(0.32f, 0.95f, 0.72f, 1.0f);
+            uint lensRingCol = isLight
+                ? U32(0.031f, 0.569f, 0.698f, 1.0f)
+                : U32(0.26f, 0.92f, 1.00f, 1.0f);
+            uint lensInnerCol = isLight
+                ? U32(0.055f, 0.647f, 0.800f, 0.95f)
+                : U32(0.22f, 0.82f, 0.95f, 0.92f);
+
             dl.AddQuadFilled(hTL, hTR, hBR, hBL, bodyCol);
-            dl.AddRectFilled(shutMin, shutMax, U32(0.32f, 0.95f, 0.72f, 1.0f), 1.5f);
+            dl.AddRectFilled(shutMin, shutMax, shutterCol, 1.5f);
             dl.AddRectFilled(bodyMin, bodyMax, bodyCol, 3.5f);
 
             // Dark lens barrel + glowing cyan-emerald glass ring
             dl.AddCircleFilled(lensCenter, lensOuterR + 1.5f, U32(0.08f, 0.14f, 0.18f, 1.0f), 24);
-            dl.AddCircleFilled(lensCenter, lensOuterR * 1.25f, U32(0.22f, 0.88f, 1.00f, 0.25f), 24);
-            dl.AddCircle(lensCenter, lensOuterR, U32(0.26f, 0.92f, 1.00f, 1.0f), 24, 1.8f);
-            dl.AddCircleFilled(lensCenter, lensInnerR, U32(0.22f, 0.82f, 0.95f, 0.92f), 20);
+            if (!isLight)
+                dl.AddCircleFilled(lensCenter, lensOuterR * 1.25f, U32(0.22f, 0.88f, 1.00f, 0.25f), 24);
+            dl.AddCircle(lensCenter, lensOuterR, lensRingCol, 24, 1.8f);
+            dl.AddCircleFilled(lensCenter, lensInnerR, lensInnerCol, 20);
             // Tiny specular lens glint
             dl.AddCircleFilled(lensCenter + new Vector2(-lensInnerR * 0.45f, -lensInnerR * 0.45f), 1.3f, U32(1f, 1f, 1f, 0.95f), 10);
 
             // Active status LED on top-left corner of body
-            dl.AddCircleFilled(new Vector2(bodyMin.X + bodyW * 0.15f, bodyMin.Y + bodyH * 0.22f), 1.7f, U32(0.20f, 1.00f, 0.55f, 1.0f), 12);
+            dl.AddCircleFilled(new Vector2(bodyMin.X + bodyW * 0.15f, bodyMin.Y + bodyH * 0.22f), 1.7f,
+                isLight ? U32(0.14f, 0.86f, 0.52f, 1.0f) : U32(0.20f, 1.00f, 0.55f, 1.0f), 12);
         }
         else if (state == ToggleVisualState.Standby)
         {
             // Armed (GPose Only while in Gameplay) — amber accent
-            uint bodyCol = U32(0.74f, 0.70f, 0.60f, 0.80f);
+            uint bodyCol = isLight ? U32(0.42f, 0.36f, 0.24f, 0.92f) : U32(0.74f, 0.70f, 0.60f, 0.80f);
             dl.AddQuadFilled(hTL, hTR, hBR, hBL, bodyCol);
-            dl.AddRectFilled(shutMin, shutMax, U32(1.00f, 0.76f, 0.25f, 0.90f), 1.5f);
+            dl.AddRectFilled(shutMin, shutMax, isLight ? U32(0.78f, 0.50f, 0.04f, 1.0f) : U32(1.00f, 0.76f, 0.25f, 0.90f), 1.5f);
             dl.AddRectFilled(bodyMin, bodyMax, bodyCol, 3.5f);
 
             dl.AddCircleFilled(lensCenter, lensOuterR + 1.2f, U32(0.12f, 0.12f, 0.14f, 1.0f), 24);
-            dl.AddCircle(lensCenter, lensOuterR, U32(1.00f, 0.78f, 0.28f, 0.95f), 24, 1.6f);
-            dl.AddCircleFilled(lensCenter, lensInnerR, U32(0.95f, 0.72f, 0.24f, 0.55f), 18);
+            dl.AddCircle(lensCenter, lensOuterR, isLight ? U32(0.86f, 0.58f, 0.08f, 0.98f) : U32(1.00f, 0.78f, 0.28f, 0.95f), 24, 1.6f);
+            dl.AddCircleFilled(lensCenter, lensInnerR, U32(0.95f, 0.72f, 0.24f, 0.62f), 18);
         }
         else
         {
-            // Clean monochrome gray OFF state
+            // Clean monochrome OFF state
             float alpha = hovered ? 0.85f : 0.60f;
-            uint bodyCol = U32(0.68f, 0.70f, 0.75f, alpha);
+            uint bodyCol = isLight
+                ? ImGui.ColorConvertFloat4ToU32(hovered ? StudioTheme.UiIconOffHover : StudioTheme.UiIconOff)
+                : U32(0.68f, 0.70f, 0.75f, alpha);
             dl.AddQuadFilled(hTL, hTR, hBR, hBL, bodyCol);
             dl.AddRectFilled(shutMin, shutMax, bodyCol, 1.5f);
             dl.AddRectFilled(bodyMin, bodyMax, bodyCol, 3.5f);
 
-            dl.AddCircleFilled(lensCenter, lensOuterR + 1.0f, U32(0.14f, 0.15f, 0.17f, 1.0f), 24);
-            dl.AddCircle(lensCenter, lensOuterR, U32(0.55f, 0.58f, 0.64f, alpha), 24, 1.4f);
-            dl.AddCircleFilled(lensCenter, lensInnerR * 0.85f, U32(0.38f, 0.40f, 0.45f, alpha), 16);
+            dl.AddCircleFilled(lensCenter, lensOuterR + 1.0f, isLight ? U32(0.94f, 0.96f, 0.98f, 1.0f) : U32(0.14f, 0.15f, 0.17f, 1.0f), 24);
+            dl.AddCircle(lensCenter, lensOuterR, bodyCol, 24, 1.4f);
+            dl.AddCircleFilled(lensCenter, lensInnerR * 0.85f, isLight ? U32(0.45f, 0.51f, 0.60f, 0.75f) : U32(0.38f, 0.40f, 0.45f, alpha), 16);
         }
 
         if (hovered && !string.IsNullOrEmpty(tooltip))
@@ -202,7 +240,7 @@ public static partial class StudioIconButtons
 #endif
         ];
 
-        Vector4 colorAccent = new(0.28f, 0.92f, 0.62f, 1f); // Uniform Camera & Color Mint Green
+        Vector4 colorAccent = StudioTheme.AccentColor;
         Vector4[] accents =
         [
             colorAccent,
@@ -252,7 +290,7 @@ public static partial class StudioIconButtons
             float r = 10.5f;
             Vector4 iconCol = isAct
                 ? accents[i]
-                : (hov ? new Vector4(0.86f, 0.88f, 0.92f, 1f) : new Vector4(0.62f, 0.65f, 0.72f, 0.92f));
+                : (hov ? StudioTheme.UiIconOffHover : StudioTheme.UiIconOff);
 
             switch (i)
             {
@@ -380,7 +418,7 @@ public static partial class StudioIconButtons
             dl.AddQuadFilled(i0, o0, o1, i1, col);
         }
 
-        dl.AddCircleFilled(c, innerR * 0.42f, U32(0.95f, 0.95f, 0.98f, alpha), 12);
+        dl.AddCircleFilled(c, innerR * 0.42f, StudioTheme.IsLightTheme ? U32(0.24f, 0.30f, 0.40f, alpha) : U32(0.95f, 0.95f, 0.98f, alpha), 12);
     }
 
     // Icon 4: Tone Spline S-Curve Graph
@@ -490,7 +528,7 @@ public static partial class StudioIconButtons
             1 => new(1.00f, 0.34f, 0.34f, 1f), // Red
             2 => new(0.28f, 0.94f, 0.45f, 1f), // Green
             3 => new(0.32f, 0.62f, 1.00f, 1f), // Blue
-            _ => new(0.94f, 0.95f, 0.98f, 1f), // Master (Luma)
+            _ => StudioTheme.IsLightTheme ? new(0.18f, 0.24f, 0.34f, 1f) : new(0.94f, 0.95f, 0.98f, 1f), // Master (Luma)
         };
         bool clicked = DrawToolButtonBase(id, size, active, true, false, accent, tooltip, out var c, out uint col, out _);
         var dl = ImGui.GetWindowDrawList();
@@ -530,7 +568,7 @@ public static partial class StudioIconButtons
             1 => new(1.00f, 0.38f, 0.38f, 1f),
             2 => new(0.30f, 0.92f, 0.48f, 1f),
             3 => new(0.36f, 0.65f, 1.00f, 1f),
-            _ => new(0.88f, 0.90f, 0.96f, 1f),
+            _ => StudioTheme.IsLightTheme ? new(0.18f, 0.24f, 0.34f, 1f) : new(0.88f, 0.90f, 0.96f, 1f),
         };
         bool clicked = DrawToolButtonBase(id, size, false, true, false, accent, tooltip, out var c, out uint col, out _);
         var dl = ImGui.GetWindowDrawList();

@@ -142,11 +142,22 @@ static inline void OnParticleTextureDestroyRuntimeOrSwapchain(effect_runtime *ru
     }
 }
 
+static inline void UnbindParticleTextureOnRenderThread(effect_runtime *runtime)
+{
+    std::lock_guard<std::mutex> lock(g_ptTexMutex);
+    if (runtime != nullptr && g_ptTexBound)
+        runtime->update_texture_bindings("HS_PARTICLE_TEX", { 0 }, { 0 });
+    g_ptTexBound   = false;
+    g_ptTexRuntime = nullptr;
+}
+
 static inline void ShutdownParticleTextureLoader()
 {
     std::lock_guard<std::mutex> lock(g_ptTexMutex);
-    DestroyParticleTextureLocked();
+    // Never destroy SRV while ReShade still holds a live HS_PARTICLE_TEX binding.
     g_ptTexRuntime = nullptr;
+    if (!g_ptTexBound)
+        DestroyParticleTextureLocked();
     g_ptTexDevice  = nullptr;
     g_ptLoadedSeq  = 0;
 }

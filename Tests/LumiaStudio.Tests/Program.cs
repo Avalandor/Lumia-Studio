@@ -36,12 +36,12 @@ void AssertClose(double actual, double expected, double tol, string label)
 Console.WriteLine("=== Lumia Studio Automated Unit & ABI Test Suite ===");
 
 // ----------------------------------------------------------------------------
-// 1. ABI Contract Parity (26 structs, exact byte sizes & header offsets)
+// 1. ABI Contract Parity (28 structs, exact byte sizes & header offsets)
 // ----------------------------------------------------------------------------
-RunTest("ABI: BridgeAbiContract.VerifyAll (26 structs)", () =>
+RunTest("ABI: BridgeAbiContract.VerifyAll (28 structs)", () =>
 {
     int verified = BridgeAbiContract.VerifyAll();
-    Assert(verified == 26, $"Expected 26 verified structs, got {verified}");
+    Assert(verified == 28, $"Expected 28 verified structs, got {verified}");
 });
 
 // ----------------------------------------------------------------------------
@@ -828,60 +828,174 @@ RunTest("PresetComposer: Combines Lumia modules in optimal order & cleans confli
 // ----------------------------------------------------------------------------
 // 19. ReShadeComposerIpc Command Publish & Seqlock Verification
 // ----------------------------------------------------------------------------
-RunTest("IPC: ReShadeComposerIpc publishes seqlock commands cleanly", () =>
+RunTest("IPC: ReShadeComposerIpc v2 SPSC ring buffers preserve rapid commands", () =>
 {
     using var ipc = new ReShadeComposerIpc();
     Assert(ipc.IsReady, "ReShadeComposerIpc should initialize MMF cleanly.");
 
     uint seq1 = ipc.RequestSetPreset(@"C:\FFXIV\reshade-presets\MyLook.ini");
-    Assert(seq1 == 1u, $"Expected cmdSeq=1, got {seq1}");
+    uint seq2 = ipc.RequestAutoSortLumia();
+    uint seq3 = ipc.RequestReorderTechnique(12, 0);
+    uint seq4 = ipc.RequestUndoOrder();
+    uint seq5 = ipc.RequestRedoOrder();
+    uint seq6 = ipc.RequestSetTechniqueState("ChromaticAberration", 4, true, "Prism.fx");
+    Assert(seq1 == 1u && seq2 == 2u && seq3 == 3u && seq4 == 4u && seq5 == 5u && seq6 == 6u,
+        $"Expected sequential cmdSeq 1..6, got {seq1},{seq2},{seq3},{seq4},{seq5},{seq6}");
 
     using var verifyMmf = MemoryMappedFile.OpenExisting(ReShadeComposerIpc.CmdMapName, MemoryMappedFileRights.Read);
-    using var verifyView = verifyMmf.CreateViewAccessor(0, BridgeAbiContract.HCompCmdV1Size, MemoryMappedFileAccess.Read);
-    verifyView.Read(0, out HCompCmdV1 cmd);
-    Assert(cmd.Magic == ReShadeComposerIpc.CmdMagic, "Composer Cmd magic mismatch.");
-    Assert(cmd.Version == ReShadeComposerIpc.CmdVersion, "Composer Cmd version mismatch.");
-    Assert((cmd.Sequence & 1u) == 0u && cmd.Sequence > 0u, "Composer Cmd seqlock must be committed even.");
-    Assert(cmd.CmdSeq == 1u, $"Expected CmdSeq=1, got {cmd.CmdSeq}");
-    Assert(cmd.CmdType == ReShadeComposerIpc.CmdSetPreset, $"Expected CmdSetPreset, got {cmd.CmdType}");
+    using var verifyView = verifyMmf.CreateViewAccessor(0, BridgeAbiContract.HCompCmdQueueV2Size, MemoryMappedFileAccess.Read);
+    unsafe
+    {
+        byte* raw = null;
+        verifyView.SafeMemoryMappedViewHandle.AcquirePointer(ref raw);
+        try
+        {
+            HCompCmdQueueV2* q = (HCompCmdQueueV2*)(raw + verifyView.PointerOffset);
+            Assert(q->Magic == ReShadeComposerIpc.CmdMagic, "Composer CmdQueue magic mismatch.");
+            Assert(q->Version == ReShadeComposerIpc.CmdVersion, "Composer CmdQueue version mismatch.");
+            Assert(q->Capacity == ReShadeComposerIpc.CmdQueueCapacity, "Composer CmdQueue capacity mismatch.");
+            Assert(q->WriteIdx == 6u, $"Expected WriteIdx=6, got {q->WriteIdx}");
 
-    uint seq2 = ipc.RequestAutoSortLumia();
-    Assert(seq2 == 2u, $"Expected cmdSeq=2, got {seq2}");
-    verifyView.Read(0, out HCompCmdV1 cmd2);
-    Assert(cmd2.CmdType == ReShadeComposerIpc.CmdAutoSort, $"Expected CmdAutoSort, got {cmd2.CmdType}");
-
-    uint seq3 = ipc.RequestReorderTechnique(12, 0);
-    Assert(seq3 == 3u, $"Expected cmdSeq=3, got {seq3}");
-    verifyView.Read(0, out HCompCmdV1 cmd3);
-    Assert(cmd3.CmdType == ReShadeComposerIpc.CmdReorderTech, $"Expected CmdReorderTech, got {cmd3.CmdType}");
-    Assert(cmd3.Arg0 == 12 && cmd3.Arg1 == 0, $"Expected Arg0=12, Arg1=0, got {cmd3.Arg0},{cmd3.Arg1}");
-
-    uint seq4 = ipc.RequestUndoOrder();
-    Assert(seq4 == 4u, $"Expected cmdSeq=4, got {seq4}");
-    verifyView.Read(0, out HCompCmdV1 cmd4);
-    Assert(cmd4.CmdType == ReShadeComposerIpc.CmdUndoOrder, $"Expected CmdUndoOrder, got {cmd4.CmdType}");
-
-    uint seq5 = ipc.RequestRedoOrder();
-    Assert(seq5 == 5u, $"Expected cmdSeq=5, got {seq5}");
-    verifyView.Read(0, out HCompCmdV1 cmd5);
-    Assert(cmd5.CmdType == ReShadeComposerIpc.CmdRedoOrder, $"Expected CmdRedoOrder, got {cmd5.CmdType}");
+            HCompCmdSlotV2* slots = (HCompCmdSlotV2*)q->Slots;
+            Assert(slots[0].CmdSeq == 1u && slots[0].CmdType == ReShadeComposerIpc.CmdSetPreset, "Slot 0 overwritten or invalid.");
+            Assert(slots[1].CmdSeq == 2u && slots[1].CmdType == ReShadeComposerIpc.CmdAutoSort, "Slot 1 overwritten or invalid.");
+            Assert(slots[2].CmdSeq == 3u && slots[2].CmdType == ReShadeComposerIpc.CmdReorderTech && slots[2].Arg0 == 12 && slots[2].Arg1 == 0, "Slot 2 invalid.");
+            Assert(slots[3].CmdSeq == 4u && slots[3].CmdType == ReShadeComposerIpc.CmdUndoOrder, "Slot 3 invalid.");
+            Assert(slots[4].CmdSeq == 5u && slots[4].CmdType == ReShadeComposerIpc.CmdRedoOrder, "Slot 4 invalid.");
+            Assert(slots[5].CmdSeq == 6u && slots[5].CmdType == ReShadeComposerIpc.CmdSetTech && slots[5].Arg0 == 4 && slots[5].Arg1 == 1, "Slot 5 invalid.");
+        }
+        finally
+        {
+            if (raw != null) verifyView.SafeMemoryMappedViewHandle.ReleasePointer();
+        }
+    }
 
     uint pseq1 = ipc.RequestInspectEffect("Bloom.fx");
-    Assert(pseq1 == 1u, $"Expected param cmdSeq=1, got {pseq1}");
-    using var pMmf = MemoryMappedFile.OpenExisting(ReShadeComposerIpc.ParamCmdMapName, MemoryMappedFileRights.Read);
-    using var pView = pMmf.CreateViewAccessor(0, BridgeAbiContract.HCompParamCmdV1Size, MemoryMappedFileAccess.Read);
-    pView.Read(0, out HCompParamCmdV1 pcmd1);
-    Assert(pcmd1.Magic == ReShadeComposerIpc.PCmdMagic && pcmd1.CmdType == ReShadeComposerIpc.PCmdInspectEffect, "Param Inspect command mismatch.");
-
     uint pseq2 = ipc.RequestSetUniformFloat("Bloom.fx", "fBloomIntensity", 1, 0.75f);
-    Assert(pseq2 == 2u, $"Expected param cmdSeq=2, got {pseq2}");
-    pView.Read(0, out HCompParamCmdV1 pcmd2);
-    Assert(pcmd2.CmdType == ReShadeComposerIpc.PCmdSetUniform && pcmd2.ValueType == 1u, "Param SetUniform float mismatch.");
-
     uint pseq3 = ipc.RequestSetPerformanceMode(false);
-    Assert(pseq3 == 3u, $"Expected param cmdSeq=3, got {pseq3}");
-    pView.Read(0, out HCompParamCmdV1 pcmd3);
-    Assert(pcmd3.CmdType == ReShadeComposerIpc.PCmdSetPerfMode && pcmd3.Arg0 == 0, "Param SetPerfMode mismatch.");
+    Assert(pseq1 == 1u && pseq2 == 2u && pseq3 == 3u, "Param cmdSeq mismatch.");
+
+    using var pMmf = MemoryMappedFile.OpenExisting(ReShadeComposerIpc.ParamCmdMapName, MemoryMappedFileRights.Read);
+    using var pView = pMmf.CreateViewAccessor(0, BridgeAbiContract.HCompParamCmdQueueV2Size, MemoryMappedFileAccess.Read);
+    unsafe
+    {
+        byte* raw = null;
+        pView.SafeMemoryMappedViewHandle.AcquirePointer(ref raw);
+        try
+        {
+            HCompParamCmdQueueV2* pq = (HCompParamCmdQueueV2*)(raw + pView.PointerOffset);
+            Assert(pq->Magic == ReShadeComposerIpc.PCmdMagic && pq->Version == ReShadeComposerIpc.PCmdVersion, "Param CmdQueue header mismatch.");
+            Assert(pq->WriteIdx == 3u, $"Expected Param WriteIdx=3, got {pq->WriteIdx}");
+
+            HCompParamCmdSlotV2* pslots = (HCompParamCmdSlotV2*)pq->Slots;
+            Assert(pslots[0].CmdType == ReShadeComposerIpc.PCmdInspectEffect, "Param slot 0 mismatch.");
+            Assert(pslots[1].CmdType == ReShadeComposerIpc.PCmdSetUniform && pslots[1].ValueType == 1u, "Param slot 1 mismatch.");
+            Assert(pslots[2].CmdType == ReShadeComposerIpc.PCmdSetPerfMode && pslots[2].Arg0 == 0, "Param slot 2 mismatch.");
+        }
+        finally
+        {
+            if (raw != null) pView.SafeMemoryMappedViewHandle.ReleasePointer();
+        }
+    }
+});
+
+RunTest("PresetComposer: Missing TechniqueSorting preserves externals & unified optical rank", () =>
+{
+    string srcIni = """
+        PreprocessorDefinitions=TEST=1
+        Techniques=FFKeepUI@KeepUI.fx,MartysMods_DOF@MartysMods_DEPTHOFFIELD.fx,Bloom@qUINT_bloom.fx,LUT@LUT.fx,FFRestoreUI@KeepUI.fx
+        [LUT.fx]
+        fLUT_AmountChroma=0.800000
+        """;
+
+    var opts = new PresetComposeOptions
+    {
+        IncludeSsgi = true,
+        IncludeLighting = true,
+        IncludeOpticsDof = true,
+        IncludeColorStudio = true,
+        IncludeVerticalPreview = true,
+        IncludeGodRays = false,
+        IncludeStageDepth = false,
+        IncludeParticles = false,
+        DisableConflictingExternal = true,
+        NativePreUiEnabled = false, // Keep FFKeepUI / FFRestoreUI to verify their -10 / 90 ranks
+    };
+
+    string composed = PresetComposer.ComposePresetContent(srcIni, opts, out var summary);
+    Assert(summary.RemovedConflictCount == 1, $"Expected MartysMods_DOF conflict removed (1), got {summary.RemovedConflictCount}");
+    Assert(summary.PreservedExternalCount == 4, $"Expected 4 preserved externals, got {summary.PreservedExternalCount}");
+
+    string? techLine = composed.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith("Techniques=", StringComparison.Ordinal));
+    string? sortLine = composed.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith("TechniqueSorting=", StringComparison.Ordinal));
+    Assert(techLine != null && sortLine != null, "Both Techniques= and TechniqueSorting= must be present.");
+
+    // Missing TechniqueSorting= must NOT drop external Bloom/LUT/KeepUI!
+    Assert(sortLine!.Contains("Bloom@qUINT_bloom.fx") && sortLine.Contains("LUT@LUT.fx"),
+        $"Fallback TechniqueSorting dropped external shaders: {sortLine}");
+
+    // Optical rank check: KeepUI (-10) < SSGI (1) < StudioLight (2) < OpticsDOF (8) < ColorStudio (9) < Bloom/LUT (50) < RestoreUI (90) < VerticalPreview (100)
+    int iKeep   = techLine!.IndexOf("FFKeepUI@KeepUI.fx", StringComparison.Ordinal);
+    int iSsgi   = techLine.IndexOf("Lumia_SSGI_Studio", StringComparison.Ordinal);
+    int iLight  = techLine.IndexOf("Lumia_StudioLight", StringComparison.Ordinal);
+    int iDof    = techLine.IndexOf("Lumia_OpticsDOF", StringComparison.Ordinal);
+    int iColor  = techLine.IndexOf("Lumia_ColorStudio", StringComparison.Ordinal);
+    int iBloom  = techLine.IndexOf("Bloom@qUINT_bloom.fx", StringComparison.Ordinal);
+    int iRest   = techLine.IndexOf("FFRestoreUI@KeepUI.fx", StringComparison.Ordinal);
+    int iVert   = techLine.IndexOf("Lumia_VerticalPreview", StringComparison.Ordinal);
+    Assert(iKeep >= 0 && iKeep < iSsgi && iSsgi < iLight && iLight < iDof && iDof < iColor && iColor < iBloom && iBloom < iRest && iRest < iVert,
+        $"Unexpected optical pipeline order: {techLine}");
+
+    // Verify expanded DoF detection + AA/GI ranks
+    Assert(PresetComposer.IsExternalDof("MartysMods_DOF@MartysMods_DEPTHOFFIELD.fx"), "MartysMods_DOF must be detected");
+    Assert(PresetComposer.IsExternalDof("FocalDOF@FocalDOF.fx"), "FocalDOF must be detected");
+    Assert(PresetComposer.IsExternalDof("RingDOF@DOF.fx"), "DOF.fx must be detected");
+    Assert(PresetComposer.ComputeSortRank("ZN_SDIL@ZN_GI.fx") == 3, "ZN_GI must rank 3");
+    Assert(PresetComposer.ComputeSortRank("HQAA@HQAA.fx") == 7, "HQAA must rank 7");
+    Assert(PresetComposer.ComputeSortRank("TAA@TAA.fx") == 7, "TAA must rank 7");
+});
+
+RunTest("PresetComposer: SafeCopy on *_Lumia.ini creates .bak, atomic write, and prefers newer INI", () =>
+{
+    string tmpDir = Path.Combine(Path.GetTempPath(), $"LumiaCompTest_{Guid.NewGuid():N}");
+    Directory.CreateDirectory(tmpDir);
+    try
+    {
+        string existingLumia = Path.Combine(tmpDir, "MyLook_Lumia.ini");
+        File.WriteAllText(existingLumia, "Techniques=Bloom@qUINT_bloom.fx\nTechniqueSorting=Bloom@qUINT_bloom.fx,ADOF@qUINT_dof.fx\n");
+
+        var opts = new PresetComposeOptions { SaveAsSafeCopy = true, IncludeOpticsDof = true, DisableConflictingExternal = true };
+        bool ok = PresetComposer.TryComposePresetFile(existingLumia, opts, out string outPath, out _, out string msg);
+        Assert(ok, $"TryComposePresetFile failed: {msg}");
+        Assert(string.Equals(outPath, existingLumia, StringComparison.OrdinalIgnoreCase), "Existing *_Lumia.ini should update in place.");
+        Assert(File.Exists(existingLumia + ".bak"), "Overwriting *_Lumia.ini must still create a .bak backup.");
+        Assert(!File.Exists(existingLumia + ".tmp"), "Atomic write must not leave .tmp file behind.");
+
+        string written = File.ReadAllText(outPath);
+        string? sortLine = written.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith("TechniqueSorting=", StringComparison.Ordinal));
+        Assert(sortLine != null && sortLine.Contains("ADOF@qUINT_dof.fx"), "Conflicting external shader should remain in TechniqueSorting=.");
+
+        // TryDetectActivePresetPath should pick newer GShade.ini over older ReShade.ini
+        string presetOld = Path.Combine(tmpDir, "old.ini");
+        string presetNew = Path.Combine(tmpDir, "new.ini");
+        File.WriteAllText(presetOld, "Techniques=\n");
+        File.WriteAllText(presetNew, "Techniques=\n");
+
+        string rsIni = Path.Combine(tmpDir, "ReShade.ini");
+        string gsIni = Path.Combine(tmpDir, "GShade.ini");
+        File.WriteAllText(rsIni, "[GENERAL]\nPresetPath=old.ini\n");
+        File.WriteAllText(gsIni, "[GENERAL]\nPresetPath=new.ini\n");
+        File.SetLastWriteTimeUtc(rsIni, DateTime.UtcNow.AddMinutes(-10));
+        File.SetLastWriteTimeUtc(gsIni, DateTime.UtcNow);
+
+        bool detected = PresetComposer.TryDetectActivePresetPath(tmpDir, out string detPath, out string srcIni);
+        Assert(detected && srcIni == "GShade.ini" && detPath.EndsWith("new.ini", StringComparison.OrdinalIgnoreCase),
+            $"Expected newer GShade.ini -> new.ini, got {srcIni} -> {detPath}");
+    }
+    finally
+    {
+        try { Directory.Delete(tmpDir, recursive: true); } catch { }
+    }
 });
 
 LocalDevTestHooks.Invoke(RunTest, Assert);

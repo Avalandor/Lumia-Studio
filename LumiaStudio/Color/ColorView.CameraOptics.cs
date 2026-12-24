@@ -282,9 +282,7 @@ public sealed partial class ColorView
             {
                 if (m > 0) ImGui.SameLine(0, gap);
                 bool active = look.AaMode == m;
-                Vector2 p0 = ImGui.GetCursorScreenPos();
-                Vector2 sz = new(pillW, 24f);
-                if (ImGui.InvisibleButton($"##aaMode_{m}", sz))
+                if (StudioTheme.DrawOptionPill($"##aaMode_{m}", aaModes[m], new Vector2(pillW, 24f), active, cyanAccent, aaTips[m]))
                 {
                     if (look.AaMode != m)
                     {
@@ -293,23 +291,6 @@ public sealed partial class ColorView
                         if (m == 0) look.AaDebugEdges = false;
                     }
                 }
-                bool hov = ImGui.IsItemHovered();
-                var dl = ImGui.GetWindowDrawList();
-                Vector4 bg = active
-                    ? new Vector4(cyanAccent.X, cyanAccent.Y, cyanAccent.Z, 0.20f)
-                    : (hov ? new Vector4(0.18f, 0.20f, 0.27f, 0.96f) : new Vector4(0.12f, 0.14f, 0.19f, 0.92f));
-                Vector4 brd = active
-                    ? new Vector4(cyanAccent.X, cyanAccent.Y, cyanAccent.Z, 0.80f)
-                    : new Vector4(0.28f, 0.31f, 0.40f, hov ? 0.72f : 0.50f);
-                Vector4 txt = active ? cyanAccent : (hov ? new Vector4(0.95f, 0.97f, 1f, 1f) : new Vector4(0.72f, 0.76f, 0.85f, 0.94f));
-
-                dl.AddRectFilled(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(bg), 4.5f);
-                dl.AddRect(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(brd), 4.5f);
-                Vector2 ts = ImGui.CalcTextSize(aaModes[m]);
-                dl.AddText(new Vector2(p0.X + (sz.X - ts.X) * 0.5f, p0.Y + (sz.Y - ts.Y) * 0.5f),
-                    ImGui.ColorConvertFloat4ToU32(txt), aaModes[m]);
-
-                if (hov) ImGui.SetTooltip(aaTips[m]);
             }
 
             ImGui.BeginDisabled(look.AaMode == 0);
@@ -371,9 +352,7 @@ public sealed partial class ColorView
             {
                 if (i > 0) ImGui.SameLine(0, gap);
                 bool active = activeStock == i;
-                Vector2 p0 = ImGui.GetCursorScreenPos();
-                Vector2 sz = new(pillW, 24f);
-                if (ImGui.InvisibleButton($"##grainIso_{i}", sz))
+                if (StudioTheme.DrawOptionPill($"##grainIso_{i}", isoLabels[i], new Vector2(pillW, 24f), active, goldAccent, isoTips[i]))
                 {
                     _state.PushUndo();
                     switch (i)
@@ -401,24 +380,6 @@ public sealed partial class ColorView
                             break;
                     }
                 }
-
-                bool hov = ImGui.IsItemHovered();
-                var dl = ImGui.GetWindowDrawList();
-                Vector4 bg = active
-                    ? new Vector4(goldAccent.X, goldAccent.Y, goldAccent.Z, 0.20f)
-                    : (hov ? new Vector4(0.18f, 0.20f, 0.27f, 0.96f) : new Vector4(0.12f, 0.14f, 0.19f, 0.92f));
-                Vector4 brd = active
-                    ? new Vector4(goldAccent.X, goldAccent.Y, goldAccent.Z, 0.80f)
-                    : new Vector4(0.28f, 0.31f, 0.40f, hov ? 0.72f : 0.50f);
-                Vector4 txt = active ? goldAccent : (hov ? new Vector4(0.95f, 0.97f, 1f, 1f) : new Vector4(0.72f, 0.76f, 0.85f, 0.94f));
-
-                dl.AddRectFilled(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(bg), 4.5f);
-                dl.AddRect(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(brd), 4.5f);
-                Vector2 ts = ImGui.CalcTextSize(isoLabels[i]);
-                dl.AddText(new Vector2(p0.X + (sz.X - ts.X) * 0.5f, p0.Y + (sz.Y - ts.Y) * 0.5f),
-                    ImGui.ColorConvertFloat4ToU32(txt), isoLabels[i]);
-
-                if (hov) ImGui.SetTooltip(isoTips[i]);
             }
 
             float gAmt = look.GrainAmount;
@@ -512,9 +473,8 @@ public sealed partial class ColorView
             {
                 if (i > 0) ImGui.SameLine(0, gap);
                 bool active = activeOpt == i;
-                Vector2 p0 = ImGui.GetCursorScreenPos();
-                Vector2 sz = new(pillW, 24f);
-                if (ImGui.InvisibleButton($"##optFin_{i}", sz))
+                Vector4 accent = (i == 2) ? blueAccent : tealAccent;
+                if (StudioTheme.DrawOptionPill($"##optFin_{i}", optLabels[i], new Vector2(pillW, 24f), active, accent, optTips[i]))
                 {
                     _state.PushUndo();
                     var pv = optPresets[i];
@@ -524,24 +484,6 @@ public sealed partial class ColorView
                     look.StreakLength = pv.stLen;
                     look.StreakThreshold = pv.stThr;
                 }
-
-                bool hov = ImGui.IsItemHovered();
-                Vector4 accent = (i == 2) ? blueAccent : tealAccent;
-                Vector4 bg = active
-                    ? new Vector4(accent.X, accent.Y, accent.Z, 0.20f)
-                    : (hov ? new Vector4(0.18f, 0.20f, 0.27f, 0.96f) : new Vector4(0.12f, 0.14f, 0.19f, 0.92f));
-                Vector4 brd = active
-                    ? new Vector4(accent.X, accent.Y, accent.Z, 0.80f)
-                    : new Vector4(0.28f, 0.31f, 0.40f, hov ? 0.72f : 0.50f);
-                Vector4 txt = active ? accent : (hov ? new Vector4(0.95f, 0.97f, 1f, 1f) : new Vector4(0.72f, 0.76f, 0.85f, 0.94f));
-
-                dl.AddRectFilled(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(bg), 4.5f);
-                dl.AddRect(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(brd), 4.5f);
-                Vector2 ts = ImGui.CalcTextSize(optLabels[i]);
-                dl.AddText(new Vector2(p0.X + (sz.X - ts.X) * 0.5f, p0.Y + (sz.Y - ts.Y) * 0.5f),
-                    ImGui.ColorConvertFloat4ToU32(txt), optLabels[i]);
-
-                if (hov) ImGui.SetTooltip(optTips[i]);
             }
 
             // Black Pro-Mist sliders
@@ -645,9 +587,7 @@ public sealed partial class ColorView
             {
                 if (i > 0) ImGui.SameLine(0, gap);
                 bool active = activeLeak == i;
-                Vector2 p0 = ImGui.GetCursorScreenPos();
-                Vector2 sz = new(pillW, 24f);
-                if (ImGui.InvisibleButton($"##leakStyle_{i}", sz))
+                if (StudioTheme.DrawOptionPill($"##leakStyle_{i}", leakLabels[i], new Vector2(pillW, 24f), active, coralAccent, leakTips[i]))
                 {
                     _state.PushUndo();
                     if (i == 0)
@@ -665,23 +605,6 @@ public sealed partial class ColorView
                         else if (i == 3) look.LeakSpread = 0.52f;
                     }
                 }
-
-                bool hov = ImGui.IsItemHovered();
-                Vector4 bg = active
-                    ? new Vector4(coralAccent.X, coralAccent.Y, coralAccent.Z, 0.22f)
-                    : (hov ? new Vector4(0.18f, 0.20f, 0.27f, 0.96f) : new Vector4(0.12f, 0.14f, 0.19f, 0.92f));
-                Vector4 brd = active
-                    ? new Vector4(coralAccent.X, coralAccent.Y, coralAccent.Z, 0.82f)
-                    : new Vector4(0.28f, 0.31f, 0.40f, hov ? 0.72f : 0.50f);
-                Vector4 txt = active ? coralAccent : (hov ? new Vector4(0.95f, 0.97f, 1f, 1f) : new Vector4(0.72f, 0.76f, 0.85f, 0.94f));
-
-                dl.AddRectFilled(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(bg), 4.5f);
-                dl.AddRect(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(brd), 4.5f);
-                Vector2 ts = ImGui.CalcTextSize(leakLabels[i]);
-                dl.AddText(new Vector2(p0.X + (sz.X - ts.X) * 0.5f, p0.Y + (sz.Y - ts.Y) * 0.5f),
-                    ImGui.ColorConvertFloat4ToU32(txt), leakLabels[i]);
-
-                if (hov) ImGui.SetTooltip(leakTips[i]);
             }
 
             float lkInt = look.LeakIntensity;
@@ -810,22 +733,26 @@ public sealed partial class ColorView
             {
                 bool canStart = inGpose && _state.DoFEnabled;
                 if (!canStart) ImGui.BeginDisabled();
-                ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.16f, 0.52f, 0.42f, 0.92f));
-                ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.22f, 0.66f, 0.54f, 1.00f));
+                ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.10f, 0.50f, 0.38f, 0.96f));
+                ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.14f, 0.60f, 0.46f, 1.00f));
+                ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.08f, 0.42f, 0.32f, 1.00f));
+                ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1.00f, 1.00f, 1.00f, 1.00f));
                 if (ImGui.Button("Capture Optical Stack (Freeze Pose First)"))
                     _stackedDof.RequestCapture();
-                ImGui.PopStyleColor(2);
+                ImGui.PopStyleColor(4);
                 if (!canStart) ImGui.EndDisabled();
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                     ImGui.SetTooltip("Steps the GPose camera microscopically across your physical lens aperture and accumulates frames in linear RGBA16F (50% less 4K/8K VRAM).\nProduces 100% real optical bokeh with ZERO hair/transparency haloing.\nRequires: GPose active, Lens DoF ON, and pose/motion frozen.");
             }
             else
             {
-                ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.66f, 0.22f, 0.22f, 0.95f));
-                ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.80f, 0.28f, 0.28f, 1.00f));
+                ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.70f, 0.20f, 0.22f, 0.96f));
+                ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.82f, 0.26f, 0.28f, 1.00f));
+                ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.58f, 0.16f, 0.18f, 1.00f));
+                ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1.00f, 1.00f, 1.00f, 1.00f));
                 if (ImGui.Button(_stackedDof.Phase == OpticalStackPhase.Hold ? "Clear Held Stack (Resume Live)" : "Cancel Optical Stack"))
                     _stackedDof.StopAndClear("Cleared.");
-                ImGui.PopStyleColor(2);
+                ImGui.PopStyleColor(4);
             }
 
             bool autoRestack = _stackedDof.AutoRestackOnUpscale;
@@ -843,10 +770,10 @@ public sealed partial class ColorView
             if (!string.IsNullOrEmpty(_stackedDof.StatusMessage))
             {
                 Vector4 msgCol = _stackedDof.Phase == OpticalStackPhase.Hold
-                    ? new Vector4(0.32f, 0.96f, 0.62f, 1f)
+                    ? StudioTheme.StatusGreen
                     : (_stackedDof.Phase == OpticalStackPhase.Idle
-                        ? new Vector4(1.00f, 0.78f, 0.30f, 1f)
-                        : new Vector4(0.45f, 0.88f, 1.00f, 1f));
+                        ? StudioTheme.StatusAmber
+                        : StudioTheme.AdaptText(new Vector4(0.45f, 0.88f, 1.00f, 1f)));
                 ImGui.PushStyleColor(ImGuiCol.Text, msgCol);
                 ImGui.TextWrapped(_stackedDof.StatusMessage);
                 ImGui.PopStyleColor();
@@ -867,12 +794,12 @@ public sealed partial class ColorView
                     string modeTag = _cam.TrackedUsingEyeBone
                         ? "3D Eye-AF"
                         : (_cam.TrackedUsingHeadBone ? "3D Head Bone" : "Height Offset");
-                    ImGui.TextColored(new Vector4(0.35f, 0.92f, 0.62f, 1f),
+                    ImGui.TextColored(StudioTheme.StatusGreen,
                         $"Tracking: {_cam.TrackedSubjectName} [{modeTag}] ({_cam.TrackedDistanceMeters:F2}m) @ UV ({_cam.TrackedScreenUV.X:F2}, {_cam.TrackedScreenUV.Y:F2})");
                 }
                 else
                 {
-                    ImGui.TextColored(new Vector4(1.00f, 0.75f, 0.30f, 1f),
+                    ImGui.TextColored(StudioTheme.StatusAmber,
                         "Target off-screen or unavailable — falling back to Screen Point AF.");
                 }
 
@@ -987,9 +914,9 @@ public sealed partial class ColorView
 
             // Show active format name cleanly to the RIGHT of the fixed icons
             ImGui.SameLine(0, 10); ImGui.SetCursorPosY(sTextY);
-            Vector4 fmtCol = opt.SensorWidth >= 48.0f
+            Vector4 fmtCol = StudioTheme.AdaptText(opt.SensorWidth >= 48.0f
                 ? new(1.00f, 0.80f, 0.30f, 1f)
-                : (opt.SensorWidth >= 31.0f ? new(0.28f, 0.88f, 1.00f, 1f) : new(0.32f, 0.94f, 0.62f, 1f));
+                : (opt.SensorWidth >= 31.0f ? new(0.28f, 0.88f, 1.00f, 1f) : new(0.32f, 0.94f, 0.62f, 1f)));
             ImGui.TextColored(fmtCol, opt.SensorFormatLabel);
 
             ImGui.SetCursorPos(new Vector2(sBaseX, sRowY + sensBtn.Y + 6f));
@@ -1001,7 +928,7 @@ public sealed partial class ColorView
             if (ImGui.Checkbox("Sync Focal Length to Live GPose Zoom / FOV", ref syncFov)) { _state.PushUndo(); opt.SyncFocalLengthToCamera = syncFov; }
 
             if (opt.SyncFocalLengthToCamera && _cam.HasCamera)
-                ImGui.TextColored(new Vector4(0.45f, 0.85f, 1.0f, 1f), $"Live Camera FOV: {_cam.FovDeg:F1}°  ->  Effective Focal Length: {effectiveFocalMm:F1} mm");
+                ImGui.TextColored(StudioTheme.AdaptText(new Vector4(0.45f, 0.85f, 1.0f, 1f)), $"Live Camera FOV: {_cam.FovDeg:F1}°  ->  Effective Focal Length: {effectiveFocalMm:F1} mm");
             else
             {
                 float fl = opt.FocalLength;
@@ -1049,9 +976,7 @@ public sealed partial class ColorView
             {
                 if (i > 0) ImGui.SameLine(0f, gap);
                 bool active = activeSwirl == i;
-                Vector2 p0 = ImGui.GetCursorScreenPos();
-                Vector2 sz = new(pillW, 24f);
-                if (ImGui.InvisibleButton($"##dof_swirl_{i}", sz))
+                if (StudioTheme.DrawOptionPill($"##dof_swirl_{i}", swirlLabels[i], new Vector2(pillW, 24f), active, goldAccent, swirlTips[i]))
                 {
                     _state.PushUndo();
                     switch (i)
@@ -1084,23 +1009,6 @@ public sealed partial class ColorView
                             break;
                     }
                 }
-
-                bool hov = ImGui.IsItemHovered();
-                Vector4 bg = active
-                    ? new Vector4(goldAccent.X, goldAccent.Y, goldAccent.Z, 0.22f)
-                    : (hov ? new Vector4(0.18f, 0.20f, 0.27f, 0.96f) : new Vector4(0.12f, 0.14f, 0.19f, 0.92f));
-                Vector4 brd = active
-                    ? new Vector4(goldAccent.X, goldAccent.Y, goldAccent.Z, 0.82f)
-                    : new Vector4(0.28f, 0.31f, 0.40f, hov ? 0.72f : 0.50f);
-                Vector4 txt = active ? goldAccent : (hov ? new Vector4(0.95f, 0.97f, 1f, 1f) : new Vector4(0.72f, 0.76f, 0.85f, 0.94f));
-
-                dl.AddRectFilled(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(bg), 4.5f);
-                dl.AddRect(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(brd), 4.5f);
-                Vector2 ts = ImGui.CalcTextSize(swirlLabels[i]);
-                dl.AddText(new Vector2(p0.X + (sz.X - ts.X) * 0.5f, p0.Y + (sz.Y - ts.Y) * 0.5f),
-                    ImGui.ColorConvertFloat4ToU32(txt), swirlLabels[i]);
-
-                if (hov) ImGui.SetTooltip(swirlTips[i]);
             }
 
             float swStr = opt.SwirlStrength;

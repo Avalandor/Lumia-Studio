@@ -24,20 +24,26 @@ public static partial class StudioIconButtons
 
         Vector2 c = (origin + maxPos) * 0.5f;
         float r = MathF.Min(size.X, size.Y) * 0.23f;
+        bool isLight = StudioTheme.IsLightTheme;
 
         uint fg = state == ToggleVisualState.Active
-            ? U32(1.00f, 0.85f, 0.34f, 1.00f)
+            ? (isLight ? U32(0.761f, 0.455f, 0.000f, 1.00f) : U32(1.00f, 0.85f, 0.34f, 1.00f))
             : (state == ToggleVisualState.Standby
-                ? U32(0.95f, 0.72f, 0.28f, 0.72f)
-                : U32(0.74f, 0.76f, 0.82f, hovered ? 0.86f : 0.62f));
+                ? (isLight ? U32(0.722f, 0.420f, 0.000f, 0.92f) : U32(0.95f, 0.72f, 0.28f, 0.72f))
+                : (isLight
+                    ? ImGui.ColorConvertFloat4ToU32(hovered ? StudioTheme.UiIconOffHover : StudioTheme.UiIconOff)
+                    : U32(0.74f, 0.76f, 0.82f, hovered ? 0.86f : 0.62f)));
 
         if (state == ToggleVisualState.Active)
-            dl.AddCircleFilled(c, r * 1.55f, U32(1.00f, 0.80f, 0.25f, 0.20f), 20);
+            dl.AddCircleFilled(c, r * 1.55f, isLight ? U32(0.851f, 0.541f, 0.000f, 0.14f) : U32(1.00f, 0.80f, 0.25f, 0.20f), 20);
 
         // Studio Softbox emitter + 4 rays
         Vector2 bMin = c - new Vector2(r * 0.95f, r * 0.72f);
         Vector2 bMax = c + new Vector2(r * 0.95f, r * 0.72f);
-        dl.AddRectFilled(bMin, bMax, state == ToggleVisualState.Active ? U32(1.00f, 0.86f, 0.42f, 0.35f) : U32(0.6f, 0.62f, 0.68f, 0.14f), 2.2f);
+        uint boxFill = state == ToggleVisualState.Active
+            ? (isLight ? U32(0.851f, 0.541f, 0.000f, 0.22f) : U32(1.00f, 0.86f, 0.42f, 0.35f))
+            : (isLight ? U32(0.306f, 0.365f, 0.459f, 0.14f) : U32(0.6f, 0.62f, 0.68f, 0.14f));
+        dl.AddRectFilled(bMin, bMax, boxFill, 2.2f);
         dl.AddRect(bMin, bMax, fg, 2.2f, ImDrawFlags.None, 1.45f);
 
         for (int k = 0; k < 4; k++)
@@ -68,15 +74,18 @@ public static partial class StudioIconButtons
 
         Vector2 c = (origin + maxPos) * 0.5f;
         float r = MathF.Min(size.X, size.Y) * 0.25f;
+        bool isLight = StudioTheme.IsLightTheme;
 
         uint fg = state == ToggleVisualState.Active
-            ? U32(0.32f, 0.96f, 0.65f, 1.00f)
+            ? (isLight ? U32(0.039f, 0.529f, 0.329f, 1.00f) : U32(0.32f, 0.96f, 0.65f, 1.00f))
             : (state == ToggleVisualState.Standby
-                ? U32(0.95f, 0.78f, 0.30f, 0.72f)
-                : U32(0.74f, 0.76f, 0.82f, hovered ? 0.86f : 0.62f));
+                ? (isLight ? U32(0.722f, 0.420f, 0.000f, 0.92f) : U32(0.95f, 0.78f, 0.30f, 0.72f))
+                : (isLight
+                    ? ImGui.ColorConvertFloat4ToU32(hovered ? StudioTheme.UiIconOffHover : StudioTheme.UiIconOff)
+                    : U32(0.74f, 0.76f, 0.82f, hovered ? 0.86f : 0.62f)));
 
         if (state == ToggleVisualState.Active)
-            dl.AddCircleFilled(c, r * 1.45f, U32(0.28f, 0.94f, 0.62f, 0.18f), 20);
+            dl.AddCircleFilled(c, r * 1.45f, isLight ? U32(0.039f, 0.529f, 0.329f, 0.15f) : U32(0.28f, 0.94f, 0.62f, 0.18f), 20);
 
         // Global Illumination Bounce Sphere + indirect bounce arc
         dl.AddCircle(c, r * 0.88f, fg, 20, 1.45f);
@@ -105,18 +114,17 @@ public static partial class StudioIconButtons
 
         Vector2 c = (origin + maxPos) * 0.5f;
         float r = MathF.Min(size.X, size.Y) * 0.28f;
+        bool isLight = StudioTheme.IsLightTheme;
 
-        uint fg = state == ToggleVisualState.Active
-            ? U32(1.00f, 0.88f, 0.45f, 1.00f)
+        Vector4 fgCol = state == ToggleVisualState.Active
+            ? (isLight ? new Vector4(0.722f, 0.420f, 0.000f, 1.00f) : new Vector4(1.00f, 0.88f, 0.45f, 1.00f))
             : (state == ToggleVisualState.Standby
-                ? U32(0.95f, 0.78f, 0.30f, 0.72f)
-                : U32(0.74f, 0.76f, 0.82f, hovered ? 0.86f : 0.62f));
+                ? (isLight ? new Vector4(0.722f, 0.420f, 0.000f, 0.90f) : new Vector4(0.95f, 0.78f, 0.30f, 0.72f))
+                : (isLight
+                    ? (hovered ? StudioTheme.UiIconOffHover : StudioTheme.UiIconOff)
+                    : new Vector4(0.74f, 0.76f, 0.82f, hovered ? 0.86f : 0.62f)));
 
-        DrawTabIconGodRays(dl, c, r * 1.08f, new Vector4(
-            ((fg >> 0) & 0xFF) / 255f,
-            ((fg >> 8) & 0xFF) / 255f,
-            ((fg >> 16) & 0xFF) / 255f,
-            ((fg >> 24) & 0xFF) / 255f), state == ToggleVisualState.Active);
+        DrawTabIconGodRays(dl, c, r * 1.08f, fgCol, state == ToggleVisualState.Active);
 
         if (hovered && !string.IsNullOrEmpty(tooltip))
             ImGui.SetTooltip(tooltip);
@@ -155,13 +163,18 @@ public static partial class StudioIconButtons
             activeFill:   new Vector4(0.26f, 0.16f, 0.10f, 1.00f));
 
         Vector2 c = (origin + maxPos) * 0.5f;
-        uint fg = active ? U32(1.00f, 0.72f, 0.36f, 1f) : U32(0.74f, 0.76f, 0.82f, hovered ? 0.88f : 0.64f);
+        bool isLight = StudioTheme.IsLightTheme;
+        uint fg = active
+            ? (isLight ? U32(0.76f, 0.34f, 0.04f, 1f) : U32(1.00f, 0.72f, 0.36f, 1f))
+            : (isLight
+                ? ImGui.ColorConvertFloat4ToU32(hovered ? StudioTheme.UiIconOffHover : StudioTheme.UiIconOff)
+                : U32(0.74f, 0.76f, 0.82f, hovered ? 0.88f : 0.64f));
 
         // Eye outline + slash when gizmos hidden
         dl.AddCircle(c, 5.8f, fg, 16, 1.35f);
         dl.AddCircleFilled(c, 2.2f, fg, 10);
         if (active)
-            dl.AddLine(c - new Vector2(7.5f, 6.5f), c + new Vector2(7.5f, 6.5f), U32(1.00f, 0.45f, 0.35f, 1f), 1.8f);
+            dl.AddLine(c - new Vector2(7.5f, 6.5f), c + new Vector2(7.5f, 6.5f), isLight ? U32(0.78f, 0.16f, 0.18f, 1f) : U32(1.00f, 0.45f, 0.35f, 1f), 1.8f);
 
         if (hovered && !string.IsNullOrEmpty(tooltip))
             ImGui.SetTooltip(tooltip);
@@ -189,7 +202,7 @@ public static partial class StudioIconButtons
             "Lighting, SSGI & GodRays Presets",
         ];
 
-        Vector4 lightAccent = new(1.00f, 0.78f, 0.28f, 1f); // Uniform Lighting & GI Amber Gold
+        Vector4 lightAccent = StudioTheme.AccentLighting;
         Vector4[] accents =
         [
             lightAccent,
@@ -234,7 +247,7 @@ public static partial class StudioIconButtons
             float r = 10.2f;
             Vector4 iconCol = isAct
                 ? accents[i]
-                : (hov ? new Vector4(0.86f, 0.88f, 0.92f, 1f) : new Vector4(0.62f, 0.65f, 0.72f, 0.92f));
+                : (hov ? StudioTheme.UiIconOffHover : StudioTheme.UiIconOff);
             uint uCol = ImGui.ColorConvertFloat4ToU32(iconCol);
 
             switch (i)
@@ -776,7 +789,7 @@ public static partial class StudioIconButtons
         bool clicked = DrawToolButtonBase(id, size, false, enabled, false, Vector4.One, tooltip, out var c, out uint col, out _);
         var dl = ImGui.GetWindowDrawList();
         dl.AddRect(c + new Vector2(-4.8f, -4.5f), c + new Vector2(1.8f, 2.0f), col, 1.2f, ImDrawFlags.None, 1.25f);
-        dl.AddRectFilled(c + new Vector2(-1.6f, -1.5f), c + new Vector2(4.8f, 4.8f), U32(0.14f, 0.14f, 0.17f, 1f), 1.2f);
+        dl.AddRectFilled(c + new Vector2(-1.6f, -1.5f), c + new Vector2(4.8f, 4.8f), ImGui.ColorConvertFloat4ToU32(StudioTheme.UiIconSurface), 1.2f);
         dl.AddRect(c + new Vector2(-1.6f, -1.5f), c + new Vector2(4.8f, 4.8f), col, 1.2f, ImDrawFlags.None, 1.35f);
         return clicked;
     }
@@ -806,7 +819,9 @@ public static partial class StudioIconButtons
         var dl = ImGui.GetWindowDrawList();
 
         // Base color components for penumbra feather rings
-        Vector4 baseRgb = active ? new Vector4(0.75f, 0.80f, 1.00f, 1f) : new Vector4(0.76f, 0.78f, 0.84f, 1f);
+        Vector4 baseRgb = active
+            ? StudioTheme.ResolveAccent(accent)
+            : (StudioTheme.IsLightTheme ? StudioTheme.UiIconOff : new Vector4(0.76f, 0.78f, 0.84f, 1f));
 
         if (styleKind == 0) // Hard / Crisp: sharp solid core + razor-sharp offset shadow circle
         {

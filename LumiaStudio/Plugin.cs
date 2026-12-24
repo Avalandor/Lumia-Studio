@@ -494,6 +494,7 @@ public sealed partial class Plugin : IDalamudPlugin
         SafeDispose(_bridgeLoader);
         SafeDispose(_iesManager);
         SafeDispose(_stackedDof);
+        SafeDispose(_composerView);
         SafeDispose(_composerIpc);
         SafeDispose(_engineV2Ipc);
         SafeDispose(_particlesIpc);

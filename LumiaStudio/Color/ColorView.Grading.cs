@@ -114,7 +114,7 @@ public sealed partial class ColorView
                 if (look.MaskAutoTrack && _cam.HasTargetTrack)
                 {
                     ImGui.SameLine(0, 8);
-                    ImGui.TextColored(new Vector4(0.32f, 0.94f, 0.62f, 1f), $"Locked: {_cam.TrackedDistanceMeters:F2} m");
+                    ImGui.TextColored(StudioTheme.StatusGreen, $"Locked: {_cam.TrackedDistanceMeters:F2} m");
                 }
                 else if (!look.MaskAutoTrack)
                 {

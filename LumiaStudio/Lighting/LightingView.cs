@@ -203,7 +203,7 @@ public sealed partial class LightingView
         _activeTab = StudioIconButtons.DrawLightingTabBar(_activeTab);
         ImGui.Spacing();
 
-        if (ImGui.BeginChild("##LightingTabScrollContent", Vector2.Zero, false))
+        if (StudioTheme.BeginScrollChild("##LightingTabScrollContent", Vector2.Zero))
         {
             if (_activeTab != prevTab)
                 ImGui.SetScrollY(0f);
@@ -285,9 +285,9 @@ public sealed partial class LightingView
         ImGui.SetCursorPosY(ctrlY);
         ImGui.AlignTextToFramePadding();
         if (lightState == StudioIconButtons.ToggleVisualState.Active || ssgiState == StudioIconButtons.ToggleVisualState.Active || raysState == StudioIconButtons.ToggleVisualState.Active)
-            ImGui.TextColored(new Vector4(0.25f, 0.95f, 0.55f, 1f), _clientState.IsGPosing ? "LIVE (GPose)" : "LIVE");
+            ImGui.TextColored(StudioTheme.StatusGreen, _clientState.IsGPosing ? "LIVE (GPose)" : "LIVE");
         else if (lightState == StudioIconButtons.ToggleVisualState.Standby || ssgiState == StudioIconButtons.ToggleVisualState.Standby || raysState == StudioIconButtons.ToggleVisualState.Standby)
-            ImGui.TextColored(new Vector4(1.00f, 0.78f, 0.25f, 1f), "STANDBY");
+            ImGui.TextColored(StudioTheme.StatusAmber, "STANDBY");
         else
             ImGui.TextDisabled("OFF");
 

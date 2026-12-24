@@ -1,8 +1,8 @@
 // ============================================================================
-//  Lumia_OpticsDOF.fx  (v1.3.0)
-//  @version 1.1.0
+//  Lumia_OpticsDOF.fx  (v1.3.3)
+//  @version 1.3.3
 //  Pure Plugin-Driven Physically-Based Camera Optics & Depth of Field Renderer
-//  for FFXIV — 100% Controlled by LumiaColor Dalamud Plugin (/hcolor)
+//  for FFXIV — 100% Controlled by Lumia Studio Dalamud Plugin (/lumia)
 //  via LumiaStudioBridge.addon64 v1.4.0+ (Channel 3: LumiaOpticsIPC_v1)
 //
 //  Features (Zero UI Sliders, Zero External Textures):
@@ -22,6 +22,8 @@
 // ============================================================================
 
 #include "ReShade.fxh"
+
+#define HOD_ASPECT (float(BUFFER_WIDTH) * BUFFER_RCP_HEIGHT)
 
 uniform float frametime < source = "frametime"; >;
 
@@ -194,7 +196,7 @@ namespace LumiaOpticsDOF
         return sdrLin + hdrExcess * gate;
     }
 
-    // Smooth highlight knee returning >1.0 HDR bokeh orbs gently into SDR without altering [0..0.92]
+    // Smooth C1-continuous highlight knee returning >1.0 HDR bokeh orbs gently into SDR without altering [0..0.92]
     float3 CompressHdrToSdrLinear(float3 lin)
     {
         if (HDB_HasHdrScene == 0)
@@ -203,7 +205,7 @@ namespace LumiaOpticsDOF
         if (peak <= 0.92)
             return lin;
         float excess  = peak - 0.92;
-        float newPeak = 0.92 + 0.08 * (excess / (excess + 0.35));
+        float newPeak = 0.92 + 0.08 * (excess / (excess + 0.08));
         return lin * (newPeak / max(peak, 1e-5));
     }
 
@@ -238,7 +240,7 @@ namespace LumiaOpticsDOF
 
         if (autoFocus)
         {
-            float2 aspectR = float2(afRadius, afRadius * BUFFER_ASPECT_RATIO);
+            float2 aspectR = float2(afRadius, afRadius * HOD_ASPECT);
 
             float s[9];
             s[0] = ReShade::GetLinearizedDepth(focusPt);
@@ -270,7 +272,7 @@ namespace LumiaOpticsDOF
                 if (minD >= 0.985)
                 {
                     float  rescueR  = max(afRadius * 3.5, 0.045);
-                    float2 rescueAR = float2(rescueR, rescueR * BUFFER_ASPECT_RATIO);
+                    float2 rescueAR = float2(rescueR, rescueR * HOD_ASPECT);
                     float  r[8];
                     r[0] = ReShade::GetLinearizedDepth(saturate(focusPt + float2( rescueAR.x, 0.0)));
                     r[1] = ReShade::GetLinearizedDepth(saturate(focusPt + float2(-rescueAR.x, 0.0)));
@@ -428,11 +430,12 @@ namespace LumiaOpticsDOF
         float maxCoC = max(max(coc0, coc1), max(coc2, coc3));
         float repCoC = (abs(minCoC) > abs(maxCoC)) ? minCoC : maxCoC;
 
-        // Karis luma + CoC-similarity weighting prevents HDR neon background from bleeding into in-focus texels
-        float w0 = exp(-abs(coc0 - repCoC) * 0.75) / (1.0 + max(c0.r, max(c0.g, c0.b)));
-        float w1 = exp(-abs(coc1 - repCoC) * 0.75) / (1.0 + max(c1.r, max(c1.g, c1.b)));
-        float w2 = exp(-abs(coc2 - repCoC) * 0.75) / (1.0 + max(c2.r, max(c2.g, c2.b)));
-        float w3 = exp(-abs(coc3 - repCoC) * 0.75) / (1.0 + max(c3.r, max(c3.g, c3.b)));
+        // Karis luma + resolution-invariant CoC-similarity weighting prevents HDR neon bleed into in-focus texels
+        float preDecay = 0.75 / GetResScale();
+        float w0 = exp(-abs(coc0 - repCoC) * preDecay) / (1.0 + max(c0.r, max(c0.g, c0.b)));
+        float w1 = exp(-abs(coc1 - repCoC) * preDecay) / (1.0 + max(c1.r, max(c1.g, c1.b)));
+        float w2 = exp(-abs(coc2 - repCoC) * preDecay) / (1.0 + max(c2.r, max(c2.g, c2.b)));
+        float w3 = exp(-abs(coc3 - repCoC) * preDecay) / (1.0 + max(c3.r, max(c3.g, c3.b)));
 
         float3 avgColor = (c0 * w0 + c1 * w1 + c2 * w2 + c3 * w3) / max(w0 + w1 + w2 + w3, 1e-5);
 
@@ -455,7 +458,7 @@ namespace LumiaOpticsDOF
         [unroll]
         for (int i = -10; i <= 10; i++)
         {
-            float sCoC = tex2Dlod(sHalfColor, float4(uv.x + (float)i * stepU, uv.y, 0, 0)).a;
+            float sCoC = tex2Dlod(sHalfColorPt, float4(uv.x + (float)i * stepU, uv.y, 0, 0)).a;
             maxFg = max(maxFg, max(-sCoC, 0.0));
         }
 
@@ -490,13 +493,15 @@ namespace LumiaOpticsDOF
         if (HDB_Active != 1 || GetStackMode() != 0u)
             discard;
 
-        float4 center    = tex2Dlod(sHalfColor, float4(uv, 0, 0));
+        float  rs        = GetResScale();
+        float  invRs     = rcp(rs);
+        float4 center    = tex2Dlod(sHalfColorPt, float4(uv, 0, 0));
         float  centerCoC = center.a;
         float  cR        = abs(centerCoC);
         float  fgDilated = tex2Dlod(sFgDilate, float4(uv, 0, 0)).x;
 
         float searchRadius = max(cR, fgDilated);
-        if (searchRadius < 0.5)
+        if (searchRadius < 0.5 * rs)
             return float4(center.rgb, 0.0);
 
         float maxBlur        = GetScaledMaxBlur();
@@ -512,20 +517,12 @@ namespace LumiaOpticsDOF
         int   blades         = clamp(HDB_BokehInt.x, 0, 12);
         bool  useJitter      = (HDB_BokehInt.y != 0);
 
-        float centerLuma = dot(center.rgb, LUMA_W);
-        float wc = 1.0 + (hlBoost * smoothstep(hlThresh, 1.0, centerLuma)) / (1.0 + centerLuma * 0.25);
-
-        float3 farAcc  = (centerCoC >= 0.0) ? (center.rgb * wc) : float3(0.0, 0.0, 0.0);
-        float  farW    = (centerCoC >= 0.0) ? wc : 0.0;
-        float3 nearAcc = (centerCoC <  0.0) ? (center.rgb * wc) : float3(0.0, 0.0, 0.0);
-        float  nearW   = (centerCoC <  0.0) ? wc : 0.0;
-        float  nearCov = (centerCoC <  0.0) ? 1.0 : 0.0;
-
         float2 fromCenterPx = (uv - 0.5) * float2(BUFFER_WIDTH, BUFFER_HEIGHT);
         float  distCenterPx = length(fromCenterPx);
         float2 dirR         = fromCenterPx / max(distCenterPx, 1e-4);
         float2 dirT         = float2(-dirR.y, dirR.x);
-        float  cat          = saturate(length((uv - 0.5) * 2.0) * 0.7071);
+        float  maxRadiusPx  = length(0.5 * float2(BUFFER_WIDTH, BUFFER_HEIGHT));
+        float  cat          = saturate(distCenterPx / max(maxRadiusPx, 1e-4));
 
         // Swirly Vintage Bokeh (Helios 44-2 / Petzval tangential astigmatism & curved-arc vignetting)
         float swirlStr      = GetSwirlStrength();
@@ -535,6 +532,16 @@ namespace LumiaOpticsDOF
         float swirlStart    = lerp(0.08, 0.78, swirlSafe);
         float swirlAmt      = (swirlStr > 0.001) ? (smoothstep(swirlStart, swirlStart + 0.92, radialIso) * swirlStr) : 0.0;
         float effEdgeBright = saturate(edgeBright + swirlAmt * 0.28);
+
+        float centerLuma = dot(center.rgb, LUMA_W);
+        float centerEdge = lerp(1.0, 0.25, effEdgeBright);
+        float wc = centerEdge * (1.0 + (hlBoost * smoothstep(hlThresh, 1.0, centerLuma)) / (1.0 + centerLuma * 0.25));
+
+        float3 farAcc  = (centerCoC >= 0.0) ? (center.rgb * wc) : float3(0.0, 0.0, 0.0);
+        float  farW    = (centerCoC >= 0.0) ? wc : 0.0;
+        float3 nearAcc = (centerCoC <  0.0) ? (center.rgb * wc) : float3(0.0, 0.0, 0.0);
+        float  nearW   = (centerCoC <  0.0) ? wc : 0.0;
+        float  nearCov = (centerCoC <  0.0) ? 1.0 : 0.0;
 
         float noise      = useJitter ? (IGN(pos.xy) * TWO_PI) : 0.0;
         float seg        = (blades >= 3) ? (TWO_PI / (float)blades) : 0.0;
@@ -568,8 +575,8 @@ namespace LumiaOpticsDOF
                 float tanScale = 1.0 + swirlAmt * 0.85;
                 float sR = radComp * radScale;
                 float sT = tanComp * tanScale;
-                // Concentric arc bending: curves almond bokeh tips smoothly along the Petzval swirl ring
-                sR -= (sT * sT) * (swirlAmt * 0.22);
+                // Concentric arc bending (+= curves almond tips inward around frame center in gather space)
+                sR += (sT * sT) * (swirlAmt * 0.22);
                 o = dirR * sR + dirT * sT;
             }
             else
@@ -579,7 +586,7 @@ namespace LumiaOpticsDOF
 
             float2 suv = uv + (o * searchRadius) * ReShade::PixelSize;
 
-            float4 s    = tex2Dlod(sHalfColor, float4(suv, 0, 0));
+            float4 s    = tex2Dlod(sHalfColorPt, float4(suv, 0, 0));
             float3 sl   = s.rgb;
             float  sCoC = s.a;
             float  sAbs = abs(sCoC);
@@ -604,29 +611,30 @@ namespace LumiaOpticsDOF
             if (sCoC >= 0.0)
             {
                 // Strict background-to-foreground depth rejection prevents bright blurred neon from bleeding onto sharp edges
-                bool  isFarBleed      = (sCoC > centerBgCoC + 1.0);
-                float depthBleedGuard = isFarBleed ? smoothstep(0.5, 2.0, centerBgCoC) : 1.0;
-                float hlBg            = (centerBgCoC < 1.5 && isFarBleed) ? 1.0 : hl;
-                float wBg             = saturate(min(centerBgCoC, sCoC) - distShape + 0.35) * depthBleedGuard;
+                bool  isFarBleed      = (sCoC > centerBgCoC + 1.0 * rs);
+                float depthBleedGuard = isFarBleed ? smoothstep(0.5 * rs, 2.0 * rs, centerBgCoC) : 1.0;
+                float hlBg            = (centerBgCoC < 1.5 * rs && isFarBleed) ? 1.0 : hl;
+                float wBg             = saturate((min(centerBgCoC, sCoC) - distShape) * invRs + 0.35) * depthBleedGuard;
                 float w               = wBg * edge * hlBg;
                 farAcc += sl * w;
                 farW += w;
             }
             else
             {
-                float wFg = saturate(sAbs - distShape + 1.0);
+                float wFg = saturate((sAbs - distShape) * invRs + 1.0);
                 float w = wFg * optWeight;
                 nearAcc += sl * w;
                 nearW += w;
-                nearCov += wFg;
+                float areaRatio = (searchRadius * searchRadius) / max(sAbs * sAbs, rs * rs);
+                nearCov += wFg * min(areaRatio, 16.0);
             }
         }
 
         float3 farColor  = (farW > 1e-5)  ? (farAcc / farW)   : center.rgb;
         float3 nearColor = (nearW > 1e-5) ? (nearAcc / nearW) : farColor;
 
-        float nearAlpha = saturate((nearCov / (float)(samples + 1)) * 2.0) * saturate(fgDilated / 1.5);
-        float bgFactor  = smoothstep(0.5, 2.0, centerCoC);
+        float nearAlpha = saturate((nearCov / (float)(samples + 1)) * 2.0) * saturate(fgDilated / (1.5 * rs));
+        float bgFactor  = smoothstep(0.5 * rs, 2.0 * rs, centerCoC);
         float3 outColor = (nearW > 1e-5)
             ? lerp(nearColor, lerp(farColor, nearColor, nearAlpha), bgFactor)
             : farColor;
@@ -666,10 +674,11 @@ namespace LumiaOpticsDOF
         float4 s2 = tex2Dlod(sHalfBokeh, float4(u2, 0, 0));
         float4 s3 = tex2Dlod(sHalfBokeh, float4(u3, 0, 0));
 
-        float w0 = exp(-abs(tex2Dlod(sHalfColorPt, float4(u0, 0, 0)).a - cCoC) * 0.65);
-        float w1 = exp(-abs(tex2Dlod(sHalfColorPt, float4(u1, 0, 0)).a - cCoC) * 0.65);
-        float w2 = exp(-abs(tex2Dlod(sHalfColorPt, float4(u2, 0, 0)).a - cCoC) * 0.65);
-        float w3 = exp(-abs(tex2Dlod(sHalfColorPt, float4(u3, 0, 0)).a - cCoC) * 0.65);
+        float postDecay = 0.65 / rs;
+        float w0 = exp(-abs(tex2Dlod(sHalfColorPt, float4(u0, 0, 0)).a - cCoC) * postDecay);
+        float w1 = exp(-abs(tex2Dlod(sHalfColorPt, float4(u1, 0, 0)).a - cCoC) * postDecay);
+        float w2 = exp(-abs(tex2Dlod(sHalfColorPt, float4(u2, 0, 0)).a - cCoC) * postDecay);
+        float w3 = exp(-abs(tex2Dlod(sHalfColorPt, float4(u3, 0, 0)).a - cCoC) * postDecay);
 
         float4 filtered = (center + s0 * w0 + s1 * w1 + s2 * w2 + s3 * w3) / max(1.0 + w0 + w1 + w2 + w3, 1e-5);
         return lerp(center, filtered, smoothAmt);
@@ -706,10 +715,11 @@ namespace LumiaOpticsDOF
         float f01 = (1.0 - fracUV.x) * fracUV.y;
         float f11 = fracUV.x         * fracUV.y;
 
-        float w00 = f00 * exp(-d00 * 0.85);
-        float w10 = f10 * exp(-d10 * 0.85);
-        float w01 = f01 * exp(-d01 * 0.85);
-        float w11 = f11 * exp(-d11 * 0.85);
+        float upDecay = 0.85 / GetResScale();
+        float w00 = f00 * exp(-d00 * upDecay);
+        float w10 = f10 * exp(-d10 * upDecay);
+        float w01 = f01 * exp(-d01 * upDecay);
+        float w11 = f11 * exp(-d11 * upDecay);
 
         float wSum = w00 + w10 + w01 + w11;
         if (wSum < 1e-4)
@@ -851,7 +861,7 @@ namespace LumiaOpticsDOF
             float2 dPx = abs(uv - focusPt) * float2(BUFFER_WIDTH, BUFFER_HEIGHT);
             bool crosshair = (dPx.x < 1.5 && dPx.y < 14.0) || (dPx.y < 1.5 && dPx.x < 14.0);
 
-            float2 normDiff = (uv - focusPt) / float2(1.0, BUFFER_ASPECT_RATIO);
+            float2 normDiff = (uv - focusPt) / float2(1.0, HOD_ASPECT);
             bool ring = autoFocus && (abs(length(normDiff) - afRadius) < ReShade::PixelSize.x * 1.5);
 
             if (crosshair || ring)
@@ -861,7 +871,7 @@ namespace LumiaOpticsDOF
         // Debug 3: Focus Peaking (highlights sharp in-focus edges in green)
         if (dbgMode == 3)
         {
-            float inFocusMask = 1.0 - smoothstep(0.25, 1.25, cR);
+            float inFocusMask = 1.0 - smoothstep(0.25 * rs, 1.25 * rs, cR);
             if (inFocusMask > 0.01)
             {
                 float2 px = ReShade::PixelSize;
@@ -883,8 +893,8 @@ namespace LumiaOpticsDOF
 //  TECHNIQUE
 // ============================================================================
 technique Lumia_OpticsDOF <
-    ui_label = "Lumia Optics DOF v1.1.0 (Plugin-Driven + Swirly Vintage Bokeh + Portrait Auto-Blur + HDR Stack)";
-    ui_tooltip = "100% Plugin-Driven Camera Optics Depth of Field, Portrait Auto-Blur (Subject Keep-Sharp) & GPose Stacked Optical Bokeh controlled via /lcolor (LumiaStudioBridge v1.0.0+). Features 4K/8K scaling, optical stack, Native Pre-Tonemap HDR Bokeh, and zero-cost passthrough outside GPose.";
+    ui_label = "Lumia Optics DOF v1.3.3 (Plugin-Driven + Swirly Vintage Bokeh + Portrait Auto-Blur + HDR Stack)";
+    ui_tooltip = "100% Plugin-Driven Camera Optics Depth of Field, Portrait Auto-Blur (Subject Keep-Sharp) & GPose Stacked Optical Bokeh controlled via /lumia (LumiaStudioBridge v1.3.3+). Features 4K/8K scaling, optical stack, Native Pre-Tonemap HDR Bokeh, and zero-cost passthrough outside GPose.";
 >
 {
     pass Focus

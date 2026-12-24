@@ -1,8 +1,8 @@
 // ============================================================================
-//  Lumia_VerticalPreview.fx  (v1.0.2)
-//  @version 1.0.0
+//  Lumia_VerticalPreview.fx  (v1.3.3)
+//  @version 1.3.3
 //  Live 90-Degree Rotated Vertical Previewer & Composition Guide for FFXIV GPose
-//  100% Controlled by Lumia Studio Dalamud Plugin (/hstudio)
+//  100% Controlled by Lumia Studio Dalamud Plugin (/lumia)
 //  via LumiaStudioBridge.addon64 v1.3.3+ (Channel 6: HVP_*)
 //
 //  Features:
@@ -44,6 +44,7 @@ namespace LumiaVerticalPreview
     float4 PS_VerticalPreview(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
         float4 orig = tex2Dlod(ReShade::BackBuffer, float4(uv, 0.0, 0.0));
+        [branch]
         if (HVP_Active != 1)
             return float4(orig.rgb, 1.0);
 
@@ -88,8 +89,10 @@ namespace LumiaVerticalPreview
         bool inside = (uv.x >= fx0 && uv.x <= fx1 && uv.y >= fy0 && uv.y <= fy1);
 
         float3 color;
+        [branch]
         if (inside)
         {
+            [branch]
             if (rotMode == 0)
             {
                 color = orig.rgb;
@@ -121,17 +124,23 @@ namespace LumiaVerticalPreview
                     ? float2(rv, 1.0 - ru)
                     : float2(1.0 - rv, ru);
 
-                // 4-tap 2x2 Rotated Grid Supersampling (RGSS) scaled to exact downscale pixel footprint
-                // eliminates hair/detail aliasing & shimmering in rotated vertical preview!
+                // Use crisp 1-tap lookup when upscaling/1:1; 4-tap 2x2 RGSS only when downscaling
                 float2 footUV = float2(
                     vSpan / max(frameH_uv * screenH, 1.0),
                     uSpan / max(frameW_uv * screenW, 1.0)
                 );
-                float3 s0 = tex2Dlod(ReShade::BackBuffer, float4(saturate(srcUV + float2( 0.125, -0.375) * footUV), 0.0, 0.0)).rgb;
-                float3 s1 = tex2Dlod(ReShade::BackBuffer, float4(saturate(srcUV + float2(-0.125,  0.375) * footUV), 0.0, 0.0)).rgb;
-                float3 s2 = tex2Dlod(ReShade::BackBuffer, float4(saturate(srcUV + float2( 0.375,  0.125) * footUV), 0.0, 0.0)).rgb;
-                float3 s3 = tex2Dlod(ReShade::BackBuffer, float4(saturate(srcUV + float2(-0.375, -0.125) * footUV), 0.0, 0.0)).rgb;
-                color = (s0 + s1 + s2 + s3) * 0.25;
+                if (max(footUV.x * screenW, footUV.y * screenH) <= 1.05)
+                {
+                    color = tex2Dlod(ReShade::BackBuffer, float4(saturate(srcUV), 0.0, 0.0)).rgb;
+                }
+                else
+                {
+                    float3 s0 = tex2Dlod(ReShade::BackBuffer, float4(saturate(srcUV + float2( 0.125, -0.375) * footUV), 0.0, 0.0)).rgb;
+                    float3 s1 = tex2Dlod(ReShade::BackBuffer, float4(saturate(srcUV + float2(-0.125,  0.375) * footUV), 0.0, 0.0)).rgb;
+                    float3 s2 = tex2Dlod(ReShade::BackBuffer, float4(saturate(srcUV + float2( 0.375,  0.125) * footUV), 0.0, 0.0)).rgb;
+                    float3 s3 = tex2Dlod(ReShade::BackBuffer, float4(saturate(srcUV + float2(-0.375, -0.125) * footUV), 0.0, 0.0)).rgb;
+                    color = (s0 + s1 + s2 + s3) * 0.25;
+                }
             }
         }
         else
@@ -154,6 +163,7 @@ namespace LumiaVerticalPreview
         float cy = 0.5 * (y0 + y1);
 
         // Composition Guides
+        [branch]
         if (guideMode > 0 && guideAlpha > 0.005)
         {
             float gm = 0.0;
@@ -213,9 +223,9 @@ namespace LumiaVerticalPreview
                 float sy0 = y0 + fh * 0.05;
                 float sx1 = x1 - fw * 0.05;
                 float sy1 = y1 - fh * 0.05;
-                if (px.y >= sy0 && px.y <= sy1)
+                if (px.y >= sy0 - lineScale && px.y <= sy1 + lineScale)
                     gm = max(gm, max(LineMask(abs(px.x - sx0), gw), LineMask(abs(px.x - sx1), gw)));
-                if (px.x >= sx0 && px.x <= sx1)
+                if (px.x >= sx0 - lineScale && px.x <= sx1 + lineScale)
                     gm = max(gm, max(LineMask(abs(px.y - sy0), gw), LineMask(abs(px.y - sy1), gw)));
             }
 
@@ -224,6 +234,7 @@ namespace LumiaVerticalPreview
         }
 
         // Frame Border
+        [branch]
         if (borderAlpha > 0.005)
         {
             float bm = 0.0;
@@ -241,7 +252,7 @@ namespace LumiaVerticalPreview
 }
 
 technique Lumia_VerticalPreview <
-    ui_label = "Lumia Vertical Previewer v1.0.0 (Hidden In Screenshots)";
+    ui_label = "Lumia Vertical Previewer v1.3.3 (Hidden In Screenshots)";
     ui_tooltip = "Live 90-degree rotated Vertical Previewer & Composition Guide driven by Lumia Studio (/lumia). Automatically hidden in all ReShade/GShade screenshots.";
     enabled_in_screenshot = false;
 >

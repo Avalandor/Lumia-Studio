@@ -209,7 +209,7 @@ public sealed class StickerOverlay
 
         if (cfg.StickersEnabled && cfg.StickersGposeOnly && !inGpose)
         {
-            ImGui.TextColored(new Vector4(0.95f, 0.78f, 0.34f, 1f), "Standby: enter /gpose to show Sticker layers.");
+            ImGui.TextColored(StudioTheme.StatusAmber, "Standby: enter /gpose to show Sticker layers.");
         }
 
         // Top quick options
@@ -467,7 +467,9 @@ public sealed class StickerOverlay
             if (ImGui.SmallButton("Open Stickers Folder##stk_dir"))
                 SafeShellHelper.TryOpenDirectory(_overlayDir, createIfMissing: true, out _);
 
-            ImGui.TextDisabled("Click a sticker to apply to the selected layer (or create Layer 1). Drop any transparent .png in the folder.");
+            ImGui.PushStyleColor(ImGuiCol.Text, StudioTheme.UiTextMuted);
+            ImGui.TextWrapped("Click a sticker to apply to the selected layer (or create Layer 1). Drop any transparent .png in the folder.");
+            ImGui.PopStyleColor();
 
             string activeFile = (cfg.StickerLayers.Count > 0 && _selectedLayerIdx >= 0 && _selectedLayerIdx < cfg.StickerLayers.Count)
                 ? cfg.StickerLayers[_selectedLayerIdx].FileName
@@ -575,7 +577,10 @@ public sealed class StickerOverlay
                         shortLabel += "..";
                     }
                     Vector2 tsz = ImGui.CalcTextSize(shortLabel);
-                    uint tCol = ImGui.ColorConvertFloat4ToU32(selected ? new Vector4(1f, 1f, 1f, 1f) : new Vector4(0.84f, 0.86f, 0.92f, 0.92f));
+                    Vector4 labelCol = StudioTheme.IsLightTheme
+                        ? (selected ? StudioTheme.ResolveAccent(accent) : StudioTheme.UiTextPrimary)
+                        : (selected ? new Vector4(1f, 1f, 1f, 1f) : new Vector4(0.84f, 0.86f, 0.92f, 0.92f));
+                    uint tCol = ImGui.ColorConvertFloat4ToU32(labelCol);
                     dl.AddText(new Vector2(p0.X + (cardW - tsz.X) * 0.5f, imgMax.Y + 2f), tCol, shortLabel);
 
                     if (hovered)

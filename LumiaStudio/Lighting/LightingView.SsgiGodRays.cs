@@ -165,11 +165,11 @@ public sealed partial class LightingView
     private void DrawGodRaysTab(ShaderConnectionStatus godRaysStatus, bool godRaysHasUniforms)
     {
         var s = _godRays.Settings;
-        Vector4 hdrGold  = new(1.00f, 0.84f, 0.42f, 1f);
-        Vector4 hdrMint  = new(0.32f, 0.92f, 0.62f, 1f);
-        Vector4 hdrCyan  = new(0.35f, 0.86f, 1.00f, 1f);
-        Vector4 warnCol  = new(1.00f, 0.75f, 0.25f, 1f);
-        Vector4 errCol   = new(1.00f, 0.42f, 0.36f, 1f);
+        Vector4 hdrGold  = StudioTheme.IsLightTheme ? new(0.761f, 0.455f, 0.000f, 1f) : new(1.00f, 0.84f, 0.42f, 1f);
+        Vector4 hdrMint  = StudioTheme.StatusGreen;
+        Vector4 hdrCyan  = StudioTheme.AccentSettings;
+        Vector4 warnCol  = StudioTheme.StatusAmber;
+        Vector4 errCol   = StudioTheme.StatusRed;
 
         // Live Diagnostic Guard Banner
         if (godRaysStatus == ShaderConnectionStatus.BridgeNotInstalled)
@@ -223,7 +223,7 @@ public sealed partial class LightingView
 
         // Live 3D Tracking Telemetry Pill
         float fadePct = Math.Clamp(_godRays.EffectiveFade, 0f, 1f) * 100f;
-        Vector4 trackCol = fadePct > 5f ? hdrMint : new Vector4(1.00f, 0.72f, 0.25f, 1f);
+        Vector4 trackCol = fadePct > 5f ? hdrMint : warnCol;
         ImGui.TextColored(trackCol,
             $"Tracking: {_godRays.TrackingLabel}  |  UV ({_godRays.EffectiveUV.X:F2}, {_godRays.EffectiveUV.Y:F2})  |  Fade {fadePct:F0}%");
 
@@ -540,14 +540,11 @@ public sealed partial class LightingView
                 }
             }
 
-            var dl = ImGui.GetWindowDrawList();
             for (int i = 0; i < mistNames.Length; i++)
             {
                 if (i > 0) ImGui.SameLine(0f, gap);
                 bool isActive = (activeMist == i);
-                Vector2 p0 = ImGui.GetCursorScreenPos();
-                Vector2 sz = new(pillW, 24f);
-                if (ImGui.InvisibleButton($"##gr_mist_p_{i}", sz))
+                if (StudioTheme.DrawOptionPill($"##gr_mist_p_{i}", mistNames[i], new Vector2(pillW, 24f), isActive, hdrGold, mistTips[i]))
                 {
                     PushUndo();
                     var mp = mistPresets[i];
@@ -559,22 +556,6 @@ public sealed partial class LightingView
                     s.MistSunScatter = mp.scatter;
                     s.MistTint = mp.tint;
                 }
-                bool hov = ImGui.IsItemHovered();
-                Vector4 bg = isActive
-                    ? new Vector4(hdrGold.X, hdrGold.Y, hdrGold.Z, 0.22f)
-                    : (hov ? new Vector4(0.18f, 0.20f, 0.27f, 0.96f) : new Vector4(0.12f, 0.14f, 0.19f, 0.92f));
-                Vector4 brd = isActive
-                    ? new Vector4(hdrGold.X, hdrGold.Y, hdrGold.Z, 0.82f)
-                    : new Vector4(0.28f, 0.31f, 0.40f, hov ? 0.72f : 0.50f);
-                Vector4 txt = isActive ? hdrGold : (hov ? new Vector4(0.95f, 0.97f, 1f, 1f) : new Vector4(0.72f, 0.76f, 0.85f, 0.94f));
-
-                dl.AddRectFilled(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(bg), 4.5f);
-                dl.AddRect(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(brd), 4.5f);
-                Vector2 ts = ImGui.CalcTextSize(mistNames[i]);
-                dl.AddText(new Vector2(p0.X + (sz.X - ts.X) * 0.5f, p0.Y + (sz.Y - ts.Y) * 0.5f),
-                    ImGui.ColorConvertFloat4ToU32(txt), mistNames[i]);
-
-                if (hov) ImGui.SetTooltip(mistTips[i]);
             }
 
             ImGui.Spacing();
@@ -743,10 +724,17 @@ public sealed partial class LightingView
         var dl = ImGui.GetWindowDrawList();
         StudioTheme.DrawGlassCardBackground(dl, origin, origin + size, accent, 10f, act, hov);
 
-        uint ringCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.75f, 0.82f, 0.96f, 0.25f));
-        uint tickCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.75f, 0.82f, 0.96f, 0.42f));
-        uint goldCol = ImGui.ColorConvertFloat4ToU32(accent);
-        uint shaftCol = ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.72f));
+        bool isLight = StudioTheme.IsLightTheme;
+        Vector4 sunAccent = isLight ? new Vector4(0.761f, 0.455f, 0.000f, 1f) : accent;
+        uint ringCol = ImGui.ColorConvertFloat4ToU32(isLight
+            ? new Vector4(0.16f, 0.23f, 0.36f, 0.34f)
+            : new Vector4(0.75f, 0.82f, 0.96f, 0.25f));
+        uint tickCol = ImGui.ColorConvertFloat4ToU32(isLight
+            ? new Vector4(0.16f, 0.23f, 0.36f, 0.56f)
+            : new Vector4(0.75f, 0.82f, 0.96f, 0.42f));
+        uint goldCol = ImGui.ColorConvertFloat4ToU32(sunAccent);
+        uint shaftCol = ImGui.ColorConvertFloat4ToU32(new Vector4(sunAccent.X, sunAccent.Y, sunAccent.Z, isLight ? 0.88f : 0.72f));
+        uint sideShaftCol = ImGui.ColorConvertFloat4ToU32(new Vector4(sunAccent.X, sunAccent.Y, sunAccent.Z, isLight ? 0.44f : 0.32f));
 
         dl.AddCircle(center, radius, ringCol, 32, 1.3f);
         for (int k = 0; k < 8; k++)
@@ -765,14 +753,14 @@ public sealed partial class LightingView
         // Volumetric incoming arrow across dial
         Vector2 perp = new(-dirToSun.Y, dirToSun.X);
         dl.AddLine(sunPt - dirToSun * 6f, rayEnd, shaftCol, 2.0f);
-        dl.AddLine(sunPt - dirToSun * 8f + perp * 6f, rayEnd + perp * 9f, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.32f)), 1.2f);
-        dl.AddLine(sunPt - dirToSun * 8f - perp * 6f, rayEnd - perp * 9f, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.32f)), 1.2f);
+        dl.AddLine(sunPt - dirToSun * 8f + perp * 6f, rayEnd + perp * 9f, sideShaftCol, 1.2f);
+        dl.AddLine(sunPt - dirToSun * 8f - perp * 6f, rayEnd - perp * 9f, sideShaftCol, 1.2f);
         // Arrowhead at rayEnd
         dl.AddLine(rayEnd, rayEnd + dirToSun * 7f + perp * 4f, goldCol, 1.8f);
         dl.AddLine(rayEnd, rayEnd + dirToSun * 7f - perp * 4f, goldCol, 1.8f);
 
         // Glowing sun dot on rim
-        dl.AddCircleFilled(sunPt, 8.5f, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.28f)), 16);
+        dl.AddCircleFilled(sunPt, 8.5f, ImGui.ColorConvertFloat4ToU32(new Vector4(sunAccent.X, sunAccent.Y, sunAccent.Z, isLight ? 0.24f : 0.28f)), 16);
         dl.AddCircleFilled(sunPt, 4.5f, goldCol, 16);
         dl.AddCircleFilled(sunPt, 2.0f, ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 1f, 1f, 0.95f)), 12);
 
@@ -815,15 +803,24 @@ public sealed partial class LightingView
         var dl = ImGui.GetWindowDrawList();
         StudioTheme.DrawGlassCardBackground(dl, origin, origin + size, accent, 8f, act, hov);
 
+        bool isLight = StudioTheme.IsLightTheme;
+        Vector4 sunAccent = isLight ? new Vector4(0.761f, 0.455f, 0.000f, 1f) : accent;
+
         // Inner visible screen [0..1] rectangle
         Vector2 screenMin = origin + new Vector2((0f - minUv) / span * padW, (0f - minUv) / span * padH);
         Vector2 screenMax = origin + new Vector2((1f - minUv) / span * padW, (1f - minUv) / span * padH);
-        dl.AddRectFilled(screenMin, screenMax, ImGui.ColorConvertFloat4ToU32(new Vector4(0.16f, 0.19f, 0.26f, 0.35f)), 2f);
-        dl.AddRect(screenMin, screenMax, ImGui.ColorConvertFloat4ToU32(new Vector4(0.75f, 0.84f, 1.0f, 0.42f)), 2f, ImDrawFlags.None, 1.0f);
+        dl.AddRectFilled(screenMin, screenMax, ImGui.ColorConvertFloat4ToU32(isLight
+            ? new Vector4(0.14f, 0.22f, 0.38f, 0.09f)
+            : new Vector4(0.16f, 0.19f, 0.26f, 0.35f)), 2f);
+        dl.AddRect(screenMin, screenMax, ImGui.ColorConvertFloat4ToU32(isLight
+            ? new Vector4(0.14f, 0.22f, 0.38f, 0.48f)
+            : new Vector4(0.75f, 0.84f, 1.0f, 0.42f)), 2f, ImDrawFlags.None, 1.0f);
 
         // Subtle center crosshairs
         Vector2 scCenter = (screenMin + screenMax) * 0.5f;
-        uint gridCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.75f, 0.84f, 1.0f, 0.14f));
+        uint gridCol = ImGui.ColorConvertFloat4ToU32(isLight
+            ? new Vector4(0.14f, 0.22f, 0.38f, 0.20f)
+            : new Vector4(0.75f, 0.84f, 1.0f, 0.14f));
         dl.AddLine(new Vector2(scCenter.X, screenMin.Y), new Vector2(scCenter.X, screenMax.Y), gridCol, 1f);
         dl.AddLine(new Vector2(screenMin.X, scCenter.Y), new Vector2(screenMax.X, scCenter.Y), gridCol, 1f);
 
@@ -835,9 +832,9 @@ public sealed partial class LightingView
 
         dl.PushClipRect(origin + new Vector2(2f, 2f), origin + size - new Vector2(2f, 2f), true);
         float previewR = s.SourceRadius * MathF.Min(screenMax.X - screenMin.X, screenMax.Y - screenMin.Y);
-        dl.AddCircle(dotPos, previewR, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.28f)), 28, 1.0f);
-        dl.AddCircleFilled(dotPos, 9f, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.26f)), 16);
-        dl.AddCircleFilled(dotPos, 4.5f, ImGui.ColorConvertFloat4ToU32(accent), 16);
+        dl.AddCircle(dotPos, previewR, ImGui.ColorConvertFloat4ToU32(new Vector4(sunAccent.X, sunAccent.Y, sunAccent.Z, isLight ? 0.46f : 0.28f)), 28, 1.15f);
+        dl.AddCircleFilled(dotPos, 9f, ImGui.ColorConvertFloat4ToU32(new Vector4(sunAccent.X, sunAccent.Y, sunAccent.Z, isLight ? 0.22f : 0.26f)), 16);
+        dl.AddCircleFilled(dotPos, 4.5f, ImGui.ColorConvertFloat4ToU32(sunAccent), 16);
         dl.AddCircleFilled(dotPos, 2.0f, ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 1f, 1f, 0.95f)), 12);
         dl.PopClipRect();
 

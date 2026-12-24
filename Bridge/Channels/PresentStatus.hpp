@@ -45,8 +45,14 @@ static uint32_t ScanActiveMixMatchConflicts(effect_runtime *runtime)
         char nameBuf[128] = {};
         size_t nameLen = sizeof(nameBuf);
         rt->get_technique_name(tech, nameBuf, &nameLen);
+        nameBuf[sizeof(nameBuf) - 1] = '\0';
         if (nameBuf[0] == '\0')
             return;
+
+        char fxBuf[128] = {};
+        size_t fxLen = sizeof(fxBuf);
+        rt->get_technique_effect_name(tech, fxBuf, &fxLen);
+        fxBuf[sizeof(fxBuf) - 1] = '\0';
 
         const bool isLumia = ContainsCaseInsensitive(nameBuf, "LUMIA_");
 
@@ -79,7 +85,21 @@ static uint32_t ScanActiveMixMatchConflicts(effect_runtime *runtime)
                  ContainsCaseInsensitive(nameBuf, "QUINT_DOF") ||
                  ContainsCaseInsensitive(nameBuf, "MAGICDOF") ||
                  ContainsCaseInsensitive(nameBuf, "MATSODOF") ||
-                 ContainsCaseInsensitive(nameBuf, "RINGDOF"))
+                 ContainsCaseInsensitive(nameBuf, "RINGDOF") ||
+                 ContainsCaseInsensitive(nameBuf, "GP65CJ042DOF") ||
+                 ContainsCaseInsensitive(nameBuf, "MARTYMCFLY") ||
+                 ContainsCaseInsensitive(nameBuf, "MARTYSMODS_DOF") ||
+                 ContainsCaseInsensitive(nameBuf, "DEPTHOFFIELD") ||
+                 ContainsCaseInsensitive(nameBuf, "FOCALDOF") ||
+                 ContainsCaseInsensitive(nameBuf, "LIGHTDOF") ||
+                 ContainsCaseInsensitive(nameBuf, "PIRATE_DEPTH_DOF") ||
+                 ContainsCaseInsensitive(nameBuf, "DEPTHSHARPENSTATICDOF") ||
+                 ContainsCaseInsensitive(fxBuf,   "DEPTHOFFIELD") ||
+                 ContainsCaseInsensitive(fxBuf,   "QUINT_DOF") ||
+                 ContainsCaseInsensitive(fxBuf,   "FOCALDOF") ||
+                 ContainsCaseInsensitive(fxBuf,   "LIGHTDOF") ||
+                 ContainsCaseInsensitive(fxBuf,   "PIRATE_DEPTH_DOF") ||
+                 _stricmp(fxBuf, "DOF.fx") == 0)
         {
             ctx.flags |= (1u << 1); // ExternalDof
         }
@@ -420,26 +440,16 @@ static void UpdateChannelsPresentStatus(effect_runtime *runtime, uint32_t presen
 
                     if (needFullReload)
                     {
-                        char curVal[16] = {};
-                        size_t curSize = sizeof(curVal);
-                        const bool hasVal = runtime->get_preprocessor_definition("LUMIA_RELOAD", curVal, &curSize);
-                        const char *nextVal = (hasVal && curVal[0] == '1') ? "2" : "1";
-                        runtime->set_preprocessor_definition("LUMIA_RELOAD", nextVal);
+                        TriggerCleanFullEffectReload(runtime);
                     }
                     else
                     {
-                        // Smart Fast Reload: scoped per-effect preprocessor toggle preserves shader cache for all 100+ other shaders
+                        // Smart Fast Reload: scoped per-effect pulse preserves shader cache for all 100+ other shaders
                         for (int i = 0; i < 8; ++i)
                         {
                             if ((targetMask & (1u << i)) == 0u || !coreLoaded[i])
                                 continue;
-                            char curVal[16] = {};
-                            size_t curSize = sizeof(curVal);
-                            const bool hasVal = runtime->get_preprocessor_definition_for_effect(
-                                kCoreEffectNames[i], "LUMIA_RELOAD", curVal, &curSize);
-                            const char *nextVal = (hasVal && curVal[0] == '1') ? "2" : "1";
-                            runtime->set_preprocessor_definition_for_effect(
-                                kCoreEffectNames[i], "LUMIA_RELOAD", nextVal);
+                            TriggerCleanScopedEffectReload(runtime, kCoreEffectNames[i]);
                         }
                     }
                 }

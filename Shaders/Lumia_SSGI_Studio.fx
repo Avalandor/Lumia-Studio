@@ -1,6 +1,6 @@
 // ============================================================================
-//  Lumia_SSGI_Studio.fx  (v1.2.3)
-//  @version 1.0.0
+//  Lumia_SSGI_Studio.fx  (v1.3.3)
+//  @version 1.3.3
 //  Bridge-Driven Horizon-Based SSGI & AO for Lumia Studio v2.0
 //
 //  Driven via Unified Quad-Channel Bridge v1.5.0+ (Channel 4: HSG_*):
@@ -32,6 +32,7 @@
 
 #define HSGS_RAD_W   (BUFFER_WIDTH  / 2)
 #define HSGS_RAD_H   (BUFFER_HEIGHT / 2)
+#define HSGS_ASPECT  (float(BUFFER_WIDTH) * BUFFER_RCP_HEIGHT)
 #define HSGS_PI      3.14159265359
 #define HSGS_HALF_PI 1.57079632679
 
@@ -59,11 +60,13 @@ uniform uint HSG_FrameCount < source = "framecount"; >;
 
 namespace LumiaSSGIStudio
 {
-    // Engine v2.0 Phase 3B: Optional FFXIV G-Buffer World-Space Normal & Material textures
+    // Engine v2.0 Phase 3B: Optional FFXIV G-Buffer World-Space Normal, Material & Unlit Albedo textures
     texture TexHSGBuf0 : HS_GBUF_RT0;
     texture TexHSGBuf1 : HS_GBUF_RT1;
+    texture TexHSGBuf2 : HS_GBUF_RT2;
     sampler sHSGBuf0 { Texture = TexHSGBuf0; AddressU = CLAMP; AddressV = CLAMP; MagFilter = POINT; MinFilter = POINT; MipFilter = POINT; };
     sampler sHSGBuf1 { Texture = TexHSGBuf1; AddressU = CLAMP; AddressV = CLAMP; MagFilter = POINT; MinFilter = POINT; MipFilter = POINT; };
+    sampler sHSGBuf2 { Texture = TexHSGBuf2; AddressU = CLAMP; AddressV = CLAMP; MagFilter = POINT; MinFilter = POINT; MipFilter = POINT; };
 
     texture TexRadiance    { Width = HSGS_RAD_W; Height = HSGS_RAD_H; Format = RGBA16F; };
     texture TexGI          { Width = HSGS_W;     Height = HSGS_H;     Format = RGBA16F; };
@@ -75,6 +78,7 @@ namespace LumiaSSGIStudio
     texture TexDenoiseV    { Width = HSGS_W;     Height = HSGS_H;     Format = RGBA16F; };
 
     sampler sRadiance    { Texture = TexRadiance;    AddressU = CLAMP; AddressV = CLAMP; };
+    sampler sRadiancePt  { Texture = TexRadiance;    AddressU = CLAMP; AddressV = CLAMP; MagFilter = POINT; MinFilter = POINT; MipFilter = POINT; };
     sampler sGI          { Texture = TexGI;          AddressU = CLAMP; AddressV = CLAMP; MagFilter = POINT; MinFilter = POINT; MipFilter = POINT; };
     sampler sTemporal    { Texture = TexTemporal;    AddressU = CLAMP; AddressV = CLAMP; MagFilter = POINT; MinFilter = POINT; MipFilter = POINT; };
     sampler sMetaTemp    { Texture = TexMetaTemp;    AddressU = CLAMP; AddressV = CLAMP; MagFilter = POINT; MinFilter = POINT; MipFilter = POINT; };
@@ -94,7 +98,12 @@ namespace LumiaSSGIStudio
     float3 LinearToSRGB(float3 c)
     {
         c = max(c, 0.0);
-        return lerp(c * 12.92, 1.055 * pow(c, 1.0 / 2.4) - 0.055, step(0.0031308, c));
+        return lerp(c * 12.92, 1.055 * pow(max(c, 1e-6), 1.0 / 2.4) - 0.055, step(0.0031308, c));
+    }
+
+    float Median3(float a, float b, float c)
+    {
+        return max(min(a, b), min(max(a, b), c));
     }
 
     float IGN(float2 p)
@@ -133,17 +142,28 @@ namespace LumiaSSGIStudio
         float relDepthScale = (HSG_Fade0.w > 0.0001) ? (HSG_Fade0.w / 0.1) : 1.0;
         float z = max(linearDepth * RESHADE_DEPTH_LINEARIZATION_FAR_PLANE * relDepthScale, 0.01);
         float2 ndc = uv * 2.0 - 1.0;
-        float2 xy = float2(ndc.x * BUFFER_ASPECT_RATIO, -ndc.y) * tanHalfFov * z;
+        float2 xy = float2(ndc.x * HSGS_ASPECT, -ndc.y) * tanHalfFov * z;
         return float3(xy, z);
     }
 
     float3 ReconstructNormal(float2 uv, float centerDepth, float3 centerPos, float tanHalfFov)
     {
+        // Single 3x3 neighborhood (8 outer taps + tangent Median3) seals 1px alpha-dither hair holes
+        // while cutting depth fetches by 60% compared to 4x full Median5 calls.
         float2 px = ReShade::PixelSize;
-        float dL = GetCleanDepth(uv + float2(-px.x, 0.0));
-        float dR = GetCleanDepth(uv + float2( px.x, 0.0));
-        float dU = GetCleanDepth(uv + float2( 0.0, -px.y));
-        float dD = GetCleanDepth(uv + float2( 0.0,  px.y));
+        float dTL = ReShade::GetLinearizedDepth(uv + float2(-px.x, -px.y));
+        float dT  = ReShade::GetLinearizedDepth(uv + float2(  0.0, -px.y));
+        float dTR = ReShade::GetLinearizedDepth(uv + float2( px.x, -px.y));
+        float dL0 = ReShade::GetLinearizedDepth(uv + float2(-px.x,   0.0));
+        float dR0 = ReShade::GetLinearizedDepth(uv + float2( px.x,   0.0));
+        float dBL = ReShade::GetLinearizedDepth(uv + float2(-px.x,  px.y));
+        float dB  = ReShade::GetLinearizedDepth(uv + float2(  0.0,  px.y));
+        float dBR = ReShade::GetLinearizedDepth(uv + float2( px.x,  px.y));
+
+        float dL = Median3(dTL, dL0, dBL);
+        float dR = Median3(dTR, dR0, dBR);
+        float dU = Median3(dTL, dT,  dTR);
+        float dD = Median3(dBL, dB,  dBR);
 
         float diffL = abs(dL - centerDepth);
         float diffR = abs(dR - centerDepth);
@@ -158,8 +178,10 @@ namespace LumiaSSGIStudio
             ? (GetViewPos(uv + float2(0.0, -px.y), dU, tanHalfFov) - centerPos)
             : (centerPos - GetViewPos(uv + float2(0.0, px.y), dD, tanHalfFov));
 
-        float3 n = normalize(cross(dPdy, dPdx) + 1e-6);
+        float3 c = cross(dPdy * 1000.0, dPdx * 1000.0);
+        float  cLen2 = dot(c, c);
         float3 viewDir = normalize(-centerPos);
+        float3 n = (cLen2 > 1e-12) ? (c * rsqrt(cLen2)) : viewDir;
         if (dot(n, viewDir) < 0.0)
             n = -n;
 
@@ -172,6 +194,7 @@ namespace LumiaSSGIStudio
 
     float3 GetBestNormal(float2 uv, float centerDepth, float3 centerPos, float tanHalfFov)
     {
+        [branch]
         if (HSG_HasGBuffer != 0 && HSG_CamRight.w > 0.5)
         {
             float3 raw = tex2Dlod(sHSGBuf0, float4(uv, 0, 0)).rgb;
@@ -186,6 +209,12 @@ namespace LumiaSSGIStudio
                         dot(wN, HSG_CamRight.xyz),
                         dot(wN, HSG_CamUp.xyz),
                         dot(wN, HSG_CamFwd.xyz)) + 1e-6);
+
+                    // Guard backfacing silhouette normals so GTAO nAngle stays within [-PI/2, +PI/2]
+                    float3 viewDir = normalize(-centerPos);
+                    float  nv = dot(gbViewN, viewDir);
+                    if (nv < 0.05)
+                        gbViewN = normalize(gbViewN + viewDir * (0.05 - nv));
 
                     // On FFXIV Dawntrail hair (RT1.a ~= 0, non-skin RT1.b low), blend gently with depth normal
                     // so bangs & hair strands preserve natural ambient occlusion depth uniformly
@@ -226,10 +255,14 @@ namespace LumiaSSGIStudio
     // ========================================================================
     float4 PS_Prefilter(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
+        [branch]
         if (HSG_Active != 1)
-            return float4(0.0, 0.0, 0.0, 1.0);
+        {
+            discard;
+        }
 
-        float2 px = ReShade::PixelSize;
+        // Exact half-res box-filter centers at +/-0.5 full-res pixel
+        float2 px = ReShade::PixelSize * 0.5;
         float2 uv0 = uv + float2(-px.x, -px.y);
         float2 uv1 = uv + float2( px.x, -px.y);
         float2 uv2 = uv + float2(-px.x,  px.y);
@@ -241,8 +274,8 @@ namespace LumiaSSGIStudio
         float3 c2 = SRGBToLinear(tex2Dlod(ReShade::BackBuffer, float4(uv2, 0, 0)).rgb);
         float3 c3 = SRGBToLinear(tex2Dlod(ReShade::BackBuffer, float4(uv3, 0, 0)).rgb);
 
-        // Depth-aware Karis weighting stops bright backdrop neon from bleeding into silhouette texels
-        float depth = ReShade::GetLinearizedDepth(uv);
+        // Store alpha-dither-sealed clean depth in .a for downstream Temporal/Denoise passes via sRadiancePt
+        float depth = GetCleanDepth(uv);
         float invD  = rcp(depth + 0.0015);
         float wd0   = exp(-abs(ReShade::GetLinearizedDepth(uv0) - depth) * invD * 45.0);
         float wd1   = exp(-abs(ReShade::GetLinearizedDepth(uv1) - depth) * invD * 45.0);
@@ -275,8 +308,11 @@ namespace LumiaSSGIStudio
     // ========================================================================
     float4 PS_SSGI(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
+        [branch]
         if (HSG_Active != 1)
-            return float4(0.0, 0.0, 0.0, 1.0);
+        {
+            discard;
+        }
 
         float fadeStart = HSG_Fade0.y;
         float fadeEnd   = max(HSG_Fade0.z, 0.05);
@@ -301,7 +337,7 @@ namespace LumiaSSGIStudio
 
         float screenRadiusY = rayRadius / max(viewPos.z * tanHalfFov * 2.0, 0.01);
         screenRadiusY = clamp(screenRadiusY, ReShade::PixelSize.y * 4.0, maxScreenRadius);
-        float2 screenRadius = float2(screenRadiusY / BUFFER_ASPECT_RATIO, screenRadiusY);
+        float2 screenRadius = float2(screenRadiusY / HSGS_ASPECT, screenRadiusY);
 
         float aoFalloffStart = aoRadius * 0.45;
         float invAOFalloff   = rcp(max(aoRadius - aoFalloffStart, 0.001));
@@ -359,15 +395,20 @@ namespace LumiaSSGIStudio
                 {
                     float d1 = ReShade::GetLinearizedDepth(uv1);
                     float3 rad1 = tex2Dlod(sRadiance, float4(uv1, 0, 0)).rgb;
-                    bool isSky1 = (d1 >= fadeEnd || d1 >= 0.998);
+                    bool isSky1 = (d1 >= 0.998);
 
                     if (isSky1)
                     {
+                        [branch]
                         if (skyBounce > 0.001)
                         {
-                            float3 skyDir = normalize(GetViewPos(uv1, 0.99, tanHalfFov) - originPos);
-                            float ndlSky  = saturate(dot(normal, skyDir));
-                            giSum += rad1 * (ndlSky * skyBounce * 0.25 / float(steps));
+                            float openSky1 = saturate(1.0 - max(maxGICos1, 0.0));
+                            if (openSky1 > 0.01)
+                            {
+                                float3 skyDir1 = normalize(sliceDirView + viewDir * 0.5);
+                                float  ndlSky1 = saturate(dot(normal, skyDir1));
+                                giSum += rad1 * (ndlSky1 * openSky1 * skyBounce * 0.25 / float(steps));
+                            }
                         }
                     }
                     else
@@ -405,15 +446,20 @@ namespace LumiaSSGIStudio
                 {
                     float d2 = ReShade::GetLinearizedDepth(uv2);
                     float3 rad2 = tex2Dlod(sRadiance, float4(uv2, 0, 0)).rgb;
-                    bool isSky2 = (d2 >= fadeEnd || d2 >= 0.998);
+                    bool isSky2 = (d2 >= 0.998);
 
                     if (isSky2)
                     {
+                        [branch]
                         if (skyBounce > 0.001)
                         {
-                            float3 skyDir = normalize(GetViewPos(uv2, 0.99, tanHalfFov) - originPos);
-                            float ndlSky  = saturate(dot(normal, skyDir));
-                            giSum += rad2 * (ndlSky * skyBounce * 0.25 / float(steps));
+                            float openSky2 = saturate(1.0 - max(maxGICos2, 0.0));
+                            if (openSky2 > 0.01)
+                            {
+                                float3 skyDir2 = normalize(-sliceDirView + viewDir * 0.5);
+                                float  ndlSky2 = saturate(dot(normal, skyDir2));
+                                giSum += rad2 * (ndlSky2 * openSky2 * skyBounce * 0.25 / float(steps));
+                            }
                         }
                     }
                     else
@@ -474,16 +520,18 @@ namespace LumiaSSGIStudio
         out float4 oGI   : SV_Target0,
         out float4 oMeta : SV_Target1)
     {
+        [branch]
         if (HSG_Active != 1)
         {
             oGI   = float4(0.0, 0.0, 0.0, 1.0);
             oMeta = float4(0.0, 0.0, 0.0, 1.0);
-            return;
+            discard;
         }
 
         float4 currGI    = tex2Dlod(sGI, float4(uv, 0, 0));
-        float  currDepth = ReShade::GetLinearizedDepth(uv);
-        float  currLuma  = Luma(tex2Dlod(sRadiance, float4(uv, 0, 0)).rgb);
+        float4 radMeta   = tex2Dlod(sRadiancePt, float4(uv, 0, 0));
+        float  currDepth = radMeta.a;
+        float  currLuma  = Luma(radMeta.rgb);
 
         float tempStr   = saturate(HSG_Denoise0.x);
         float antiGhost = saturate(HSG_Denoise0.y);
@@ -531,7 +579,7 @@ namespace LumiaSSGIStudio
             {
                 float2 sUV  = uv + float2(x, y) * texel;
                 float4 sVal = tex2Dlod(sGI, float4(sUV, 0, 0));
-                float  sD   = ReShade::GetLinearizedDepth(sUV);
+                float  sD   = tex2Dlod(sRadiancePt, float4(sUV, 0, 0)).a;
                 float  w    = exp(-abs(sD - currDepth) * invD * 25.0);
                 m1   += sVal * w;
                 m2   += (sVal * sVal) * w;
@@ -566,11 +614,12 @@ namespace LumiaSSGIStudio
         out float4 oGI   : SV_Target0,
         out float4 oMeta : SV_Target1)
     {
-        if (HSG_Active != 1)
+        [branch]
+        if (HSG_Active != 1 || HSG_ModesInt.z == 0 || HSG_Denoise0.x <= 0.001)
         {
             oGI   = float4(0.0, 0.0, 0.0, 1.0);
             oMeta = float4(0.0, 0.0, 0.0, 1.0);
-            return;
+            discard;
         }
         oGI   = tex2Dlod(sTemporal, float4(uv, 0, 0));
         oMeta = tex2Dlod(sMetaTemp, float4(uv, 0, 0));
@@ -581,13 +630,14 @@ namespace LumiaSSGIStudio
     // ========================================================================
     float4 BilateralDenoise(sampler s, float2 uv, float2 stepDir)
     {
-        if (HSG_Active != 1)
-            return float4(0.0, 0.0, 0.0, 1.0);
+        float denoiseRadius = HSG_Denoise0.z;
+        [branch]
+        if (HSG_Active != 1 || denoiseRadius <= 0.01)
+        {
+            discard;
+        }
 
         float4 center = tex2Dlod(s, float4(uv, 0, 0));
-        float denoiseRadius = HSG_Denoise0.z;
-        if (denoiseRadius <= 0.01)
-            return center;
 
         float effRadius = denoiseRadius * clamp(float(BUFFER_HEIGHT) / 1080.0, 1.0, 4.0);
         if (HSG_ModesInt.z != 0 && HSG_Denoise0.x > 0.001)
@@ -596,7 +646,7 @@ namespace LumiaSSGIStudio
             effRadius *= lerp(1.15, 0.72, saturate(confidence * 2.0));
         }
 
-        float centerD  = ReShade::GetLinearizedDepth(uv);
+        float centerD  = tex2Dlod(sRadiancePt, float4(uv, 0, 0)).a;
         float invD     = rcp(centerD + 0.0015);
         float edgeShp  = max(HSG_Denoise0.w, 1.0);
         // Quadratic Gaussian edge-stop for GI: stays smooth on gently curved skin/cloth
@@ -617,8 +667,8 @@ namespace LumiaSSGIStudio
             float2 uvP = uv + off;
             float2 uvN = uv - off;
 
-            float dP = ReShade::GetLinearizedDepth(uvP);
-            float dN = ReShade::GetLinearizedDepth(uvN);
+            float dP = tex2Dlod(sRadiancePt, float4(uvP, 0, 0)).a;
+            float dN = tex2Dlod(sRadiancePt, float4(uvN, 0, 0)).a;
 
             float relP = abs(dP - centerD) * invD;
             float relN = abs(dN - centerD) * invD;
@@ -661,10 +711,17 @@ namespace LumiaSSGIStudio
     // ========================================================================
     //  PASS 7 — JOINT-BILATERAL UPSAMPLE & COMPOSITE
     // ========================================================================
+    float4 SampleEffectiveGI(float2 uv)
+    {
+        if (HSG_Denoise0.z <= 0.01)
+            return tex2Dlod(sTemporal, float4(uv, 0, 0));
+        return tex2Dlod(sDenoiseV, float4(uv, 0, 0));
+    }
+
     float4 SampleUpsampledGI(float2 uv, float fullDepth)
     {
 #if LUMIA_SSGI_RES_SCALE == 0
-        return tex2Dlod(sDenoiseV, float4(uv, 0, 0));
+        return SampleEffectiveGI(uv);
 #else
         float2 lowRes  = float2(HSGS_W, HSGS_H);
         float2 invLow  = rcp(lowRes);
@@ -677,10 +734,10 @@ namespace LumiaSSGIStudio
         float2 uv01 = (baseIdx + float2(0.5, 1.5)) * invLow;
         float2 uv11 = (baseIdx + float2(1.5, 1.5)) * invLow;
 
-        float4 c00 = tex2Dlod(sDenoiseV, float4(uv00, 0, 0));
-        float4 c10 = tex2Dlod(sDenoiseV, float4(uv10, 0, 0));
-        float4 c01 = tex2Dlod(sDenoiseV, float4(uv01, 0, 0));
-        float4 c11 = tex2Dlod(sDenoiseV, float4(uv11, 0, 0));
+        float4 c00 = SampleEffectiveGI(uv00);
+        float4 c10 = SampleEffectiveGI(uv10);
+        float4 c01 = SampleEffectiveGI(uv01);
+        float4 c11 = SampleEffectiveGI(uv11);
 
         float d00 = abs(ReShade::GetLinearizedDepth(uv00) - fullDepth);
         float d10 = abs(ReShade::GetLinearizedDepth(uv10) - fullDepth);
@@ -715,7 +772,8 @@ namespace LumiaSSGIStudio
 
     float4 PS_Composite(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
-        float3 origSRGB = tex2D(ReShade::BackBuffer, uv).rgb;
+        float3 origSRGB = tex2Dlod(ReShade::BackBuffer, float4(uv, 0, 0)).rgb;
+        [branch]
         if (HSG_Active != 1)
             return float4(origSRGB, 1.0);
 
@@ -723,6 +781,7 @@ namespace LumiaSSGIStudio
         int   debugView = HSG_ModesInt.w;
         float splitPos  = saturate(HSG_Ray1.w);
 
+        [branch]
         if (debugView == 5) // Before / After Split Screen
         {
             if (abs(uv.x - splitPos) < ReShade::PixelSize.x * 1.5)
@@ -731,6 +790,7 @@ namespace LumiaSSGIStudio
                 return float4(origSRGB, 1.0);
         }
 
+        [branch]
         if (debugView == 4) // Normals (G-Buffer Native when active, else Reconstructed)
         {
             float tanHalfFov = tan(radians(clamp(HSG_Ray1.y, 12.0, 120.0)) * 0.5);
@@ -739,10 +799,21 @@ namespace LumiaSSGIStudio
             return float4(n * 0.5 + 0.5, 1.0);
         }
 
+        [branch]
         if (debugView == 6) // Temporal History Confidence
         {
             float conf = tex2Dlod(sMetaTemp, float4(uv, 0, 0)).b;
             return float4(lerp(float3(0.05, 0.10, 0.25), float3(0.20, 1.0, 0.55), conf), 1.0);
+        }
+
+        // Sky / Far-Plane Early-Out: skips bilateral upsample, 4x thin-edge depth taps, and MultiBounceAO
+        float fadeEnd = max(HSG_Fade0.z, 0.05);
+        if (fullDepth >= fadeEnd || fullDepth >= 0.999)
+        {
+            [branch] if (debugView == 1) return float4(0.0, 0.0, 0.0, 1.0);
+            [branch] if (debugView == 2) return float4(1.0, 1.0, 1.0, 1.0);
+            [branch] if (debugView == 3) return float4(LinearToSRGB(float3(0.5, 0.5, 0.5)), 1.0);
+            return float4(origSRGB, 1.0);
         }
 
         float giInt     = max(HSG_GI0.x, 0.0);
@@ -754,7 +825,7 @@ namespace LumiaSSGIStudio
 
         float4 giSample = SampleUpsampledGI(uv, fullDepth);
         float3 gi = giSample.rgb;
-        float  ao = saturate(pow(max(giSample.a, 0.0), aoPower));
+        float  ao = saturate(pow(max(giSample.a, 1e-5), aoPower));
         ao = saturate(1.0 - (1.0 - ao) * aoInt);
 
         // Protect 1-2px thin geometry (glasses rims, wires, lashes)
@@ -773,9 +844,9 @@ namespace LumiaSSGIStudio
         float giLum = Luma(gi);
         gi = max(lerp(giLum.xxx, gi, giSat), 0.0) * giInt;
 
-        if (debugView == 1) return float4(saturate(LinearToSRGB(gi)), 1.0);
-        if (debugView == 2) return float4(ao.xxx, 1.0);
-        if (debugView == 3) return float4(saturate(LinearToSRGB(0.5 * ao + gi)), 1.0);
+        [branch] if (debugView == 1) return float4(saturate(LinearToSRGB(gi)), 1.0);
+        [branch] if (debugView == 2) return float4(ao.xxx, 1.0);
+        [branch] if (debugView == 3) return float4(saturate(LinearToSRGB(0.5 * ao + gi)), 1.0);
 
         float3 lin = SRGBToLinear(origSRGB);
         float sceneLum = Luma(lin);
@@ -783,14 +854,33 @@ namespace LumiaSSGIStudio
         float hiMask = smoothstep(0.35, 1.15, sceneLum);
         float effAO  = lerp(ao, 1.0, hiMask * hlProtect);
 
-        float3 aoColor = lerp(effAO.xxx, MultiBounceAO(effAO, saturate(lin)), multiAO);
-
         float3 chromaTint = lerp(float3(1.0, 1.0, 1.0), saturate(lin / max(sceneLum, 0.015)), smoothstep(0.002, 0.04, sceneLum));
         float  albedoMag  = lerp(0.05, 0.65, smoothstep(0.0, 0.28, sqrt(sceneLum)));
         float3 estAlbedo  = chromaTint * albedoMag;
 
+        // Fase 4: Use native FFXIV G-Buffer unlit albedo (HS_GBUF_RT2) when available and chroma-consistent
+        float3 aoAlbedo     = estAlbedo;
+        float3 bounceAlbedo = estAlbedo;
+        [branch]
+        if (HSG_HasGBuffer != 0 && HSG_CamRight.w > 0.5)
+        {
+            float3 gb0Raw = tex2Dlod(sHSGBuf0, float4(uv, 0, 0)).rgb;
+            if (dot(gb0Raw, gb0Raw) > 1e-4)
+            {
+                float3 gbAlbedoLin    = saturate(SRGBToLinear(tex2Dlod(sHSGBuf2, float4(uv, 0, 0)).rgb));
+                float3 origNormChroma = lin / max(sceneLum, 0.02);
+                float3 gbNormChroma   = gbAlbedoLin / max(Luma(gbAlbedoLin), 0.02);
+                float  chromaDiff     = length(origNormChroma - gbNormChroma);
+                float  gbMatch        = 1.0 - smoothstep(0.35, 0.95, chromaDiff);
+                aoAlbedo     = lerp(estAlbedo, gbAlbedoLin, gbMatch);
+                bounceAlbedo = lerp(estAlbedo, clamp(gbAlbedoLin * 0.72, 0.04, 0.72), gbMatch);
+            }
+        }
+
+        float3 aoColor = lerp(effAO.xxx, MultiBounceAO(effAO, aoAlbedo), multiAO);
+
         float3 shaded    = lin * aoColor;
-        float3 bounceAdd = gi * estAlbedo * (1.0 - hiMask * hlProtect * 0.75);
+        float3 bounceAdd = gi * bounceAlbedo * (1.0 - hiMask * hlProtect * 0.75);
         float3 resultLin = shaded + bounceAdd / (1.0 + shaded * 0.65);
 
         return float4(saturate(LinearToSRGB(resultLin)), 1.0);
@@ -798,7 +888,7 @@ namespace LumiaSSGIStudio
 }
 
 technique Lumia_SSGI_Studio <
-    ui_label = "Lumia SSGI Studio v1.0.0 (Dalamud Bridge)";
+    ui_label = "Lumia SSGI Studio v1.3.3 (Dalamud Bridge)";
     ui_tooltip = "Bridge-driven Live-FOV & Motion-Aware Horizon SSGI + AO controlled by Lumia Studio (/lumia). Zero-cost passthrough when inactive.";
 >
 {

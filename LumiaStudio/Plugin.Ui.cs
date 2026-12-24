@@ -374,7 +374,7 @@ public sealed partial class Plugin
     {
         ImGui.Spacing();
         ImGui.Spacing();
-        ImGui.TextColored(new Vector4(0.35f, 0.88f, 1.00f, 1f), $"{moduleName} is currently popped out in its own window.");
+        ImGui.TextColored(StudioTheme.AdaptText(new Vector4(0.35f, 0.88f, 1.00f, 1f)), $"{moduleName} is currently popped out in its own window.");
         ImGui.TextDisabled("You can work side-by-side with other modules (e.g. Lighting & GI + Camera & Color).");
         ImGui.Spacing();
         if (ImGui.Button($"Dock {moduleName} Back Here##dock_{moduleName}", new Vector2(220f, 30f)))
@@ -400,7 +400,7 @@ public sealed partial class Plugin
         ImGui.Separator();
         ImGui.Spacing();
 
-        if (ImGui.BeginChild("##StudioHubScroll", Vector2.Zero, false))
+        if (StudioTheme.BeginScrollChild("##StudioHubScroll", Vector2.Zero))
         {
             float availW = ImGui.GetContentRegionAvail().X;
             const float gap = 8f;
@@ -630,7 +630,7 @@ public sealed partial class Plugin
             if (_popoutLighting || _popoutColor || _popoutStage)
             {
                 ImGui.Spacing();
-                ImGui.TextColored(new Vector4(0.35f, 0.88f, 1.00f, 1f), "Multi-Window Pop-Out Active:");
+                ImGui.TextColored(StudioTheme.AdaptText(new Vector4(0.35f, 0.88f, 1.00f, 1f)), "Multi-Window Pop-Out Active:");
                 ImGui.SameLine(0, 8);
                 if (ImGui.SmallButton("Dock All Pop-Out Windows##hub_dock_all"))
                 {
@@ -781,7 +781,7 @@ public sealed partial class Plugin
 
         PresetGroupUi.DrawSelectionStatusBar("scene", _sceneSelection);
 
-        if (ImGui.BeginChild("FullSceneListChild", new Vector2(0, MathF.Max(130f, ImGui.GetContentRegionAvail().Y - 36f)), true))
+        if (ImGui.BeginChild("FullSceneListChild", new Vector2(0, MathF.Max(120f, ImGui.GetContentRegionAvail().Y - 42f)), true))
         {
             string filter = _sceneSearch.Trim();
             bool hasFilter = filter.Length > 0;
@@ -819,7 +819,7 @@ public sealed partial class Plugin
                 bool isSelected = _sceneSelection.Contains(entry.RelativeKey);
 
                 if (isCurrent)
-                    ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(0.32f, 0.94f, 0.62f, 1f));
+                    ImGui.PushStyleColor(ImGuiCol.Text, StudioTheme.StatusGreen);
 
                 string prefix = indented ? "    " : string.Empty;
                 string display = isCurrent ? $"{prefix}* {entry.Name}" : $"{prefix}{entry.Name}";
@@ -1012,12 +1012,14 @@ public sealed partial class Plugin
             }
         }
         ImGui.EndChild();
-        ImGui.TextDisabled("Double-click to load. Ctrl/Shift+Click to multi-select, right-click to Move / Delete, or right-click folder to color.");
+        ImGui.PushStyleColor(ImGuiCol.Text, StudioTheme.UiTextMuted);
+        ImGui.TextWrapped("Double-click to load · Ctrl/Shift+Click to multi-select · Right-click to Move / Delete or color a folder.");
+        ImGui.PopStyleColor();
 
         if (!string.IsNullOrEmpty(_sceneToast))
         {
-            ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(0.45f, 0.85f, 1f, 1f));
-            ImGui.TextUnformatted(_sceneToast);
+            ImGui.PushStyleColor(ImGuiCol.Text, StudioTheme.AdaptText(new Vector4(0.45f, 0.85f, 1f, 1f)));
+            ImGui.TextWrapped(_sceneToast);
             ImGui.PopStyleColor();
         }
     }
@@ -1107,6 +1109,29 @@ public sealed partial class Plugin
 
         if (ImGui.BeginChild("HubPatchNotesChild", Vector2.Zero, true))
         {
+            ImGui.TextColored(verCol, "v1.3.3 - Daylight Paper Polish, Upgraded Shader Realism & Rock-Solid Stability");
+            ImGui.Spacing();
+
+            ImGui.TextColored(subCol, "Refreshed Daylight Paper (Light Theme)");
+            DrawWrappedBullet("Warm Porcelain Studio Look: Rebuilt Daylight Paper with crisp card depth, high-contrast ink icons, clean porcelain preset action buttons, readable gallery labels (Stage Backdrops, 3D Particles, and Stickers), high-contrast Optical Stack buttons, and a sharper GodRays compass and 2D pad.");
+            DrawWrappedBullet("Smoother Surfaces & Custom Pastel Accents: Removed double-layered window translucency so background bright spots no longer wash out panels, and automatically deepened bright custom accents (like Sakura Pink or Mint) in light mode so tabs and sliders stay effortless to read.");
+
+            ImGui.Spacing();
+            ImGui.TextColored(subCol, "Upgraded Lighting, GI, Color & Optics Quality");
+            DrawWrappedBullet("More Natural Studio Lighting & Volumetric Beams: Smoother highlight rolloff on bright armor and skin, cleaner backlit volumetric beams, softer spotlight edges, and steadier reflections across every camera angle.");
+            DrawWrappedBullet("Sharper, Faster SSGI & GodRays: Crisper indirect bounce light and contact shading, zero bright-highlight glitches, and lower idle GPU overhead when effects are turned off.");
+            DrawWrappedBullet("Seamless 3D Particles, Stage Backdrops & 4K/8K Bokeh: Particles no longer clip along invisible grid edges and freeze completely at 0 speed; Stage Backdrops blend more cleanly along hair and edges; Optical DoF and Color Studio preserve crisp detail and accurate proportions across tall, ultrawide, and 9:16 portrait shots.");
+            DrawWrappedBullet("Broader ReShade & GShade Compatibility: Fixed shader compile errors reported on certain ReShade and GShade setups so all 8 bundled shaders compile cleanly out of the box.");
+
+            ImGui.Spacing();
+            ImGui.TextColored(subCol, "Preset Composer, Setup & Stability");
+            DrawWrappedBullet("Crash-Free Plugin Unload & Reload: Fixed a rare crash that could happen when unloading, disabling, or updating Lumia Studio in Dalamud.");
+            DrawWrappedBullet("Safer Preset Composer & Tidier Setup: Added automatic .bak backups for _Lumia.ini safe copies, smoother live slider tuning, smarter Auto-Sort ordering, and a cleaner Detected Paths dropdown that no longer floods with dozens of third-party shader subfolders.");
+
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
+
             ImGui.TextColored(verCol, "v1.3.2 - Hotfix: Clean All-in-One <-> Companion Mode Switching");
             ImGui.Spacing();
 
@@ -1839,11 +1864,12 @@ public sealed partial class Plugin
         ImGui.PopStyleColor();
 
         ImGui.SetCursorScreenPos(new Vector2(rightX - dismissW - 4f - fixW, btnY));
-        ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.82f, 0.56f, 0.14f, 0.90f));
-        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.95f, 0.68f, 0.20f, 1.00f));
+        ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.76f, 0.48f, 0.08f, 0.96f));
+        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.88f, 0.58f, 0.14f, 1.00f));
+        ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1.00f, 1.00f, 1.00f, 1.00f));
         if (ImGui.SmallButton($"{btnLabel}##mm_fix"))
             fixAction();
-        ImGui.PopStyleColor(2);
+        ImGui.PopStyleColor(3);
 
         ImGui.SetCursorScreenPos(new Vector2(rightX - dismissW, btnY));
         if (ImGui.SmallButton("X##mm_dismiss"))
@@ -1963,7 +1989,7 @@ public sealed partial class Plugin
 
         if (ImGui.BeginPopup("##VerticalPreviewerPopup"))
         {
-            ImGui.TextColored(new Vector4(0.38f, 0.88f, 1.00f, 1f), "Vertical Previewer & Composition");
+            ImGui.TextColored(StudioTheme.AdaptText(new Vector4(0.38f, 0.88f, 1.00f, 1f)), "Vertical Previewer & Composition");
             ImGui.Separator();
             ImGui.Spacing();
             _verticalPreviewer.DrawControls(
@@ -2004,7 +2030,7 @@ public sealed partial class Plugin
 
         if (ImGui.BeginPopup("##CameraViewfinderPopup"))
         {
-            ImGui.TextColored(new Vector4(0.38f, 0.88f, 1.00f, 1f), "Camera Viewfinder & Screenshot Burn-In");
+            ImGui.TextColored(StudioTheme.AdaptText(new Vector4(0.38f, 0.88f, 1.00f, 1f)), "Camera Viewfinder & Screenshot Burn-In");
             ImGui.Separator();
             ImGui.Spacing();
             _cameraViewfinder.DrawControls(

@@ -10,7 +10,7 @@ public enum MixMatchConflictFlags : uint
 {
     None                    = 0u,
     ExternalKeepUi          = 1u << 0, // KeepUI / UIMask active while Native Pre-UI is ON
-    ExternalDof             = 1u << 1, // ADOF / CinematicDOF / qUINT_dof / MagicDOF active while Lumia DoF is ON
+    ExternalDof             = 1u << 1, // ADOF / CinematicDOF / qUINT_dof / MagicDOF / MartysMods_DOF active while Lumia DoF is ON
     ExternalVerticalPreview = 1u << 2, // External VerticalPreviewer.fx active while Lumia VerticalPreview is ON
     ExternalColorAboveLumia = 1u << 3, // External LUT/Lightroom/Curves active above Lumia_ColorStudio
     VerticalPreviewNotLast  = 1u << 4, // Lumia_VerticalPreview is active but another technique runs after it
@@ -40,9 +40,8 @@ public sealed class PresetComposeSummary
 
 /// <summary>
 /// Pure-logic (zero-Dalamud) Preset Composer for seamless Mix &amp; Match with external ReShade / GShade presets.
-/// Auto-detects the active preset from ReShade.ini / GShade.ini and merges selected Lumia Studio modules
-/// in optimal rendering order (StudioLight/SSGI at top, Optics/Stage/GodRays/Particles in middle,
-/// VerticalPreview at bottom) without touching any external shader's parameter sections.
+/// Auto-detects the active preset from ReShade.ini / GShade.ini (by newest LastWriteTimeUtc) and merges selected
+/// Lumia Studio modules in unified optical rendering order without touching any external shader's parameter sections.
 /// </summary>
 public static class PresetComposer
 {
@@ -70,17 +69,27 @@ public static class PresetComposer
         if (string.IsNullOrWhiteSpace(reshadeBasePath) || !Directory.Exists(reshadeBasePath))
             return false;
 
+        // Check both ReShade.ini and GShade.ini, prioritizing whichever was modified most recently.
+        var candidates = new List<(string Name, string FullPath, DateTime LastWriteUtc)>(2);
         string[] iniNames = ["ReShade.ini", "GShade.ini"];
         foreach (string iniName in iniNames)
         {
             string iniPath = Path.Combine(reshadeBasePath, iniName);
             if (!File.Exists(iniPath))
                 continue;
+            DateTime mtime = DateTime.MinValue;
+            try { mtime = File.GetLastWriteTimeUtc(iniPath); } catch { }
+            candidates.Add((iniName, iniPath, mtime));
+        }
 
+        candidates.Sort((a, b) => b.LastWriteUtc.CompareTo(a.LastWriteUtc));
+
+        foreach (var cand in candidates)
+        {
             try
             {
                 bool inGeneral = false;
-                foreach (string rawLine in File.ReadLines(iniPath))
+                foreach (string rawLine in File.ReadLines(cand.FullPath))
                 {
                     string line = rawLine.Trim();
                     if (line.Length == 0 || line[0] == ';' || line[0] == '#')
@@ -105,7 +114,7 @@ public static class PresetComposer
                     if (File.Exists(resolved))
                     {
                         presetPath = resolved;
-                        sourceIni = iniName;
+                        sourceIni = cand.Name;
                         return true;
                     }
                 }
@@ -135,10 +144,22 @@ public static class PresetComposer
     public static bool IsExternalDof(string token)
     {
         if (IsLumiaTechnique(token)) return false;
-        string u = token.ToUpperInvariant();
-        return u.Contains("ADOF") || u.Contains("CINEMATICDOF") || u.Contains("QUINT_DOF")
+        string u = token.Trim().ToUpperInvariant();
+        if (u.Contains("ADOF") || u.Contains("CINEMATICDOF") || u.Contains("QUINT_DOF")
             || u.Contains("MAGICDOF") || u.Contains("MATSODOF") || u.Contains("RINGDOF")
-            || u.Contains("GP65CJ042DOF") || u.Contains("MARTYSMCFY_DOF");
+            || u.Contains("GP65CJ042DOF") || u.Contains("MARTYMCFLY") || u.Contains("MARTYSMODS_DOF")
+            || u.Contains("DEPTHOFFIELD") || u.Contains("FOCALDOF") || u.Contains("LIGHTDOF")
+            || u.Contains("PIRATE_DEPTH_DOF") || u.Contains("DEPTHSHARPENSTATICDOF"))
+            return true;
+
+        int at = u.IndexOf('@');
+        if (at >= 0)
+        {
+            string fx = u[(at + 1)..];
+            if (fx.Equals("DOF.FX", StringComparison.Ordinal))
+                return true;
+        }
+        return u.Equals("DOF.FX", StringComparison.Ordinal);
     }
 
     public static bool IsExternalVerticalPreview(string token)
@@ -148,23 +169,71 @@ public static class PresetComposer
         return u.Contains("VERTICALPREVIEW");
     }
 
+    /// <summary>
+    /// Unified optical pipeline rank table — mirrors ComputeLumiaSortRank() in ComposerChannel.hpp.
+    /// </summary>
     public static int ComputeSortRank(string token)
     {
-        string u = token.ToUpperInvariant();
-        if (u.Contains("LAUNCHPAD"))             return 0;
-        if (u.Contains("LUMIA_STUDIOLIGHT"))     return 1;
-        if (u.Contains("LUMIA_SSGI_STUDIO"))     return 2;
-        if (u.Contains("MXAO") || u.Contains("PPFXSSDO") || u.Contains("RTGI") || u.Contains("SSAO") || u.Contains("HBAO"))
+        string u = token.Trim().ToUpperInvariant();
+        int at = u.IndexOf('@');
+        string tech = at >= 0 ? u[..at] : u;
+        string fx   = at >= 0 ? u[(at + 1)..] : string.Empty;
+
+        // 90: UI mask / RestoreUI (check BEFORE KeepUI because FFRestoreUI lives in @KeepUI.fx!)
+        if (tech.Contains("RESTOREUI") || u.Contains("UIMASK_BOTTOM")) return 90;
+
+        // -10: UI mask / KeepUI capture (must precede all effects when Native Pre-UI is OFF)
+        if (tech.Contains("KEEPUI") || u.Contains("UIMASK_TOP")) return -10;
+
+        // 0: Pre-pass optical flow / normal analysis
+        if (u.Contains("LAUNCHPAD")) return 0;
+
+        // 1-2: Lumia 3D GI & Studio Lighting (matches LumiaStudio_Master.ini)
+        if (u.Contains("LUMIA_SSGI_STUDIO")) return 1;
+        if (u.Contains("LUMIA_STUDIOLIGHT")) return 2;
+
+        // 3: External AO / GI
+        if (u.Contains("MXAO") || u.Contains("PPFXSSDO") || u.Contains("RTGI")
+            || u.Contains("SSAO") || u.Contains("HBAO") || u.Contains("ZN_GI")
+            || u.Contains("ZN_SDIL") || u.Contains("PIRATE_DEPTH_GI") || u.Contains("UBER_RT")
+            || u.Contains("NGLIGHTING") || u.Contains("MARTYSMODS_NEWGI")
+            || u.Contains("MARTYSMODS_SPECGI") || u.Contains("MARTYSMODS_RELIGHT"))
             return 3;
-        if (u.Contains("LUMIA_STAGEDEPTH"))      return 4;
-        if (u.Contains("LUMIA_GODRAYS"))         return 5;
-        if (u.Contains("LUMIA_PARTICLES"))       return 6;
-        if (u.Contains("FXAA") || u.Contains("SMAA") || u.Contains("CMAA") || u.Contains("ANTIALIAS"))
+
+        // 4-6: Lumia Atmosphere, Stage & Particles (matches LumiaStudio_Master.ini)
+        if (u.Contains("LUMIA_GODRAYS"))    return 4;
+        if (u.Contains("LUMIA_STAGEDEPTH")) return 5;
+        if (u.Contains("LUMIA_PARTICLES"))  return 6;
+
+        // 7: External Anti-Aliasing
+        if (u.Contains("FXAA") || u.Contains("SMAA") || u.Contains("CMAA")
+            || u.Contains("ANTIALIAS") || u.Contains("HQAA") || u.Contains("DLAA")
+            || u.Contains("TFAA") || u.Contains("NFAA") || u.Contains("BIAA")
+            || tech.Equals("TAA", StringComparison.Ordinal)
+            || fx.Equals("TAA.FX", StringComparison.Ordinal))
             return 7;
-        if (u.Contains("LUMIA_OPTICSDOF"))       return 8;
-        if (u.Contains("LUMIA_COLORSTUDIO"))     return 9;
+
+        // 8: Optical DoF (Lumia OpticsDoF & External DoF)
+        if (u.Contains("LUMIA_OPTICSDOF") || IsExternalDof(token))
+            return 8;
+
+        // 9: Lumia ColorStudio (runs before external LUT/Sharpen/Finishing to keep Engine v2 Pre-Tonemap HDR intact)
+        if (u.Contains("LUMIA_COLORSTUDIO")) return 9;
+
+        // 100: Final 90-degree vertical viewport rotation (always last)
         if (u.Contains("LUMIA_VERTICALPREVIEW")) return 100;
+
+        // 50: External Bloom, LUT, Grading, Sharpen (original relative order preserved)
         return 50;
+    }
+
+    private static string NormalizeDedupKey(string token)
+    {
+        string trimmed = token.Trim();
+        int at = trimmed.IndexOf('@');
+        if (at > 0)
+            return trimmed[..at].Trim();
+        return trimmed;
     }
 
     public static string ComposePresetContent(string iniContent, PresetComposeOptions opts, out PresetComposeSummary summary)
@@ -175,10 +244,10 @@ public static class PresetComposer
         string[] lines = iniContent.Replace("\r\n", "\n").Split('\n');
 
         var lumiaSelected = new List<string>();
-        if (opts.IncludeLighting)        lumiaSelected.Add(TechStudioLight);
         if (opts.IncludeSsgi)            lumiaSelected.Add(TechSsgi);
-        if (opts.IncludeStageDepth)      lumiaSelected.Add(TechStageDepth);
+        if (opts.IncludeLighting)        lumiaSelected.Add(TechStudioLight);
         if (opts.IncludeGodRays)         lumiaSelected.Add(TechGodRays);
+        if (opts.IncludeStageDepth)      lumiaSelected.Add(TechStageDepth);
         if (opts.IncludeParticles)       lumiaSelected.Add(TechParticles);
         if (opts.IncludeOpticsDof)       lumiaSelected.Add(TechOpticsDof);
         if (opts.IncludeColorStudio)     lumiaSelected.Add(TechColorStudio);
@@ -195,31 +264,57 @@ public static class PresetComposer
             return false;
         }
 
-        List<string> MergeTokenList(string rawCsv, bool countStats)
+        List<string> MergeTokenList(string rawCsv, bool dropConflicts, bool countStats)
         {
             var externals = new List<string>();
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var exactSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var bareToIdx = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
             foreach (string part in rawCsv.Split(',', StringSplitOptions.RemoveEmptyEntries))
             {
                 string tok = part.Trim();
                 if (tok.Length == 0 || IsLumiaTechnique(tok))
                     continue;
-                if (ShouldDropExternal(tok))
+                if (dropConflicts && ShouldDropExternal(tok))
                 {
                     if (countStats) result.RemovedConflictCount++;
                     continue;
                 }
-                if (seen.Add(tok))
-                    externals.Add(tok);
+
+                if (!exactSeen.Add(tok))
+                    continue;
+
+                bool hasAt = tok.IndexOf('@') > 0;
+                string normKey = NormalizeDedupKey(tok);
+
+                if (hasAt)
+                {
+                    // If a bare "Tech" was seen earlier, upgrade it in place to "Tech@File.fx";
+                    // keep distinct "Tech@A.fx" and "Tech@B.fx" separate.
+                    if (bareToIdx.TryGetValue(normKey, out int existingIdx) && externals[existingIdx].IndexOf('@') < 0)
+                    {
+                        externals[existingIdx] = tok;
+                    }
+                    else
+                    {
+                        if (!bareToIdx.ContainsKey(normKey))
+                            bareToIdx[normKey] = externals.Count;
+                        externals.Add(tok);
+                    }
+                }
+                else
+                {
+                    if (!bareToIdx.ContainsKey(normKey))
+                    {
+                        bareToIdx[normKey] = externals.Count;
+                        externals.Add(tok);
+                    }
+                }
             }
 
             if (countStats)
                 result.PreservedExternalCount = externals.Count;
 
-            // Combine Lumia + External and stable-sort by optical pipeline stage:
-            //   Launchpad (#1) -> StudioLight/SSGI -> External AO -> Stage/GodRays/Particles
-            //   -> External AA -> OpticsDOF -> ColorStudio -> External Grading/Bloom/LUT -> VerticalPreview (last)
             var combined = new List<(string Token, int Rank, int Order)>(lumiaSelected.Count + externals.Count);
             int ord = 0;
             foreach (string tok in lumiaSelected)
@@ -242,6 +337,7 @@ public static class PresetComposer
         bool foundTechniques = false;
         bool foundSorting = false;
         bool inRoot = true;
+        List<string>? mergedTechniques = null;
         var outLines = new List<string>(lines.Length + 4);
 
         foreach (string line in lines)
@@ -252,16 +348,17 @@ public static class PresetComposer
 
             if (inRoot && trimmed.StartsWith("Techniques=", StringComparison.OrdinalIgnoreCase))
             {
-                var merged = MergeTokenList(trimmed["Techniques=".Length..], countStats: true);
-                outLines.Add("Techniques=" + string.Join(',', merged));
+                mergedTechniques = MergeTokenList(trimmed["Techniques=".Length..], dropConflicts: true, countStats: true);
+                outLines.Add("Techniques=" + string.Join(',', mergedTechniques));
                 foundTechniques = true;
                 continue;
             }
 
             if (inRoot && trimmed.StartsWith("TechniqueSorting=", StringComparison.OrdinalIgnoreCase))
             {
-                var merged = MergeTokenList(trimmed["TechniqueSorting=".Length..], countStats: false);
-                outLines.Add("TechniqueSorting=" + string.Join(',', merged));
+                // Preserve non-active / conflicting externals in TechniqueSorting= so the user's overlay ordering stays intact
+                var mergedSorting = MergeTokenList(trimmed["TechniqueSorting=".Length..], dropConflicts: false, countStats: false);
+                outLines.Add("TechniqueSorting=" + string.Join(',', mergedSorting));
                 foundSorting = true;
                 continue;
             }
@@ -271,15 +368,16 @@ public static class PresetComposer
 
         if (!foundTechniques)
         {
-            var merged = MergeTokenList(string.Empty, countStats: true);
-            outLines.Insert(0, "Techniques=" + string.Join(',', merged));
+            mergedTechniques = MergeTokenList(string.Empty, dropConflicts: true, countStats: true);
+            outLines.Insert(0, "Techniques=" + string.Join(',', mergedTechniques));
         }
 
         if (!foundSorting)
         {
-            var merged = MergeTokenList(string.Empty, countStats: false);
+            // Reuse the merged active technique list so all external shaders are preserved in TechniqueSorting=
+            var fallbackSorting = mergedTechniques ?? MergeTokenList(string.Empty, dropConflicts: false, countStats: false);
             int insertIdx = outLines.FindIndex(l => l.TrimStart().StartsWith("Techniques=", StringComparison.OrdinalIgnoreCase));
-            outLines.Insert(insertIdx >= 0 ? insertIdx + 1 : 0, "TechniqueSorting=" + string.Join(',', merged));
+            outLines.Insert(insertIdx >= 0 ? insertIdx + 1 : 0, "TechniqueSorting=" + string.Join(',', fallbackSorting));
         }
 
         return string.Join(newline, outLines);
@@ -302,6 +400,7 @@ public static class PresetComposer
             return false;
         }
 
+        string tmpPath = string.Empty;
         try
         {
             string srcFull = Path.GetFullPath(sourceIniPath);
@@ -318,21 +417,35 @@ public static class PresetComposer
             else
             {
                 outputPath = srcFull;
+            }
+
+            bool isOverwritingSource = outputPath.Equals(srcFull, StringComparison.OrdinalIgnoreCase);
+            if (isOverwritingSource)
+            {
                 string bakPath = srcFull + ".bak";
                 File.Copy(srcFull, bakPath, overwrite: true);
             }
 
             string original = File.ReadAllText(srcFull, Encoding.UTF8);
             string composed = ComposePresetContent(original, opts, out summary);
-            File.WriteAllText(outputPath, composed, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
-            string modeNote = opts.SaveAsSafeCopy ? "Saved safe copy" : "Updated preset (backup .bak saved)";
+            // Atomic write (.tmp -> move) to prevent partial writes racing with GShade AutoSavePreset
+            tmpPath = outputPath + ".tmp";
+            File.WriteAllText(tmpPath, composed, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            File.Move(tmpPath, outputPath, overwrite: true);
+            tmpPath = string.Empty;
+
+            string modeNote = isOverwritingSource ? "Updated preset (backup .bak saved)" : "Saved safe copy";
             string conflictNote = summary.RemovedConflictCount > 0 ? $", {summary.RemovedConflictCount} conflict(s) cleaned" : string.Empty;
             message = $"{modeNote}: {Path.GetFileName(outputPath)} ({summary.AddedLumiaCount} Lumia + {summary.PreservedExternalCount} external{conflictNote}). Select it in ReShade to activate!";
             return true;
         }
         catch (Exception ex)
         {
+            if (!string.IsNullOrEmpty(tmpPath) && File.Exists(tmpPath))
+            {
+                try { File.Delete(tmpPath); } catch { }
+            }
             message = $"Preset Compose failed: {ex.Message}";
             return false;
         }

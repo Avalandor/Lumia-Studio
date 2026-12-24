@@ -272,8 +272,12 @@ public sealed class ShaderInstaller
             if (string.IsNullOrWhiteSpace(dir)) return;
             if (!_allSearchDirs.Any(d => d.Equals(dir, StringComparison.OrdinalIgnoreCase)))
                 _allSearchDirs.Add(dir);
-            if (!IsManagedGShadePath(dir) && !CandidateDirs.Any(d => d.Equals(dir, StringComparison.OrdinalIgnoreCase)))
+            if (!IsManagedGShadePath(dir) &&
+                !IsComputeShadersPath(dir) &&
+                !CandidateDirs.Any(d => d.Equals(dir, StringComparison.OrdinalIgnoreCase)))
+            {
                 CandidateDirs.Add(dir);
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(reshadeBasePath) && Directory.Exists(reshadeBasePath))
@@ -319,6 +323,10 @@ public sealed class ShaderInstaller
             AddSearchDir(@"C:\Users\Public\GShade Custom Shaders\Shaders");
             DetectionSource = "Detected GShade Custom Shaders folder";
         }
+
+        // 2b. Collapse redundant third-party repo subfolders (e.g. reshade-shaders\Shaders\OtisFX, PD80, ...)
+        //     when their parent shader root is already listed, keeping the Detected Paths dropdown clean.
+        CollapseRedundantSubfolders(CandidateDirs);
 
         // 3. Priority 1: Safe folder (or subfolder up to depth 3) that ALREADY contains Lumia core shaders
         string? existingInstallDir = FindExistingLumiaDir();
@@ -885,6 +893,50 @@ public sealed class ShaderInstaller
                 }
             }
         }
+    }
+
+    private static bool IsComputeShadersPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        string[] segments = path.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+        return segments.Any(s => s.Equals("ComputeShaders", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static void CollapseRedundantSubfolders(List<string> dirs)
+    {
+        if (dirs.Count <= 1) return;
+
+        var normalized = new List<string>(dirs.Count);
+        foreach (string d in dirs)
+        {
+            try { normalized.Add(Path.GetFullPath(d).TrimEnd('\\', '/')); }
+            catch { normalized.Add(d.TrimEnd('\\', '/')); }
+        }
+
+        var kept = new List<string>(dirs.Count);
+        for (int i = 0; i < dirs.Count; i++)
+        {
+            string child = normalized[i];
+            bool coveredByParent = false;
+            for (int j = 0; j < dirs.Count; j++)
+            {
+                if (i == j) continue;
+                string parent = normalized[j];
+                if (child.Length > parent.Length &&
+                    child.StartsWith(parent, StringComparison.OrdinalIgnoreCase) &&
+                    (child[parent.Length] == '\\' || child[parent.Length] == '/'))
+                {
+                    coveredByParent = true;
+                    break;
+                }
+            }
+
+            if (!coveredByParent)
+                kept.Add(dirs[i]);
+        }
+
+        dirs.Clear();
+        dirs.AddRange(kept);
     }
 
     private static List<string> ParseEffectSearchPaths(string iniPath, string baseDir)

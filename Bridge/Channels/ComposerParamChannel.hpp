@@ -1,17 +1,20 @@
 #pragma once
 
+#include <cstddef>
+
 // ============================================================================
-//  CHANNEL 10B: ON-DEMAND EXTERNAL SHADER PARAMETER INSPECTOR
-//  Zero per-frame overhead when idle — enumerates & mutates uniform variables
-//  for a single selected .fx file on demand, and supports 1-click ReShade
-//  Performance Mode toggle.
+//  CHANNEL 10B: ON-DEMAND EXTERNAL SHADER PARAMETER INSPECTOR (ABI v2)
+//  Zero per-frame overhead when idle — SPSC lock-free ring buffer (32 cmds)
+//  with SET_UNIFORM coalescing, 256-param / 512-byte dropdown capacity, and
+//  seqlocked header-only ACK updates so active sliders never snap back.
 // ============================================================================
 
-static constexpr uint32_t HCOMP_PCMD_MAGIC   = 0x48435031u; // 'HCP1'
-static constexpr uint32_t HCOMP_PCMD_VERSION = 1u;
-static constexpr uint32_t HCOMP_PDAT_MAGIC   = 0x48435053u; // 'HCPS'
-static constexpr uint32_t HCOMP_PDAT_VERSION = 1u;
-static constexpr uint32_t HCOMP_MAX_PARAMS   = 64u;
+static constexpr uint32_t HCOMP_PCMD_MAGIC     = 0x48435032u; // 'HCP2'
+static constexpr uint32_t HCOMP_PCMD_VERSION   = 2u;
+static constexpr uint32_t HCOMP_PCMD_QUEUE_CAP = 32u;
+static constexpr uint32_t HCOMP_PDAT_MAGIC     = 0x48435053u; // 'HCPS'
+static constexpr uint32_t HCOMP_PDAT_VERSION   = 2u;
+static constexpr uint32_t HCOMP_MAX_PARAMS     = 256u;
 
 static constexpr uint32_t HCOMP_PCMD_INSPECT_EFFECT  = 1u;
 static constexpr uint32_t HCOMP_PCMD_SET_UNIFORM     = 2u;
@@ -20,23 +23,34 @@ static constexpr uint32_t HCOMP_PCMD_RESET_ALL       = 4u;
 static constexpr uint32_t HCOMP_PCMD_SET_PERF_MODE   = 5u;
 
 #pragma pack(push, 4)
-struct HCompParamCmdV1
+struct HCompParamCmdSlotV2
 {
-    uint32_t magic;
-    uint32_t version;
-    uint32_t sequence;
     uint32_t cmdSeq;
     uint32_t cmdType;
     uint32_t valueType; // 0=bool, 1=float, 2=int, 3=uint
     uint32_t rows;      // 1..4
     int32_t  arg0;
+    uint32_t pad0;
     float    fVal[4];
     int32_t  iVal[4];
     char     effectFile[64];
     char     varName[64];
 };
 
-struct HCompParamEntryV1
+struct HCompParamCmdQueueV2
+{
+    uint32_t            magic;
+    uint32_t            version;
+    uint32_t            capacity;
+    uint32_t            writeIdx;
+    uint32_t            pad0;
+    uint32_t            pad1;
+    uint32_t            pad2;
+    uint32_t            pad3;
+    HCompParamCmdSlotV2 slots[HCOMP_PCMD_QUEUE_CAP];
+};
+
+struct HCompParamEntryV2
 {
     uint32_t baseType; // 0=bool, 1=float, 2=int, 3=uint
     uint32_t rows;     // 1..4
@@ -52,10 +66,10 @@ struct HCompParamEntryV1
     char     label[64];
     char     category[48];
     char     tooltip[128];
-    char     items[192]; // ui_items delimited by '|'
+    char     items[512]; // ui_items delimited by '|'
 };
 
-struct HCompParamSnapshotV1
+struct HCompParamSnapshotV2
 {
     uint32_t          magic;
     uint32_t          version;
@@ -64,27 +78,33 @@ struct HCompParamSnapshotV1
     uint32_t          paramCount;
     uint32_t          performanceMode;
     uint32_t          totalUniformsFound;
-    uint32_t          lastCmdResult;
+    uint32_t          lastCmdResult;   // 0=ok, 1=error, 2=locked (PerformanceMode)
+    uint32_t          entriesVersion;  // Incremented only when entries[] are refreshed
+    uint32_t          pad0;
     char              effectFile[64];
-    HCompParamEntryV1 entries[HCOMP_MAX_PARAMS];
+    HCompParamEntryV2 entries[HCOMP_MAX_PARAMS];
 };
 #pragma pack(pop)
 
-static_assert(sizeof(HCompParamCmdV1) == 192, "HCompParamCmdV1 size mismatch");
-static_assert(sizeof(HCompParamEntryV1) == 560, "HCompParamEntryV1 size mismatch");
-static_assert(sizeof(HCompParamSnapshotV1) == 35936, "HCompParamSnapshotV1 size mismatch");
+static_assert(sizeof(HCompParamCmdSlotV2) == 184, "HCompParamCmdSlotV2 size mismatch");
+static_assert(sizeof(HCompParamCmdQueueV2) == 5920, "HCompParamCmdQueueV2 size mismatch");
+static_assert(sizeof(HCompParamEntryV2) == 880, "HCompParamEntryV2 size mismatch");
+static_assert(sizeof(HCompParamSnapshotV2) == 225384, "HCompParamSnapshotV2 size mismatch");
 
-static HANDLE                g_compParamCmdHandle  = nullptr;
-static HCompParamCmdV1      *g_compParamCmdView    = nullptr;
-static HANDLE                g_compParamDatHandle  = nullptr;
-static HCompParamSnapshotV1 *g_compParamDatView    = nullptr;
-static uint32_t              g_compParamLastCmdSeq = 0u;
-static uint32_t              g_compParamWriteSeq   = 0u;
-static bool                  g_compParamDirtySnap  = false;
+static HANDLE                g_compParamCmdHandle      = nullptr;
+static HCompParamCmdQueueV2 *g_compParamCmdView        = nullptr;
+static HANDLE                g_compParamDatHandle      = nullptr;
+static HCompParamSnapshotV2 *g_compParamDatView        = nullptr;
+static uint32_t              g_compParamCmdReadIdx     = 0u;
+static bool                  g_compParamCmdQueueSynced = false;
+static uint32_t              g_compParamLastCmdSeq     = 0u;
+static uint32_t              g_compParamWriteSeq       = 0u;
+static uint32_t              g_compParamEntriesVersion = 0u;
+static bool                  g_compParamDirtySnap      = false;
 static char                  g_compInspectedEffect[64] = {};
-static HCompParamSnapshotV1  g_compParamScratch    = {};
+static HCompParamSnapshotV2  g_compParamScratch        = {};
 
-static constexpr uint32_t HCOMP_UIBIND_MAX_SAVED = 128u;
+static constexpr uint32_t HCOMP_UIBIND_MAX_SAVED = 256u;
 
 struct UiBindSavedUniform
 {
@@ -109,7 +129,7 @@ struct UiBindEffectBackup
     char     triggerVar[64]    = {};
     UiBindSavedUniform saved[HCOMP_UIBIND_MAX_SAVED] = {};
 };
-static UiBindEffectBackup    g_uiBindBackup        = {};
+static UiBindEffectBackup g_uiBindBackup = {};
 
 static void CancelPendingUiBindBackup()
 {
@@ -124,12 +144,12 @@ static void TryOpenComposerParamSharedMemory()
     if (g_compParamCmdView == nullptr)
     {
         wchar_t mapName[96] = {};
-        MakePidMapName(mapName, L"Local\\LumiaComposerParamCmd_v1");
+        MakePidMapName(mapName, L"Local\\LumiaComposerParamCmd_v2");
         g_compParamCmdHandle = OpenFileMappingW(FILE_MAP_READ, FALSE, mapName);
         if (g_compParamCmdHandle != nullptr)
         {
-            g_compParamCmdView = static_cast<HCompParamCmdV1 *>(
-                MapViewOfFile(g_compParamCmdHandle, FILE_MAP_READ, 0, 0, sizeof(HCompParamCmdV1)));
+            g_compParamCmdView = static_cast<HCompParamCmdQueueV2 *>(
+                MapViewOfFile(g_compParamCmdHandle, FILE_MAP_READ, 0, 0, sizeof(HCompParamCmdQueueV2)));
             if (g_compParamCmdView == nullptr)
             {
                 CloseHandle(g_compParamCmdHandle);
@@ -141,12 +161,12 @@ static void TryOpenComposerParamSharedMemory()
     if (g_compParamDatView == nullptr)
     {
         wchar_t mapName[96] = {};
-        MakePidMapName(mapName, L"Local\\LumiaComposerParamData_v1");
+        MakePidMapName(mapName, L"Local\\LumiaComposerParamData_v2");
         g_compParamDatHandle = OpenFileMappingW(FILE_MAP_WRITE, FALSE, mapName);
         if (g_compParamDatHandle != nullptr)
         {
-            g_compParamDatView = static_cast<HCompParamSnapshotV1 *>(
-                MapViewOfFile(g_compParamDatHandle, FILE_MAP_WRITE, 0, 0, sizeof(HCompParamSnapshotV1)));
+            g_compParamDatView = static_cast<HCompParamSnapshotV2 *>(
+                MapViewOfFile(g_compParamDatHandle, FILE_MAP_WRITE, 0, 0, sizeof(HCompParamSnapshotV2)));
             if (g_compParamDatView == nullptr)
             {
                 CloseHandle(g_compParamDatHandle);
@@ -178,9 +198,11 @@ static void CloseComposerParamSharedMemory()
         CloseHandle(g_compParamDatHandle);
         g_compParamDatHandle = nullptr;
     }
-    g_compParamLastCmdSeq = 0u;
-    g_compParamDirtySnap  = false;
-    g_compInspectedEffect[0] = '\0';
+    g_compParamCmdReadIdx     = 0u;
+    g_compParamCmdQueueSynced = false;
+    g_compParamLastCmdSeq     = 0u;
+    g_compParamDirtySnap      = false;
+    g_compInspectedEffect[0]  = '\0';
     CancelPendingUiBindBackup();
 }
 
@@ -331,7 +353,7 @@ static bool RestoreUiBindBackupValues(effect_runtime *runtime)
             runtime->get_uniform_value_float(var, cur, rows);
             bool diff = false;
             for (uint32_t r = 0u; r < rows; ++r)
-                if ( cur[r] - s.fVal[r] > 1e-5f || s.fVal[r] - cur[r] > 1e-5f ) diff = true;
+                if (cur[r] - s.fVal[r] > 1e-5f || s.fVal[r] - cur[r] > 1e-5f) diff = true;
             if (diff)
             {
                 runtime->set_uniform_value_float(var, s.fVal, rows);
@@ -374,8 +396,6 @@ static bool RestoreUiBindBackupValues(effect_runtime *runtime)
 
 // Runs inside OnBeginEffects (AFTER ReShade's update_effects() finishes single-effect compilation
 // and .ini reload, and RIGHT BEFORE any shader renders the frame!).
-// Note: ReShade's addon_event::reshade_reloaded_effects is NOT fired for single-effect reloads
-// triggered by set_preprocessor_definition_for_effect, so we track completion directly per frame.
 static void SyncPendingUiBindOnBeginEffects(effect_runtime *runtime)
 {
     if (!g_uiBindBackup.active || runtime == nullptr)
@@ -391,7 +411,7 @@ static void SyncPendingUiBindOnBeginEffects(effect_runtime *runtime)
     {
         // Effect is currently unloaded / compiling on ReShade's background worker thread.
         g_uiBindBackup.sawUnloaded = true;
-        if (g_uiBindBackup.elapsedFrames > 300)
+        if (g_uiBindBackup.elapsedFrames > 360)
         {
             CancelPendingUiBindBackup();
             g_compParamDirtySnap = true;
@@ -419,13 +439,15 @@ static void SyncPendingUiBindOnBeginEffects(effect_runtime *runtime)
     }
     else if (!g_uiBindBackup.restoredOnce)
     {
-        if (g_uiBindBackup.elapsedFrames >= 4)
+        // Give ReShade's background compiler up to ~90 frames (~1.5s at 60fps) before
+        // assuming the ui_bind change did not trigger a reload.
+        if (g_uiBindBackup.elapsedFrames >= 90)
         {
             g_uiBindBackup.restoredOnce = true;
             g_uiBindBackup.settleFrames = 15;
             g_compParamDirtySnap        = true;
         }
-        else if (g_uiBindBackup.elapsedFrames > 300)
+        else if (g_uiBindBackup.elapsedFrames > 360)
         {
             CancelPendingUiBindBackup();
         }
@@ -443,9 +465,7 @@ static void SyncPendingUiBindOnBeginEffects(effect_runtime *runtime)
 static void OnComposerParamReloadedEffects(effect_runtime *runtime)
 {
     if (g_uiBindBackup.active && runtime != nullptr)
-    {
         RestoreUiBindBackupValues(runtime);
-    }
 
     if (g_compInspectedEffect[0] != '\0')
         g_compParamDirtySnap = true;
@@ -490,22 +510,22 @@ static void PublishComposerParamSnapshot(effect_runtime *runtime, uint32_t lastH
     if (runtime == nullptr || g_compParamDatView == nullptr)
         return;
 
-    std::memset(&g_compParamScratch, 0, sizeof(HCompParamSnapshotV1));
+    std::memset(&g_compParamScratch, 0, offsetof(HCompParamSnapshotV2, entries));
     g_compParamScratch.magic             = HCOMP_PDAT_MAGIC;
     g_compParamScratch.version           = HCOMP_PDAT_VERSION;
     g_compParamScratch.lastHandledCmdSeq = lastHandledCmdSeq;
     g_compParamScratch.performanceMode   = ReadReShadePerformanceMode(runtime) ? 1u : 0u;
     g_compParamScratch.lastCmdResult     = lastCmdResult;
+    g_compParamScratch.entriesVersion    = ++g_compParamEntriesVersion;
     std::memcpy(g_compParamScratch.effectFile, g_compInspectedEffect, sizeof(g_compParamScratch.effectFile));
     g_compParamScratch.effectFile[sizeof(g_compParamScratch.effectFile) - 1] = '\0';
 
+    uint32_t count = 0u;
     if (g_compInspectedEffect[0] != '\0')
     {
-        uint32_t count = 0u;
         uint32_t totalFound = 0u;
 
         runtime->enumerate_uniform_variables(g_compInspectedEffect, [&](effect_runtime *rt, effect_uniform_variable var) {
-            // Skip hidden or built-in source uniforms (frametime, timer, bufferwidth, etc.)
             bool isHidden = false;
             if (rt->get_annotation_bool_from_uniform_variable(var, "hidden", &isHidden, 1) && isHidden)
                 return;
@@ -522,22 +542,18 @@ static void PublishComposerParamSnapshot(effect_runtime *runtime, uint32_t lastH
                 return;
 
             uint32_t baseType = 1u;
-            if (baseFmt == format::r32_typeless)
-                baseType = 0u; // bool
-            else if (baseFmt == format::r32_float)
-                baseType = 1u; // float
-            else if (baseFmt == format::r32_sint)
-                baseType = 2u; // int
-            else if (baseFmt == format::r32_uint)
-                baseType = 3u; // uint
-            else
-                return;
+            if (baseFmt == format::r32_typeless)      baseType = 0u;
+            else if (baseFmt == format::r32_float)    baseType = 1u;
+            else if (baseFmt == format::r32_sint)     baseType = 2u;
+            else if (baseFmt == format::r32_uint)     baseType = 3u;
+            else return;
 
             ++totalFound;
             if (count >= HCOMP_MAX_PARAMS)
                 return;
 
-            HCompParamEntryV1 &e = g_compParamScratch.entries[count];
+            HCompParamEntryV2 &e = g_compParamScratch.entries[count];
+            std::memset(&e, 0, sizeof(HCompParamEntryV2));
             e.baseType = baseType;
             e.rows     = rows;
 
@@ -560,9 +576,9 @@ static void PublishComposerParamSnapshot(effect_runtime *runtime, uint32_t lastH
                 e.tooltip[0] = '\0';
             e.tooltip[sizeof(e.tooltip) - 1] = '\0';
 
-            // Parse ui_items (ReShade separates items with internal '\0' bytes!)
+            // Parse ui_items (ReShade separates items with internal '\0' bytes)
             bool hasItems = false;
-            char rawItems[256] = {};
+            char rawItems[1024] = {};
             size_t rawItemsLen = sizeof(rawItems);
             if (rt->get_annotation_string_from_uniform_variable(var, "ui_items", rawItems, &rawItemsLen) && rawItemsLen > 1u)
             {
@@ -668,6 +684,8 @@ static void PublishComposerParamSnapshot(effect_runtime *runtime, uint32_t lastH
         g_compParamScratch.totalUniformsFound = totalFound;
     }
 
+    const size_t copyBytes = offsetof(HCompParamSnapshotV2, entries) + static_cast<size_t>(count) * sizeof(HCompParamEntryV2);
+
     // Seqlock write: odd -> payload -> even
     volatile uint32_t *seqPtr = reinterpret_cast<volatile uint32_t *>(&g_compParamDatView->sequence);
     const uint32_t oddSeq = ++g_compParamWriteSeq | 1u;
@@ -676,7 +694,27 @@ static void PublishComposerParamSnapshot(effect_runtime *runtime, uint32_t lastH
     MemoryBarrier();
 
     g_compParamScratch.sequence = oddSeq;
-    std::memcpy(g_compParamDatView, &g_compParamScratch, sizeof(HCompParamSnapshotV1));
+    std::memcpy(g_compParamDatView, &g_compParamScratch, copyBytes);
+    MemoryBarrier();
+
+    const uint32_t evenSeq = ++g_compParamWriteSeq;
+    *seqPtr = evenSeq;
+}
+
+// Seqlocked header-only ACK update (preserves entriesVersion so C# does not overwrite active drag sliders)
+static void PublishComposerParamAckOnly(uint32_t lastHandledCmdSeq, uint32_t lastCmdResult)
+{
+    if (g_compParamDatView == nullptr)
+        return;
+
+    volatile uint32_t *seqPtr = reinterpret_cast<volatile uint32_t *>(&g_compParamDatView->sequence);
+    const uint32_t oddSeq = ++g_compParamWriteSeq | 1u;
+    g_compParamWriteSeq = oddSeq;
+    *seqPtr = oddSeq;
+    MemoryBarrier();
+
+    g_compParamDatView->lastHandledCmdSeq = lastHandledCmdSeq;
+    g_compParamDatView->lastCmdResult     = lastCmdResult;
     MemoryBarrier();
 
     const uint32_t evenSeq = ++g_compParamWriteSeq;
@@ -790,215 +828,336 @@ static void UpdateComposerParamsOnPresent(effect_runtime *runtime, uint32_t pres
     if (g_compParamCmdView == nullptr || g_compParamDatView == nullptr)
         return;
 
-    HCompParamCmdV1 cmd = {};
-    bool hasValidCmd = TryReadSeqlock(g_compParamCmdView, cmd) &&
-                       cmd.magic == HCOMP_PCMD_MAGIC &&
-                       cmd.version == HCOMP_PCMD_VERSION;
-
     bool handledNewCmd = false;
-    bool needSnapshot = false;
+    bool needSnapshot  = false;
     uint32_t cmdResult = 0u;
 
-    if (hasValidCmd && cmd.cmdSeq != 0u && cmd.cmdSeq != g_compParamLastCmdSeq)
+    if (g_compParamCmdView->magic == HCOMP_PCMD_MAGIC &&
+        g_compParamCmdView->version == HCOMP_PCMD_VERSION &&
+        g_compParamCmdView->capacity == HCOMP_PCMD_QUEUE_CAP)
     {
-        g_compParamLastCmdSeq = cmd.cmdSeq;
-        handledNewCmd = true;
-        cmd.effectFile[sizeof(cmd.effectFile) - 1] = '\0';
-        cmd.varName[sizeof(cmd.varName) - 1] = '\0';
+        const volatile uint32_t *writeIdxPtr = reinterpret_cast<const volatile uint32_t *>(&g_compParamCmdView->writeIdx);
+        const uint32_t writeIdx = *writeIdxPtr;
+        std::atomic_thread_fence(std::memory_order_acquire);
 
-        switch (cmd.cmdType)
+        if (!g_compParamCmdQueueSynced)
         {
-        case HCOMP_PCMD_INSPECT_EFFECT:
-            if (_stricmp(g_compInspectedEffect, cmd.effectFile) != 0)
-                CancelPendingUiBindBackup();
-            std::memcpy(g_compInspectedEffect, cmd.effectFile, sizeof(g_compInspectedEffect));
-            g_compInspectedEffect[sizeof(g_compInspectedEffect) - 1] = '\0';
-            needSnapshot = true;
-            break;
-
-        case HCOMP_PCMD_SET_UNIFORM:
-        {
-            const char *fx = (cmd.effectFile[0] != '\0') ? cmd.effectFile : nullptr;
-            const char *targetFx = (fx != nullptr && fx[0] != '\0') ? fx : g_compInspectedEffect;
-            const effect_uniform_variable var = runtime->find_uniform_variable(fx, cmd.varName);
-            if (var.handle != 0)
-            {
-                const uint32_t rows = (cmd.rows >= 1u && cmd.rows <= 4u) ? cmd.rows : 1u;
-                if (cmd.valueType == 0u)
-                {
-                    bool bv[4] = { cmd.iVal[0] != 0, cmd.iVal[1] != 0, cmd.iVal[2] != 0, cmd.iVal[3] != 0 };
-                    runtime->set_uniform_value_bool(var, bv, rows);
-                }
-                else if (cmd.valueType == 1u)
-                {
-                    runtime->set_uniform_value_float(var, cmd.fVal, rows);
-                }
-                else if (cmd.valueType == 2u)
-                {
-                    runtime->set_uniform_value_int(var, cmd.iVal, rows);
-                }
-                else if (cmd.valueType == 3u)
-                {
-                    uint32_t uv[4] = {
-                        static_cast<uint32_t>(cmd.iVal[0]),
-                        static_cast<uint32_t>(cmd.iVal[1]),
-                        static_cast<uint32_t>(cmd.iVal[2]),
-                        static_cast<uint32_t>(cmd.iVal[3])
-                    };
-                    runtime->set_uniform_value_uint(var, uv, rows);
-                }
-
-                // Keep active settle backup in sync if user drags sliders right after a ui_bind toggle
-                if (g_uiBindBackup.active && targetFx[0] != '\0' &&
-                    _stricmp(g_uiBindBackup.effectFile, targetFx) == 0)
-                {
-                    UpsertUiBindSavedUniform(cmd.varName, cmd.valueType, rows, cmd.fVal, cmd.iVal);
-                }
-
-                // Check if this uniform carries a ui_bind macro before triggering single-effect recompile
-                char bindProbe[64] = {};
-                size_t bindProbeLen = sizeof(bindProbe);
-                const bool hasUiBind =
-                    targetFx[0] != '\0' &&
-                    runtime->get_annotation_string_from_uniform_variable(var, "ui_bind", bindProbe, &bindProbeLen) &&
-                    bindProbe[0] != '\0';
-
-                if (hasUiBind)
-                {
-                    if (!g_uiBindBackup.active || _stricmp(g_uiBindBackup.effectFile, targetFx) != 0)
-                    {
-                        g_uiBindBackup.savedCount = 0u;
-                        strncpy_s(g_uiBindBackup.effectFile, sizeof(g_uiBindBackup.effectFile), targetFx, _TRUNCATE);
-                    }
-                    const uint32_t preCount = CountAndCaptureUiBindUniforms(runtime, targetFx, true);
-                    UpsertUiBindSavedUniform(cmd.varName, cmd.valueType, rows, cmd.fVal, cmd.iVal);
-
-                    const uint64_t preHandle = var.handle;
-                    if (SyncUniformUiBind(runtime, fx, var))
-                    {
-                        g_uiBindBackup.active            = true;
-                        g_uiBindBackup.sawUnloaded       = false;
-                        g_uiBindBackup.restoredOnce      = false;
-                        g_uiBindBackup.elapsedFrames     = 0;
-                        g_uiBindBackup.settleFrames      = 20;
-                        g_uiBindBackup.prevUniformCount  = preCount;
-                        g_uiBindBackup.prevTriggerHandle = preHandle;
-                        strncpy_s(g_uiBindBackup.triggerVar, sizeof(g_uiBindBackup.triggerVar), cmd.varName, _TRUNCATE);
-
-                        // Also check immediately in case single-effect reload ran synchronously inside the call
-                        const effect_uniform_variable postVar = runtime->find_uniform_variable(targetFx, cmd.varName);
-                        if (postVar.handle == 0)
-                        {
-                            g_uiBindBackup.sawUnloaded = true;
-                        }
-                        else
-                        {
-                            const bool diffNow = RestoreUiBindBackupValues(runtime);
-                            if (postVar.handle != preHandle || diffNow)
-                            {
-                                g_uiBindBackup.restoredOnce      = true;
-                                g_uiBindBackup.prevTriggerHandle = postVar.handle;
-                                g_compParamDirtySnap             = true;
-                            }
-                        }
-                    }
-                    else if (!g_uiBindBackup.restoredOnce && g_uiBindBackup.elapsedFrames == 0)
-                    {
-                        CancelPendingUiBindBackup();
-                    }
-                }
-                needSnapshot = false;
-            }
-            else
-            {
-                cmdResult = 1u;
-            }
-            break;
+            g_compParamCmdQueueSynced = true;
+            g_compParamCmdReadIdx = (writeIdx > 4u) ? writeIdx : 0u;
         }
 
-        case HCOMP_PCMD_RESET_UNIFORM:
+        if (writeIdx - g_compParamCmdReadIdx > HCOMP_PCMD_QUEUE_CAP)
+            g_compParamCmdReadIdx = writeIdx - HCOMP_PCMD_QUEUE_CAP;
+
+        static HCompParamCmdSlotV2 pending[HCOMP_PCMD_QUEUE_CAP] = {};
+        uint32_t pendingCount = 0u;
+        while (g_compParamCmdReadIdx != writeIdx && pendingCount < HCOMP_PCMD_QUEUE_CAP)
         {
-            const char *fx = (cmd.effectFile[0] != '\0') ? cmd.effectFile : nullptr;
-            const char *targetFx = (fx != nullptr && fx[0] != '\0') ? fx : g_compInspectedEffect;
-            const effect_uniform_variable var = runtime->find_uniform_variable(fx, cmd.varName);
-            if (var.handle != 0)
+            const uint32_t slotIdx = g_compParamCmdReadIdx & (HCOMP_PCMD_QUEUE_CAP - 1u);
+            std::memcpy(&pending[pendingCount], &g_compParamCmdView->slots[slotIdx], sizeof(HCompParamCmdSlotV2));
+            pending[pendingCount].effectFile[sizeof(pending[pendingCount].effectFile) - 1] = '\0';
+            pending[pendingCount].varName[sizeof(pending[pendingCount].varName) - 1]       = '\0';
+            ++g_compParamCmdReadIdx;
+            ++pendingCount;
+        }
+
+        const bool perfModeLocked = (pendingCount > 0u) && ReadReShadePerformanceMode(runtime);
+
+        for (uint32_t i = 0u; i < pendingCount; ++i)
+        {
+            const HCompParamCmdSlotV2 &cmd = pending[i];
+            if (cmd.cmdSeq == 0u || cmd.cmdSeq == g_compParamLastCmdSeq)
+                continue;
+
+            // Coalesce superseded SET_UNIFORM commands for the same (effectFile, varName)
+            // before any barrier command (RESET / INSPECT / PERF_MODE).
+            if (cmd.cmdType == HCOMP_PCMD_SET_UNIFORM)
             {
-                if (g_uiBindBackup.active && targetFx[0] != '\0' &&
-                    _stricmp(g_uiBindBackup.effectFile, targetFx) == 0)
+                bool coalesced = false;
+                for (uint32_t j = i + 1u; j < pendingCount; ++j)
                 {
-                    RemoveUiBindSavedUniform(cmd.varName);
+                    if (pending[j].cmdType != HCOMP_PCMD_SET_UNIFORM)
+                        break;
+                    if (_stricmp(pending[j].effectFile, cmd.effectFile) == 0 &&
+                        std::strcmp(pending[j].varName, cmd.varName) == 0)
+                    {
+                        coalesced = true;
+                        break;
+                    }
                 }
-                runtime->reset_uniform_value(var);
-                if (SyncUniformUiBind(runtime, fx, var) && targetFx[0] != '\0')
+                if (coalesced)
                 {
-                    g_uiBindBackup.savedCount = 0u;
-                    strncpy_s(g_uiBindBackup.effectFile, sizeof(g_uiBindBackup.effectFile), targetFx, _TRUNCATE);
-                    strncpy_s(g_uiBindBackup.triggerVar, sizeof(g_uiBindBackup.triggerVar), cmd.varName, _TRUNCATE);
-                    g_uiBindBackup.prevUniformCount  = CountAndCaptureUiBindUniforms(runtime, targetFx, true);
-                    g_uiBindBackup.prevTriggerHandle = var.handle;
-                    g_uiBindBackup.active            = true;
-                    g_uiBindBackup.sawUnloaded       = false;
-                    g_uiBindBackup.restoredOnce      = false;
-                    g_uiBindBackup.elapsedFrames     = 0;
-                    g_uiBindBackup.settleFrames      = 20;
-                    needSnapshot                     = false;
+                    g_compParamLastCmdSeq = cmd.cmdSeq;
+                    handledNewCmd = true;
+                    continue;
+                }
+            }
+
+            g_compParamLastCmdSeq = cmd.cmdSeq;
+            handledNewCmd = true;
+            uint32_t thisResult = 0u;
+
+            switch (cmd.cmdType)
+            {
+            case HCOMP_PCMD_INSPECT_EFFECT:
+                if (_stricmp(g_compInspectedEffect, cmd.effectFile) != 0)
+                    CancelPendingUiBindBackup();
+                std::memcpy(g_compInspectedEffect, cmd.effectFile, sizeof(g_compInspectedEffect));
+                g_compInspectedEffect[sizeof(g_compInspectedEffect) - 1] = '\0';
+                needSnapshot = true;
+                break;
+
+            case HCOMP_PCMD_SET_UNIFORM:
+            {
+                if (perfModeLocked)
+                {
+                    thisResult = 2u; // Locked by ReShade Performance Mode
+                    break;
+                }
+                if (cmd.effectFile[0] == '\0' || cmd.varName[0] == '\0')
+                {
+                    thisResult = 1u;
+                    break;
+                }
+
+                const uint32_t rows = (cmd.rows >= 1u && cmd.rows <= 4u) ? cmd.rows : 1u;
+                if (cmd.valueType == 1u)
+                {
+                    bool allFinite = true;
+                    for (uint32_t r = 0u; r < rows; ++r)
+                    {
+                        if (!std::isfinite(cmd.fVal[r]))
+                        {
+                            allFinite = false;
+                            break;
+                        }
+                    }
+                    if (!allFinite)
+                    {
+                        thisResult = 1u;
+                        break;
+                    }
+                }
+
+                const char *targetFx = cmd.effectFile;
+                const effect_uniform_variable var = runtime->find_uniform_variable(targetFx, cmd.varName);
+                if (var.handle != 0)
+                {
+                    if (cmd.valueType == 0u)
+                    {
+                        bool bv[4] = { cmd.iVal[0] != 0, cmd.iVal[1] != 0, cmd.iVal[2] != 0, cmd.iVal[3] != 0 };
+                        runtime->set_uniform_value_bool(var, bv, rows);
+                    }
+                    else if (cmd.valueType == 1u)
+                    {
+                        runtime->set_uniform_value_float(var, cmd.fVal, rows);
+                    }
+                    else if (cmd.valueType == 2u)
+                    {
+                        runtime->set_uniform_value_int(var, cmd.iVal, rows);
+                    }
+                    else if (cmd.valueType == 3u)
+                    {
+                        uint32_t uv[4] = {
+                            static_cast<uint32_t>(cmd.iVal[0]),
+                            static_cast<uint32_t>(cmd.iVal[1]),
+                            static_cast<uint32_t>(cmd.iVal[2]),
+                            static_cast<uint32_t>(cmd.iVal[3])
+                        };
+                        runtime->set_uniform_value_uint(var, uv, rows);
+                    }
+
+                    // Keep active settle backup in sync if user drags sliders right after a ui_bind toggle
+                    if (g_uiBindBackup.active && _stricmp(g_uiBindBackup.effectFile, targetFx) == 0)
+                        UpsertUiBindSavedUniform(cmd.varName, cmd.valueType, rows, cmd.fVal, cmd.iVal);
+
+                    // Check if this uniform carries a ui_bind macro before triggering single-effect recompile
+                    char bindProbe[64] = {};
+                    size_t bindProbeLen = sizeof(bindProbe);
+                    const bool hasUiBind =
+                        runtime->get_annotation_string_from_uniform_variable(var, "ui_bind", bindProbe, &bindProbeLen) &&
+                        bindProbe[0] != '\0';
+
+                    if (hasUiBind)
+                    {
+                        if (!g_uiBindBackup.active || _stricmp(g_uiBindBackup.effectFile, targetFx) != 0)
+                        {
+                            g_uiBindBackup.savedCount = 0u;
+                            strncpy_s(g_uiBindBackup.effectFile, sizeof(g_uiBindBackup.effectFile), targetFx, _TRUNCATE);
+                        }
+                        const uint32_t preCount = CountAndCaptureUiBindUniforms(runtime, targetFx, true);
+                        UpsertUiBindSavedUniform(cmd.varName, cmd.valueType, rows, cmd.fVal, cmd.iVal);
+
+                        const uint64_t preHandle = var.handle;
+                        if (SyncUniformUiBind(runtime, targetFx, var))
+                        {
+                            g_uiBindBackup.active            = true;
+                            g_uiBindBackup.sawUnloaded       = false;
+                            g_uiBindBackup.restoredOnce      = false;
+                            g_uiBindBackup.elapsedFrames     = 0;
+                            g_uiBindBackup.settleFrames      = 20;
+                            g_uiBindBackup.prevUniformCount  = preCount;
+                            g_uiBindBackup.prevTriggerHandle = preHandle;
+                            strncpy_s(g_uiBindBackup.triggerVar, sizeof(g_uiBindBackup.triggerVar), cmd.varName, _TRUNCATE);
+
+                            const effect_uniform_variable postVar = runtime->find_uniform_variable(targetFx, cmd.varName);
+                            if (postVar.handle == 0)
+                            {
+                                g_uiBindBackup.sawUnloaded = true;
+                            }
+                            else
+                            {
+                                const bool diffNow = RestoreUiBindBackupValues(runtime);
+                                if (postVar.handle != preHandle || diffNow)
+                                {
+                                    g_uiBindBackup.restoredOnce      = true;
+                                    g_uiBindBackup.prevTriggerHandle = postVar.handle;
+                                    g_compParamDirtySnap             = true;
+                                }
+                            }
+                        }
+                        else if (!g_uiBindBackup.restoredOnce && g_uiBindBackup.elapsedFrames == 0)
+                        {
+                            CancelPendingUiBindBackup();
+                        }
+                    }
                 }
                 else
                 {
+                    thisResult = 1u;
+                }
+                break;
+            }
+
+            case HCOMP_PCMD_RESET_UNIFORM:
+            {
+                if (cmd.effectFile[0] == '\0' || cmd.varName[0] == '\0')
+                {
+                    thisResult = 1u;
+                    break;
+                }
+                const char *targetFx = cmd.effectFile;
+                const effect_uniform_variable var = runtime->find_uniform_variable(targetFx, cmd.varName);
+                if (var.handle != 0)
+                {
+                    if (g_uiBindBackup.active && _stricmp(g_uiBindBackup.effectFile, targetFx) == 0)
+                        RemoveUiBindSavedUniform(cmd.varName);
+
+                    runtime->reset_uniform_value(var);
+
+                    // Check ui_bind & capture ALL uniform values BEFORE calling SyncUniformUiBind()
+                    char bindProbe[64] = {};
+                    size_t bindProbeLen = sizeof(bindProbe);
+                    const bool hasUiBind =
+                        runtime->get_annotation_string_from_uniform_variable(var, "ui_bind", bindProbe, &bindProbeLen) &&
+                        bindProbe[0] != '\0';
+
+                    if (hasUiBind)
+                    {
+                        if (!g_uiBindBackup.active || _stricmp(g_uiBindBackup.effectFile, targetFx) != 0)
+                        {
+                            g_uiBindBackup.savedCount = 0u;
+                            strncpy_s(g_uiBindBackup.effectFile, sizeof(g_uiBindBackup.effectFile), targetFx, _TRUNCATE);
+                        }
+                        const uint32_t preCount  = CountAndCaptureUiBindUniforms(runtime, targetFx, true);
+                        const uint64_t preHandle = var.handle;
+
+                        if (SyncUniformUiBind(runtime, targetFx, var))
+                        {
+                            g_uiBindBackup.active            = true;
+                            g_uiBindBackup.sawUnloaded       = false;
+                            g_uiBindBackup.restoredOnce      = false;
+                            g_uiBindBackup.elapsedFrames     = 0;
+                            g_uiBindBackup.settleFrames      = 20;
+                            g_uiBindBackup.prevUniformCount  = preCount;
+                            g_uiBindBackup.prevTriggerHandle = preHandle;
+                            strncpy_s(g_uiBindBackup.triggerVar, sizeof(g_uiBindBackup.triggerVar), cmd.varName, _TRUNCATE);
+
+                            const effect_uniform_variable postVar = runtime->find_uniform_variable(targetFx, cmd.varName);
+                            if (postVar.handle == 0)
+                            {
+                                g_uiBindBackup.sawUnloaded = true;
+                            }
+                            else
+                            {
+                                const bool diffNow = RestoreUiBindBackupValues(runtime);
+                                if (postVar.handle != preHandle || diffNow)
+                                {
+                                    g_uiBindBackup.restoredOnce      = true;
+                                    g_uiBindBackup.prevTriggerHandle = postVar.handle;
+                                    g_compParamDirtySnap             = true;
+                                }
+                            }
+                        }
+                        else
+                        {
+                            if (!g_uiBindBackup.restoredOnce && g_uiBindBackup.elapsedFrames == 0)
+                                CancelPendingUiBindBackup();
+                            needSnapshot = true;
+                        }
+                    }
+                    else
+                    {
+                        needSnapshot = true;
+                    }
+                }
+                else
+                {
+                    thisResult = 1u;
+                }
+                break;
+            }
+
+            case HCOMP_PCMD_RESET_ALL:
+            {
+                CancelPendingUiBindBackup();
+                const char *fx = (cmd.effectFile[0] != '\0') ? cmd.effectFile : g_compInspectedEffect;
+                if (fx[0] != '\0')
+                {
+                    // Collect handles first; never mutate preprocessor definitions inside enumerate_uniform_variables!
+                    std::vector<effect_uniform_variable> toReset;
+                    runtime->enumerate_uniform_variables(fx, [&toReset](effect_runtime *rt, effect_uniform_variable var) {
+                        bool isHidden = false;
+                        if (rt->get_annotation_bool_from_uniform_variable(var, "hidden", &isHidden, 1) && isHidden)
+                            return;
+                        char srcBuf[32] = {};
+                        size_t srcLen = sizeof(srcBuf);
+                        if (rt->get_annotation_string_from_uniform_variable(var, "source", srcBuf, &srcLen) && srcBuf[0] != '\0')
+                            return;
+                        toReset.push_back(var);
+                    });
+
+                    for (const effect_uniform_variable &var : toReset)
+                        runtime->reset_uniform_value(var);
+                    for (const effect_uniform_variable &var : toReset)
+                        SyncUniformUiBind(runtime, fx, var);
+
                     needSnapshot = true;
                 }
+                else
+                {
+                    thisResult = 1u;
+                }
+                break;
             }
-            else
-            {
-                cmdResult = 1u;
-            }
-            break;
-        }
 
-        case HCOMP_PCMD_RESET_ALL:
-        {
-            CancelPendingUiBindBackup();
-            const char *fx = (cmd.effectFile[0] != '\0') ? cmd.effectFile : g_compInspectedEffect;
-            if (fx[0] != '\0')
+            case HCOMP_PCMD_SET_PERF_MODE:
             {
-                runtime->enumerate_uniform_variables(fx, [fx](effect_runtime *rt, effect_uniform_variable var) {
-                    bool isHidden = false;
-                    if (rt->get_annotation_bool_from_uniform_variable(var, "hidden", &isHidden, 1) && isHidden)
-                        return;
-                    char srcBuf[32] = {};
-                    size_t srcLen = sizeof(srcBuf);
-                    if (rt->get_annotation_string_from_uniform_variable(var, "source", srcBuf, &srcLen) && srcBuf[0] != '\0')
-                        return;
-                    rt->reset_uniform_value(var);
-                    SyncUniformUiBind(rt, fx, var);
-                });
+                const char *val = (cmd.arg0 != 0) ? "1" : "0";
+                reshade::set_config_value(runtime, "GENERAL", "PerformanceMode", val);
+                reshade::set_config_value(nullptr, "GENERAL", "PerformanceMode", val);
+                TriggerCleanFullEffectReload(runtime);
                 needSnapshot = true;
+                break;
             }
-            else
-            {
-                cmdResult = 1u;
+
+            default:
+                thisResult = 1u;
+                break;
             }
-            break;
-        }
 
-        case HCOMP_PCMD_SET_PERF_MODE:
-        {
-            const char *val = (cmd.arg0 != 0) ? "1" : "0";
-            reshade::set_config_value(runtime, "GENERAL", "PerformanceMode", val);
-            reshade::set_config_value(nullptr, "GENERAL", "PerformanceMode", val);
-            // Trigger clean effect reload so dynamic uniforms become editable immediately
-            char curVal[16] = {};
-            size_t curSize = sizeof(curVal);
-            const bool hasVal = runtime->get_preprocessor_definition("LUMIA_RELOAD", curVal, &curSize);
-            const char *nextVal = (hasVal && curVal[0] == '1') ? "2" : "1";
-            runtime->set_preprocessor_definition("LUMIA_RELOAD", nextVal);
-            needSnapshot = true;
-            break;
-        }
-
-        default:
-            cmdResult = 1u;
-            break;
+            if (thisResult != 0u)
+                cmdResult = thisResult;
         }
     }
 
@@ -1017,7 +1176,9 @@ static void UpdateComposerParamsOnPresent(effect_runtime *runtime, uint32_t pres
     }
     else if (handledNewCmd && g_compParamDatView != nullptr)
     {
-        g_compParamDatView->lastHandledCmdSeq = g_compParamLastCmdSeq;
-        g_compParamDatView->lastCmdResult = cmdResult;
+        if (g_compParamDatView->magic != HCOMP_PDAT_MAGIC || g_compParamDatView->version != HCOMP_PDAT_VERSION)
+            PublishComposerParamSnapshot(runtime, g_compParamLastCmdSeq, cmdResult);
+        else
+            PublishComposerParamAckOnly(g_compParamLastCmdSeq, cmdResult);
     }
 }

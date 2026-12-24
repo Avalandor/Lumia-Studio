@@ -17,7 +17,7 @@ public sealed partial class LightingView
     {
         if (!_clientState.IsGPosing)
         {
-            ImGui.TextColored(new Vector4(1.00f, 0.78f, 0.25f, 1f),
+            ImGui.TextColored(StudioTheme.StatusAmber,
                 "Enter /gpose to position and render 3D World-Space Studio Lights.");
             ImGui.Spacing();
         }
@@ -721,7 +721,7 @@ public sealed partial class LightingView
             }
             if (light.CastShadow && activeShadows > BridgeIpc.MaxShadowSlots)
             {
-                ImGui.TextColored(new Vector4(1.00f, 0.78f, 0.24f, 1f),
+                ImGui.TextColored(StudioTheme.StatusAmber,
                     $"Note: Max {BridgeIpc.MaxShadowSlots} shadow slots active — lights beyond the first {BridgeIpc.MaxShadowSlots} shadow-casters illuminate without shadows.");
             }
 

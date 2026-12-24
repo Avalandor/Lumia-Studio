@@ -49,6 +49,9 @@ struct StudioUniforms
     effect_uniform_variable camRight = { 0 };      // Engine v2.0 Phase 3B: World->View camera basis X
     effect_uniform_variable camUp = { 0 };         // Engine v2.0 Phase 3B: World->View camera basis Y
     effect_uniform_variable camFwd = { 0 };        // Engine v2.0 Phase 3B: World->View camera basis Z
+    effect_uniform_variable featureMask = { 0 };     // Bitmask: 1=Shadow, 2=Neon, 4=Volumetric
+    effect_uniform_variable shadowBlurMaskA = { 0 }; // Precomputed per-slot shadow blur weights 0..3
+    effect_uniform_variable shadowBlurMaskB = { 0 }; // Precomputed per-slot shadow blur weights 4..7
 
     bool resolved = false;
 };

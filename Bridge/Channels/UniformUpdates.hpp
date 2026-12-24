@@ -64,6 +64,9 @@ static void ResolveStudioUniforms(effect_runtime *runtime)
     g_u.camRight         = FindEffectUniform(runtime, FX_NAME, "HSB_CamRight");
     g_u.camUp            = FindEffectUniform(runtime, FX_NAME, "HSB_CamUp");
     g_u.camFwd           = FindEffectUniform(runtime, FX_NAME, "HSB_CamFwd");
+    g_u.featureMask      = FindEffectUniform(runtime, FX_NAME, "HSB_FeatureMask");
+    g_u.shadowBlurMaskA  = FindEffectUniform(runtime, FX_NAME, "HSB_ShadowBlurMaskA");
+    g_u.shadowBlurMaskB  = FindEffectUniform(runtime, FX_NAME, "HSB_ShadowBlurMaskB");
 
     if (!g_u.resolved || g_u.arrIesLut.handle != prevIesHandle)
         g_iesLastSeq = 0; // Force fresh IES LUT upload only after reload / handle change

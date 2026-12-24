@@ -1,6 +1,6 @@
 // ============================================================================
 //  Lumia_ColorStudio.fx  (v1.3.3)
-//  @version 1.2.3
+//  @version 1.3.3
 //  Pure Plugin-Driven Universal Camera ISP, Solaris-Class HDR Bloom,
 //  Spectral Chromatic Aberration & 32-Bit Color Grading Engine for FFXIV
 //  100% Controlled by Lumia Studio Dalamud Plugin (/lumia)
@@ -33,6 +33,7 @@
 
 #define HCS_HALF_W       (BUFFER_WIDTH  / 2)
 #define HCS_HALF_H       (BUFFER_HEIGHT / 2)
+#define HCS_ASPECT       (float(BUFFER_WIDTH) * BUFFER_RCP_HEIGHT)
 #define HCS_B0_W         ((BUFFER_WIDTH  + 1) / 2)
 #define HCS_B0_H         ((BUFFER_HEIGHT + 1) / 2)
 #define HCS_B1_W         ((BUFFER_WIDTH  + 3) / 4)
@@ -115,20 +116,13 @@ namespace LumiaColorStudio
     sampler sClarityH { Texture = TexClarityH; AddressU = CLAMP; AddressV = CLAMP; };
     sampler sClarityV { Texture = TexClarityV; AddressU = CLAMP; AddressV = CLAMP; };
 
-    // 6-Level RGBA16F Bloom Downsample Pyramid (1/2 -> 1/64)
+    // 6-Level RGBA16F Bloom Pyramid (1/2 -> 1/64; in-place hardware-blended upsample saves 50% Bloom VRAM)
     texture TexBloomM0 { Width = HCS_B0_W; Height = HCS_B0_H; Format = RGBA16F; };
     texture TexBloomM1 { Width = HCS_B1_W; Height = HCS_B1_H; Format = RGBA16F; };
     texture TexBloomM2 { Width = HCS_B2_W; Height = HCS_B2_H; Format = RGBA16F; };
     texture TexBloomM3 { Width = HCS_B3_W; Height = HCS_B3_H; Format = RGBA16F; };
     texture TexBloomM4 { Width = HCS_B4_W; Height = HCS_B4_H; Format = RGBA16F; };
     texture TexBloomM5 { Width = HCS_B5_W; Height = HCS_B5_H; Format = RGBA16F; };
-
-    // Progressive Tent Upsample Chain (1/32 -> 1/2)
-    texture TexBloomU4 { Width = HCS_B4_W; Height = HCS_B4_H; Format = RGBA16F; };
-    texture TexBloomU3 { Width = HCS_B3_W; Height = HCS_B3_H; Format = RGBA16F; };
-    texture TexBloomU2 { Width = HCS_B2_W; Height = HCS_B2_H; Format = RGBA16F; };
-    texture TexBloomU1 { Width = HCS_B1_W; Height = HCS_B1_H; Format = RGBA16F; };
-    texture TexBloomU0 { Width = HCS_B0_W; Height = HCS_B0_H; Format = RGBA16F; };
 
     sampler sBloomM0 { Texture = TexBloomM0; AddressU = CLAMP; AddressV = CLAMP; MagFilter = LINEAR; MinFilter = LINEAR; MipFilter = POINT; };
     sampler sBloomM1 { Texture = TexBloomM1; AddressU = CLAMP; AddressV = CLAMP; MagFilter = LINEAR; MinFilter = LINEAR; MipFilter = POINT; };
@@ -137,21 +131,15 @@ namespace LumiaColorStudio
     sampler sBloomM4 { Texture = TexBloomM4; AddressU = CLAMP; AddressV = CLAMP; MagFilter = LINEAR; MinFilter = LINEAR; MipFilter = POINT; };
     sampler sBloomM5 { Texture = TexBloomM5; AddressU = CLAMP; AddressV = CLAMP; MagFilter = LINEAR; MinFilter = LINEAR; MipFilter = POINT; };
 
-    sampler sBloomU4 { Texture = TexBloomU4; AddressU = CLAMP; AddressV = CLAMP; MagFilter = LINEAR; MinFilter = LINEAR; MipFilter = POINT; };
-    sampler sBloomU3 { Texture = TexBloomU3; AddressU = CLAMP; AddressV = CLAMP; MagFilter = LINEAR; MinFilter = LINEAR; MipFilter = POINT; };
-    sampler sBloomU2 { Texture = TexBloomU2; AddressU = CLAMP; AddressV = CLAMP; MagFilter = LINEAR; MinFilter = LINEAR; MipFilter = POINT; };
-    sampler sBloomU1 { Texture = TexBloomU1; AddressU = CLAMP; AddressV = CLAMP; MagFilter = LINEAR; MinFilter = LINEAR; MipFilter = POINT; };
-    sampler sBloomU0 { Texture = TexBloomU0; AddressU = CLAMP; AddressV = CLAMP; MagFilter = LINEAR; MinFilter = LINEAR; MipFilter = POINT; };
-
     // Post-Grading 16-bit Intermediate Buffer for Edge-Aware AA, Spectral CA & Split/Dither Finishing
     texture TexGraded { Width = BUFFER_WIDTH; Height = BUFFER_HEIGHT; Format = RGBA16F; };
     sampler sGraded   { Texture = TexGraded; AddressU = CLAMP; AddressV = CLAMP; MagFilter = LINEAR; MinFilter = LINEAR; MipFilter = POINT; };
 
     // Quarter-Res (1/4) Optical Finish Buffers: 2-Pass Separable Black Pro-Mist & 2-Pass Hierarchical Anamorphic Streak
-    texture TexProMistH { Width = HCS_B1_W; Height = HCS_B1_H; Format = R11G11B10F; };
-    texture TexProMistV { Width = HCS_B1_W; Height = HCS_B1_H; Format = R11G11B10F; };
-    texture TexStreakA  { Width = HCS_B1_W; Height = HCS_B1_H; Format = R11G11B10F; };
-    texture TexStreakB  { Width = HCS_B1_W; Height = HCS_B1_H; Format = R11G11B10F; };
+    texture TexProMistH { Width = HCS_B1_W; Height = HCS_B1_H; Format = RGBA16F; };
+    texture TexProMistV { Width = HCS_B1_W; Height = HCS_B1_H; Format = RGBA16F; };
+    texture TexStreakA  { Width = HCS_B1_W; Height = HCS_B1_H; Format = RGBA16F; };
+    texture TexStreakB  { Width = HCS_B1_W; Height = HCS_B1_H; Format = RGBA16F; };
 
     sampler sProMistH { Texture = TexProMistH; AddressU = CLAMP; AddressV = CLAMP; MagFilter = LINEAR; MinFilter = LINEAR; MipFilter = POINT; };
     sampler sProMistV { Texture = TexProMistV; AddressU = CLAMP; AddressV = CLAMP; MagFilter = LINEAR; MinFilter = LINEAR; MipFilter = POINT; };
@@ -189,12 +177,12 @@ namespace LumiaColorStudio
     float3 LinearToSRGB(float3 c)
     {
         c = max(c, 0.0);
-        return lerp(c * 12.92, 1.055 * pow(c, 1.0 / 2.4) - 0.055, step(0.0031308, c));
+        return lerp(c * 12.92, 1.055 * pow(max(c, 1e-6), 1.0 / 2.4) - 0.055, step(0.0031308, c));
     }
 
     float SafeCbrt(float x)
     {
-        return sign(x) * pow(abs(x), 1.0 / 3.0);
+        return (abs(x) > 1e-12) ? (sign(x) * pow(abs(x), 1.0 / 3.0)) : 0.0;
     }
 
     float3 LinearSRGBToOklab(float3 c)
@@ -248,7 +236,7 @@ namespace LumiaColorStudio
 
     float GetPerceptualL(float3 srgb)
     {
-        return pow(max(Luma(SRGBToLinear(srgb)), 0.0), 1.0 / 3.0);
+        return pow(max(Luma(SRGBToLinear(srgb)), 1e-6), 1.0 / 3.0);
     }
 
     float3 RGBToHSV(float3 c)
@@ -307,7 +295,8 @@ namespace LumiaColorStudio
     //  STAGE 1 HELPERS — OPTICAL LENS & UNIVERSAL CAMERA ISP
     // ========================================================================
     // 8-Tap Circular Micro-Contrast (XCD / Summilux 3D Pop / G-Master Clarity)
-    float3 ApplyLensMicroContrast(float2 uv, float3 linColor, float strength)
+    // Computes center/blur contrast strictly from pre-bloom origLin so Solaris Bloom never triggers contrast halos.
+    float3 ApplyLensMicroContrast(float2 uv, float3 linColor, float3 origLin, float strength)
     {
         if (strength <= 0.001)
             return linColor;
@@ -326,7 +315,7 @@ namespace LumiaColorStudio
             SRGBToLinear(tex2Dlod(ReShade::BackBuffer, float4(uv + float2(-dpx.x, -dpx.y), 0.0, 0.0)).rgb)
         ) * 0.125;
 
-        float lumC = Luma(linColor);
+        float lumC = Luma(origLin);
         float lumB = Luma(blur);
         float detail = clamp((lumC - lumB) / max(lumC + 0.10, 0.10), -0.22, 0.22);
         return max(linColor * (1.0 + detail * strength * 0.85), 0.0);
@@ -379,6 +368,7 @@ namespace LumiaColorStudio
     float3 ApplyCameraISP(float3 linCol)
     {
         float profileStr = saturate(HCB_CamMat0.w);
+        [branch]
         if (profileStr <= 0.001)
             return linCol;
 
@@ -395,6 +385,7 @@ namespace LumiaColorStudio
         // 2. Helmholtz-Kohlrausch Subtractive Color Density (Medium Format / Color Chrome)
         float density = HCB_CamMat2.w;
         float skinProt = saturate(HCB_CamMat1.w);
+        [branch]
         if (density > 0.001)
         {
             float maxC = max(c.r, max(c.g, c.b));
@@ -424,6 +415,7 @@ namespace LumiaColorStudio
                 hasCalib = true;
         }
 
+        [branch]
         if (hasCalib)
         {
             float3 srgbC = LinearToSRGB(c);
@@ -450,6 +442,7 @@ namespace LumiaColorStudio
         }
 
         // 4. Luma-Weighted Skin Tone Refinement (when skinProtect > 0.5, gentle peach warmth like Sony/Canon)
+        [branch]
         if (skinProt > 0.501)
         {
             float lumaLin = Luma(c);
@@ -470,11 +463,12 @@ namespace LumiaColorStudio
         // 5. Sensor Shadow/Highlight Split Tint (Leica Classic/Brass/Eternal & Cinema profiles)
         float3 shTint = HCB_CamHal1.xyz;
         float3 hiTint = HCB_CamTint.xyz;
+        [branch]
         if (dot(abs(shTint), float3(1.0, 1.0, 1.0)) > 1e-4 || dot(abs(hiTint), float3(1.0, 1.0, 1.0)) > 1e-4)
         {
             float y = saturate(Luma(c));
-            float shM = pow(1.0 - y, 2.2);
-            float hiM = pow(y, 1.6);
+            float shM = pow(max(1.0 - y, 1e-6), 2.2);
+            float hiM = pow(max(y, 1e-6), 1.6);
             c = max(c + shTint * shM * 0.35 + hiTint * hiM * 0.35, 0.0);
         }
 
@@ -484,13 +478,16 @@ namespace LumiaColorStudio
         float hiDesat     = saturate(HCB_CamTone.z);
         float shadowToe   = HCB_CamTone.w;
 
+        [branch]
         if (abs(shadowToe) > 1e-4)
         {
             float y = saturate(Luma(c));
-            float toeM = pow(1.0 - y, 3.0);
+            float tToe = 1.0 - y;
+            float toeM = tToe * tToe * tToe;
             c = max(c + shadowToe * toeM * 0.12, 0.0);
         }
 
+        [branch]
         if (rollOff > 0.001)
         {
             float lum = Luma(c);
@@ -514,6 +511,7 @@ namespace LumiaColorStudio
 
         // 7. Monochrome B&W Channel Mixer (Leica Monochrom / Fujifilm Acros / Nikon Mono)
         float bwStr = saturate(HCB_CamBW.x);
+        [branch]
         if (bwStr > 0.001)
         {
             float3 bwW = HCB_CamBW.yzw;
@@ -592,7 +590,7 @@ namespace LumiaColorStudio
               - 0.00232;
 
         val = mul(val, agx_mat_inv);
-        return pow(saturate(val), 2.2);
+        return pow(max(saturate(val), 1e-6), 2.2);
     }
 
     float3 TonemapACES(float3 x)
@@ -659,8 +657,11 @@ namespace LumiaColorStudio
     // ========================================================================
     float4 PS_ClarityH(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
+        [branch]
         if (HCB_Active != 1 || abs(HCB_Prim2.y) < 1e-4 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0))
+        {
             discard;
+        }
 
         float centerL = GetPerceptualL(tex2Dlod(ReShade::BackBuffer, float4(uv, 0.0, 0.0)).rgb);
         float centerD = ReShade::GetLinearizedDepth(uv);
@@ -699,8 +700,11 @@ namespace LumiaColorStudio
 
     float4 PS_ClarityV(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
+        [branch]
         if (HCB_Active != 1 || abs(HCB_Prim2.y) < 1e-4 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0))
+        {
             discard;
+        }
 
         float2 centerSample = tex2Dlod(sClarityH, float4(uv, 0.0, 0.0)).rg;
         float centerBlur = centerSample.r;
@@ -783,8 +787,11 @@ namespace LumiaColorStudio
 
     float4 PS_BloomPrefilter(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
+        [branch]
         if (HCB_Active != 1 || HCB_Bloom0.x <= 1e-4 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0))
+        {
             discard;
+        }
 
         float thresh   = max(HCB_Bloom0.y, 0.0);
         float expGain  = exp2(clamp(HCB_Bloom0.z, -2.0, 3.0));
@@ -856,87 +863,124 @@ namespace LumiaColorStudio
 
     float4 PS_BloomDown1(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
-        if (HCB_Active != 1 || HCB_Bloom0.x <= 1e-4 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0)) discard;
+        [branch]
+        if (HCB_Active != 1 || HCB_Bloom0.x <= 1e-4 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0))
+        {
+            discard;
+        }
         return float4(Downsample13Tap(sBloomM0, uv, float2(1.0 / float(HCS_B0_W), 1.0 / float(HCS_B0_H))), 1.0);
     }
 
     float4 PS_BloomDown2(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
-        if (HCB_Active != 1 || HCB_Bloom0.x <= 1e-4 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0)) discard;
+        [branch]
+        if (HCB_Active != 1 || HCB_Bloom0.x <= 1e-4 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0))
+        {
+            discard;
+        }
         return float4(Downsample13Tap(sBloomM1, uv, float2(1.0 / float(HCS_B1_W), 1.0 / float(HCS_B1_H))), 1.0);
     }
 
     float4 PS_BloomDown3(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
-        if (HCB_Active != 1 || HCB_Bloom0.x <= 1e-4 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0)) discard;
+        [branch]
+        if (HCB_Active != 1 || HCB_Bloom0.x <= 1e-4 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0))
+        {
+            discard;
+        }
         return float4(Downsample13Tap(sBloomM2, uv, float2(1.0 / float(HCS_B2_W), 1.0 / float(HCS_B2_H))), 1.0);
     }
 
     float4 PS_BloomDown4(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
-        if (HCB_Active != 1 || HCB_Bloom0.x <= 1e-4 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0)) discard;
+        [branch]
+        if (HCB_Active != 1 || HCB_Bloom0.x <= 1e-4 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0))
+        {
+            discard;
+        }
         return float4(Downsample13Tap(sBloomM3, uv, float2(1.0 / float(HCS_B3_W), 1.0 / float(HCS_B3_H))), 1.0);
     }
 
     float4 PS_BloomDown5(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
-        if (HCB_Active != 1 || HCB_Bloom0.x <= 1e-4 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0)) discard;
+        [branch]
+        if (HCB_Active != 1 || HCB_Bloom0.x <= 1e-4 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0))
+        {
+            discard;
+        }
         return float4(Downsample13Tap(sBloomM4, uv, float2(1.0 / float(HCS_B4_W), 1.0 / float(HCS_B4_H))), 1.0);
     }
 
+    // In-place hardware alpha-blended upsample: outputs float4(coarse, scatter)
+    // Hardware SrcBlend=SRCALPHA, DestBlend=INVSRCALPHA computes coarse*scatter + fine*(1-scatter) == lerp(fine, coarse, scatter).
     float4 PS_BloomUp4(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
-        if (HCB_Active != 1 || HCB_Bloom0.x <= 1e-4 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0)) discard;
+        [branch]
+        if (HCB_Active != 1 || HCB_Bloom0.x <= 1e-4 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0))
+        {
+            discard;
+        }
         float radius  = clamp(HCB_Bloom0.w, 0.1, 2.0);
         float scatter = clamp(0.18 + radius * 0.42, 0.16, 0.92);
         float spread  = clamp(0.75 + radius * 0.55, 0.65, 1.85);
-        float3 fine   = tex2Dlod(sBloomM4, float4(uv, 0.0, 0.0)).rgb;
         float3 coarse = Upsample9TapTent(sBloomM5, uv, float2(1.0 / float(HCS_B5_W), 1.0 / float(HCS_B5_H)), spread);
-        return float4(lerp(fine, coarse, scatter), 1.0);
+        return float4(coarse, scatter);
     }
 
     float4 PS_BloomUp3(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
-        if (HCB_Active != 1 || HCB_Bloom0.x <= 1e-4 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0)) discard;
+        [branch]
+        if (HCB_Active != 1 || HCB_Bloom0.x <= 1e-4 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0))
+        {
+            discard;
+        }
         float radius  = clamp(HCB_Bloom0.w, 0.1, 2.0);
         float scatter = clamp(0.18 + radius * 0.42, 0.16, 0.92);
         float spread  = clamp(0.75 + radius * 0.55, 0.65, 1.85);
-        float3 fine   = tex2Dlod(sBloomM3, float4(uv, 0.0, 0.0)).rgb;
-        float3 coarse = Upsample9TapTent(sBloomU4, uv, float2(1.0 / float(HCS_B4_W), 1.0 / float(HCS_B4_H)), spread);
-        return float4(lerp(fine, coarse, scatter), 1.0);
+        float3 coarse = Upsample9TapTent(sBloomM4, uv, float2(1.0 / float(HCS_B4_W), 1.0 / float(HCS_B4_H)), spread);
+        return float4(coarse, scatter);
     }
 
     float4 PS_BloomUp2(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
-        if (HCB_Active != 1 || HCB_Bloom0.x <= 1e-4 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0)) discard;
+        [branch]
+        if (HCB_Active != 1 || HCB_Bloom0.x <= 1e-4 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0))
+        {
+            discard;
+        }
         float radius  = clamp(HCB_Bloom0.w, 0.1, 2.0);
         float scatter = clamp(0.18 + radius * 0.42, 0.16, 0.92);
         float spread  = clamp(0.75 + radius * 0.55, 0.65, 1.85);
-        float3 fine   = tex2Dlod(sBloomM2, float4(uv, 0.0, 0.0)).rgb;
-        float3 coarse = Upsample9TapTent(sBloomU3, uv, float2(1.0 / float(HCS_B3_W), 1.0 / float(HCS_B3_H)), spread);
-        return float4(lerp(fine, coarse, scatter), 1.0);
+        float3 coarse = Upsample9TapTent(sBloomM3, uv, float2(1.0 / float(HCS_B3_W), 1.0 / float(HCS_B3_H)), spread);
+        return float4(coarse, scatter);
     }
 
     float4 PS_BloomUp1(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
-        if (HCB_Active != 1 || HCB_Bloom0.x <= 1e-4 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0)) discard;
+        [branch]
+        if (HCB_Active != 1 || HCB_Bloom0.x <= 1e-4 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0))
+        {
+            discard;
+        }
         float radius  = clamp(HCB_Bloom0.w, 0.1, 2.0);
         float scatter = clamp(0.18 + radius * 0.42, 0.16, 0.92);
         float spread  = clamp(0.75 + radius * 0.55, 0.65, 1.85);
-        float3 fine   = tex2Dlod(sBloomM1, float4(uv, 0.0, 0.0)).rgb;
-        float3 coarse = Upsample9TapTent(sBloomU2, uv, float2(1.0 / float(HCS_B2_W), 1.0 / float(HCS_B2_H)), spread);
-        return float4(lerp(fine, coarse, scatter), 1.0);
+        float3 coarse = Upsample9TapTent(sBloomM2, uv, float2(1.0 / float(HCS_B2_W), 1.0 / float(HCS_B2_H)), spread);
+        return float4(coarse, scatter);
     }
 
     float4 PS_BloomUp0(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
-        if (HCB_Active != 1 || HCB_Bloom0.x <= 1e-4 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0)) discard;
+        [branch]
+        if (HCB_Active != 1 || HCB_Bloom0.x <= 1e-4 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0))
+        {
+            discard;
+        }
         float radius  = clamp(HCB_Bloom0.w, 0.1, 2.0);
         float scatter = clamp(0.18 + radius * 0.42, 0.16, 0.92);
         float spread  = clamp(0.75 + radius * 0.55, 0.65, 1.85);
-        float3 fine   = tex2Dlod(sBloomM0, float4(uv, 0.0, 0.0)).rgb;
-        float3 coarse = Upsample9TapTent(sBloomU1, uv, float2(1.0 / float(HCS_B1_W), 1.0 / float(HCS_B1_H)), spread);
-        return float4(lerp(fine, coarse, scatter), 1.0);
+        float3 coarse = Upsample9TapTent(sBloomM1, uv, float2(1.0 / float(HCS_B1_W), 1.0 / float(HCS_B1_H)), spread);
+        return float4(coarse, scatter);
     }
 
     // ========================================================================
@@ -945,8 +989,11 @@ namespace LumiaColorStudio
     float4 PS_ColorStudio(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
         // Zero-cost discard when disabled or HDR Inspector is active (handled directly in PS_LensFinish)
+        [branch]
         if ((HCB_HasHdrScene != 0 && HCB_HdrInspector > 0) || HCB_Active != 1 || HCB_MasterStrength <= 1e-4)
+        {
             discard;
+        }
 
         float3 origSRGB = tex2Dlod(ReShade::BackBuffer, float4(uv, 0.0, 0.0)).rgb;
 
@@ -955,8 +1002,9 @@ namespace LumiaColorStudio
         int   masterBlendMode = HCB_ModesInt.w;
         float splitPos        = HCB_DiagFloat.x;
 
-        // Safe margin early-skip on the "Before" side (keeps 4% margin so Spectral CA never reads stale pixels at the seam)
-        if (splitMode > 0)
+        // Safe margin early-skip on the "Before" side (disabled when wide-kernel Pro-Mist/Streak is active so Before pixels never bleed into After)
+        [branch]
+        if (splitMode > 0 && HCB_OptFinish0.x <= 1e-4 && HCB_OptFinish0.z <= 1e-4)
         {
             float splitCoord = (splitMode == 1) ? uv.x :
                                (splitMode == 2) ? uv.y :
@@ -966,11 +1014,13 @@ namespace LumiaColorStudio
         }
 
         // Convert to Linear sRGB (IEC 61966-2-1)
-        float3 c = SRGBToLinear(origSRGB);
+        float3 origLin = SRGBToLinear(origSRGB);
+        float3 c = origLin;
 
         // Engine v2.0 Phase 4: True Pre-Tonemap HDR Highlight Recovery
         // Restores unclipped >1.0 linear HDR headroom before Exposure, Highlights & Filmic Tonemap
         // without altering neutral [0..1] pixels or overriding StudioLight/SSGI!
+        [branch]
         if (HCB_HasHdrScene != 0)
         {
             float recExp = max(-HCB_Prim0.z * 1.25, 0.0);
@@ -994,11 +1044,13 @@ namespace LumiaColorStudio
         //  STAGE 0: SOLARIS-CLASS 6-MIP HDR BLOOM (Linear Pre-Tonemap Space!)
         // --------------------------------------------------------------------
         float bloomIntensity = HCB_Bloom0.x;
+        [branch]
         if (bloomIntensity > 1e-4)
         {
-            float3 bloomCol = tex2Dlod(sBloomU0, float4(uv, 0.0, 0.0)).rgb;
+            float3 bloomCol = tex2Dlod(sBloomM0, float4(uv, 0.0, 0.0)).rgb;
 
             // Optional Solaris Bloom Buffer Debug Preview
+            [branch]
             if (HCB_Bloom1.w > 0.5)
                 return float4(LinearToSRGB(saturate(TonemapAgX(bloomCol * bloomIntensity))), 1.0);
 
@@ -1023,9 +1075,11 @@ namespace LumiaColorStudio
         float vigRadius     = max(HCB_CamOptics.z, 0.15);
         float halStrength   = HCB_CamOptics.w;
 
+        [branch]
         if (microContrast > 0.001)
-            c = ApplyLensMicroContrast(uv, c, microContrast);
+            c = ApplyLensMicroContrast(uv, c, origLin, microContrast);
 
+        [branch]
         if (halStrength > 0.001)
         {
             float3 halTint = float3(HCB_CamHal0.z, HCB_CamHal0.w, HCB_CamHal1.w);
@@ -1033,9 +1087,10 @@ namespace LumiaColorStudio
             c += hal * halStrength * 0.68;
         }
 
+        [branch]
         if (vigStrength > 0.001)
         {
-            float2 d = (uv - 0.5) * float2(BUFFER_WIDTH * BUFFER_RCP_HEIGHT, 1.0);
+            float2 d = (uv - 0.5) * float2(HCS_ASPECT, 1.0);
             float distSq = dot(d, d) / (vigRadius * vigRadius);
             float cosTheta = rsqrt(1.0 + distSq);
             float cos4 = (cosTheta * cosTheta) * (cosTheta * cosTheta);
@@ -1066,6 +1121,7 @@ namespace LumiaColorStudio
         if (abs(exposure) > 1e-4)
             c *= exp2(exposure);
 
+        [branch]
         if (abs(contrast) > 1e-4)
         {
             float pivotLin = pow(clamp(pivot, 0.05, 0.85), 2.2);
@@ -1073,10 +1129,11 @@ namespace LumiaColorStudio
             c = pivotLin * pow(max(c / max(pivotLin, 1e-4), 1e-6), slope);
         }
 
+        [branch]
         if (abs(highlights) > 1e-4 || abs(shadows) > 1e-4 || abs(whites) > 1e-4 || abs(blacks) > 1e-4)
         {
             float y = Luma(c);
-            float p = pow(saturate(y), 1.0 / 2.2);
+            float p = pow(max(saturate(y), 1e-6), 1.0 / 2.2);
 
             float shadowMask    = (1.0 - smoothstep(0.0, 0.65, p)) * smoothstep(0.0, 0.08, p);
             float highlightMask = smoothstep(0.35, 1.0, p);
@@ -1095,6 +1152,7 @@ namespace LumiaColorStudio
         //  STAGE 3: 3-WAY COLOR WHEELS (Lift / Gamma / Gain)
         // --------------------------------------------------------------------
         float wheelsStr = HCB_WheelLift.w;
+        [branch]
         if (wheelsStr > 1e-4)
         {
             float3 lift  = (HCB_WheelLift.xyz  - 0.5) * (0.25 * wheelsStr);
@@ -1114,6 +1172,7 @@ namespace LumiaColorStudio
         int   tonemapMode  = HCB_FinishInt.y;
         float tonemapBlend = saturate(HCB_Finish0.x);
 
+        [branch]
         if (tonemapMode > 0 && tonemapBlend > 1e-4)
         {
             float3 tm = c;
@@ -1130,10 +1189,12 @@ namespace LumiaColorStudio
         float vibrance   = HCB_WheelGamma.w;
         float saturation = HCB_WheelGain.w;
 
+        [branch]
         if (abs(clarity) > 1e-4 || abs(vibrance) > 1e-4 || abs(saturation) > 1e-4)
         {
             float3 lab = LinearSRGBToOklab(c);
 
+            [branch]
             if (abs(clarity) > 1e-4)
             {
                 float origL = GetPerceptualL(origSRGB);
@@ -1146,6 +1207,7 @@ namespace LumiaColorStudio
             float chroma = length(lab.yz);
             float satMult = 1.0 + saturation;
 
+            [branch]
             if (abs(vibrance) > 1e-4)
             {
                 float satHeadroom = 1.0 - saturate(chroma * 4.5);
@@ -1159,6 +1221,7 @@ namespace LumiaColorStudio
             c = SoftClampLinearGamut(OklabToLinearSRGB(lab));
         }
 
+        [branch]
         if (HCB_FinishInt.x != 0)
         {
             float3 srgbH = LinearToSRGB(saturate(c));
@@ -1189,6 +1252,7 @@ namespace LumiaColorStudio
         bool curveLutReady = (HCB_CurveLUT[HCS_CURVE_STEPS - 1].a + HCB_CurveLUT[HCS_CURVE_STEPS - 1].r +
                               HCB_CurveLUT[HCS_CURVE_STEPS / 2].a + HCB_CurveLUT[HCS_CURVE_STEPS / 2].r) > 1e-4;
 
+        [branch]
         if (curveLutReady && (curveMode == 1 || curveMode == 2))
         {
             srgbCur.r = SampleCurve65(srgbCur.r).r;
@@ -1196,6 +1260,7 @@ namespace LumiaColorStudio
             srgbCur.b = SampleCurve65(srgbCur.b).b;
         }
 
+        [branch]
         if (curveLutReady && (curveMode == 0 || curveMode == 2))
         {
             if (masterBlendMode == 0)
@@ -1234,6 +1299,7 @@ namespace LumiaColorStudio
         //  STAGE 6: SOFT LIGHT POP + MASTER BLEND + DITHER
         // --------------------------------------------------------------------
         float slOpacity = HCB_Finish0.y;
+        [branch]
         if (slOpacity > 1e-4)
         {
             srgbCur = ApplyPhotoshopSoftLight(srgbCur, slOpacity, HCB_Finish1.x, HCB_Finish1.y, HCB_Finish1.z);
@@ -1243,6 +1309,7 @@ namespace LumiaColorStudio
         float3 finalCol = gradedCol;
 
         // Optional Object / Subject Depth Masking (0=Off, 1=Subject Only, 2=Background Only)
+        [branch]
         if (HCB_Mask0.x > 0.5)
         {
             float farM      = max(HCB_Mask1.w, 10.0);
@@ -1292,8 +1359,7 @@ namespace LumiaColorStudio
         float fringeSat   = clamp(HCB_CA0.w, 0.5, 2.0);
 
         float2 delta   = uv - 0.5;
-        float  aspect  = float(BUFFER_WIDTH) * BUFFER_RCP_HEIGHT;
-        float2 aspectD = delta * float2(aspect, 1.0);
+        float2 aspectD = delta * float2(HCS_ASPECT, 1.0);
         float  r       = length(aspectD);
         float2 pxScale = ReShade::PixelSize * (GetResolutionScale() * 32.0 * caStr);
         float  fallMix = saturate(edgeFalloff * 1.45);
@@ -1585,7 +1651,7 @@ namespace LumiaColorStudio
         // Photochemical emulsion luminance response (rich in midtones/upper shadows, clean blacks & highlights)
         float lum       = Luma(col);
         float shTaper   = lerp(0.32, 1.0, smoothstep(0.0, 0.16, lum));
-        float hiCurve   = pow(saturate(1.0 - lum), 0.70 + hiProt * 1.50);
+        float hiCurve   = pow(max(saturate(1.0 - lum), 1e-6), 0.70 + hiProt * 1.50);
         float hiWeight  = lerp(1.0, hiCurve, 0.35 + 0.65 * hiProt);
         float response  = shTaper * hiWeight;
 
@@ -1598,9 +1664,17 @@ namespace LumiaColorStudio
     // ========================================================================
     float4 PS_ProMistH(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
+        [branch]
         if (HCB_Active != 1 || HCB_MasterStrength <= 1e-4 || HCB_OptFinish0.x <= 1e-4 ||
             HCB_Bloom1.w >= 0.5 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0))
+        {
             discard;
+        }
+
+        // Precomputed Gaussian weights exp(-0.5 * i^2 / 7.84) for sigma = 2.8
+        static const float kProMistW[7] = {
+            1.0000000, 0.9382155, 0.7748374, 0.5632794, 0.3604478, 0.2030326, 0.1006689
+        };
 
         float spread   = clamp(HCB_OptFinish0.y, 0.25, 2.0);
         float resScale = clamp(float(BUFFER_HEIGHT) * (1.0 / 1080.0), 0.75, 2.25);
@@ -1610,11 +1684,11 @@ namespace LumiaColorStudio
         float3 sum  = float3(0.0, 0.0, 0.0);
         float  wSum = 0.0;
 
-        [loop]
+        [unroll]
         for (int i = -6; i <= 6; ++i)
         {
             float fi = (float)i;
-            float w  = exp(-0.5 * (fi * fi) * (1.0 / 7.84)); // sigma = 2.8
+            float w  = kProMistW[abs(i)];
             float ux = saturate(uv.x + fi * stepX);
 
             // 2-tap vertical anti-alias box on sGraded so thin specular glints diffuse smoothly
@@ -1634,9 +1708,16 @@ namespace LumiaColorStudio
 
     float4 PS_ProMistV(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
+        [branch]
         if (HCB_Active != 1 || HCB_MasterStrength <= 1e-4 || HCB_OptFinish0.x <= 1e-4 ||
             HCB_Bloom1.w >= 0.5 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0))
+        {
             discard;
+        }
+
+        static const float kProMistW[7] = {
+            1.0000000, 0.9382155, 0.7748374, 0.5632794, 0.3604478, 0.2030326, 0.1006689
+        };
 
         float spread   = clamp(HCB_OptFinish0.y, 0.25, 2.0);
         float resScale = clamp(float(BUFFER_HEIGHT) * (1.0 / 1080.0), 0.75, 2.25);
@@ -1645,11 +1726,11 @@ namespace LumiaColorStudio
         float3 sum  = float3(0.0, 0.0, 0.0);
         float  wSum = 0.0;
 
-        [loop]
+        [unroll]
         for (int i = -6; i <= 6; ++i)
         {
             float fi = (float)i;
-            float w  = exp(-0.5 * (fi * fi) * (1.0 / 7.84));
+            float w  = kProMistW[abs(i)];
             float3 s = tex2Dlod(sProMistH, float4(uv.x, saturate(uv.y + fi * stepY), 0.0, 0.0)).rgb;
             sum  += s * w;
             wSum += w;
@@ -1681,29 +1762,37 @@ namespace LumiaColorStudio
         float3 s1 = tex2Dlod(sGraded, float4(saturate(uv + perpOff), 0.0, 0.0)).rgb;
         float3 sc = (s0 + s1) * 0.5;
 
-        float pk = max(sc.r, max(sc.g, sc.b));
-        float hp = 0.0;
+        // Evaluate threshold and optional HDR headroom consistently in Linear space
+        float3 scLin  = SRGBToLinear(sc);
+        float  pkLin  = max(scLin.r, max(scLin.g, scLin.b));
+        float  thrLin = (thr <= 1.0) ? SRGBToLinear(thr.xxx).r : (1.0 + (thr - 1.0) * 2.2);
+        float  hp     = 0.0;
+        [branch]
         if (HCB_HasHdrScene != 0)
         {
             float3 h = SampleSafeHdrScene(uv);
-            hp = min(max(max(h.r, max(h.g, h.b)) - 1.0, 0.0), 8.0) * 0.55;
+            float  gate = smoothstep(0.35, 0.80, pkLin);
+            hp = min(max(max(h.r, max(h.g, h.b)) - 1.0, 0.0), 8.0) * (0.55 * gate);
         }
 
-        // Smooth quadratic soft-knee extraction normalized to unit SDR peak (+ HDR headroom)
-        float br     = pk + hp;
+        // Smooth quadratic soft-knee extraction in Linear space, preserving SDR calibration
+        float br     = pkLin + hp;
         float knee   = 0.08;
-        float rq     = clamp(br - thr + knee, 0.0, 2.0 * knee);
+        float rq     = clamp(br - thrLin + knee, 0.0, 2.0 * knee);
         rq = (rq * rq) / (4.0 * knee + 1e-5);
-        float rawEx  = max(rq, br - thr);
-        float normEx = rawEx / max(1.0 - min(thr, 0.92), 0.12);
-        return max(sc * (normEx / max(pk, 0.08)), 0.0);
+        float rawEx  = max(rq, br - thrLin);
+        float normEx = rawEx / max(1.0 - min(thrLin, 0.92), 0.12);
+        return max(sc * (normEx / max(pkLin, 0.08)), 0.0);
     }
 
     float4 PS_StreakH1(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
+        [branch]
         if (HCB_Active != 1 || HCB_MasterStrength <= 1e-4 || HCB_OptFinish0.z <= 1e-4 ||
             HCB_Bloom1.w >= 0.5 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0))
+        {
             discard;
+        }
 
         float lenNorm  = clamp(HCB_OptFinish0.w, 0.20, 2.0);
         float thr      = clamp(HCB_OptFinish1.x, 0.35, 1.25);
@@ -1714,8 +1803,8 @@ namespace LumiaColorStudio
         // Aspect-corrected 1D streak axis & perpendicular anti-shimmer axis
         float  len1     = lerp(0.65, 1.25, saturate((lenNorm - 0.20) / 1.80));
         float  invH     = 1.0 / float(HCS_B1_H);
-        float2 stepDir1 = float2(ca / BUFFER_ASPECT_RATIO, sa) * (invH * 1.05 * len1);
-        float2 perpOff  = float2(-sa / BUFFER_ASPECT_RATIO, ca) * (ReShade::PixelSize.y * 1.25);
+        float2 stepDir1 = float2(ca / HCS_ASPECT, sa) * (invH * 1.05 * len1);
+        float2 perpOff  = float2(-sa / HCS_ASPECT, ca) * (ReShade::PixelSize.y * 1.25);
 
         float3 acc  = float3(0.0, 0.0, 0.0);
         float  wSum = 0.0;
@@ -1737,9 +1826,18 @@ namespace LumiaColorStudio
 
     float4 PS_StreakH2(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
+        [branch]
         if (HCB_Active != 1 || HCB_MasterStrength <= 1e-4 || HCB_OptFinish0.z <= 1e-4 ||
             HCB_Bloom1.w >= 0.5 || (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0))
+        {
             discard;
+        }
+
+        // Precomputed exponential falloff weights exp(-i * 0.28)
+        static const float kStreakW[9] = {
+            1.0000000, 0.7557837, 0.5712091, 0.4317105, 0.3262798,
+            0.2465970, 0.1863740, 0.1408584, 0.1064585
+        };
 
         float lenNorm  = clamp(HCB_OptFinish0.w, 0.20, 2.0);
         float len1     = lerp(0.65, 1.25, saturate((lenNorm - 0.20) / 1.80));
@@ -1750,17 +1848,17 @@ namespace LumiaColorStudio
 
         // 50%-overlapping macro step across Pass 1 bars -> 15 x 17 = 255 gap-free cinema streak samples!
         float  invH     = 1.0 / float(HCS_B1_H);
-        float2 stepDir2 = float2(ca / BUFFER_ASPECT_RATIO, sa) * (invH * 6.2 * len1 * len2);
+        float2 stepDir2 = float2(ca / HCS_ASPECT, sa) * (invH * 6.2 * len1 * len2);
 
         float3 acc  = float3(0.0, 0.0, 0.0);
         float  wSum = 0.0;
 
-        [loop]
+        [unroll]
         for (int i = -8; i <= 8; ++i)
         {
             float  fi  = (float)i;
             float2 suv = uv + stepDir2 * fi;
-            float  w   = exp(-abs(fi) * 0.28);
+            float  w   = kStreakW[abs(i)];
             if (suv.x >= 0.0 && suv.x <= 1.0 && suv.y >= 0.0 && suv.y <= 1.0)
                 acc += tex2Dlod(sStreakA, float4(suv, 0.0, 0.0)).rgb * w;
             wSum += w;
@@ -1806,7 +1904,7 @@ namespace LumiaColorStudio
             // Style 1: Warm 35mm Edge Burn (organic wavy film-gate crimson -> orange -> golden tail)
             float wave  = 0.075 * sin(rp.y * 4.4 + 0.65) + 0.040 * cos(rp.y * 8.9 - 1.15);
             float edgeD = max(rp.x + 0.52 + wave, 0.0);
-            float burn  = exp(-pow(edgeD / max(span, 0.08), 1.55) * 2.55);
+            float burn  = exp(-pow(max(edgeD / max(span, 0.08), 1e-6), 1.55) * 2.55);
 
             // Asymmetric bright 35mm sprocket/gate hotspot along the entry edge
             float2 dHot = rp - float2(-0.46, -0.14);
@@ -1843,7 +1941,7 @@ namespace LumiaColorStudio
             // Style 3: Crystal Prism Rainbow (curved glass refraction caustic + spectral dispersion bands)
             float2 dPr  = rp - float2(-0.42, -0.22);
             float  rPr  = length(dPr * float2(0.92, 1.22));
-            float  env  = exp(-pow(rPr / max(span * 0.88, 0.10), 1.65) * 1.95);
+            float  env  = exp(-pow(max(rPr / max(span * 0.88, 0.10), 1e-6), 1.65) * 1.95);
             float  edgeMask = smoothstep(0.58, -0.48, rp.x + 0.18 * rp.y);
 
             float  caustic = 0.78 + 0.22 * sin(rp.y * 9.5 + rp.x * 6.0);
@@ -1865,6 +1963,7 @@ namespace LumiaColorStudio
         float3 origSRGB = tex2Dlod(ReShade::BackBuffer, float4(uv, 0.0, 0.0)).rgb;
 
         // Engine v2.0 Phase 4: Live Pre-Tonemap HDR Inspector (works even if grading is OFF)
+        [branch]
         if (HCB_HasHdrScene != 0 && HCB_HdrInspector > 0)
         {
             float3 hdrRaw = SampleSafeHdrScene(uv);
@@ -1882,6 +1981,7 @@ namespace LumiaColorStudio
         }
 
         // Zero-cost passthrough when Color Studio is offline or disabled
+        [branch]
         if (HCB_Active != 1 || HCB_MasterStrength <= 1e-4)
             return float4(origSRGB, 1.0);
 
@@ -1889,6 +1989,7 @@ namespace LumiaColorStudio
         bool  showClipping = (HCB_ModesInt.y != 0);
         float splitPos     = HCB_DiagFloat.x;
 
+        [branch]
         if (splitMode > 0)
         {
             float splitCoord = (splitMode == 1) ? uv.x :
@@ -1909,6 +2010,7 @@ namespace LumiaColorStudio
         float aaStrength  = HCB_Finish0.z;
         float aaSharpness = HCB_Finish0.w;
         float aaThreshold = HCB_Finish1.w;
+        [branch]
         if (aaMode > 0 && HCB_Bloom1.w < 0.5)
         {
             finalCol = ApplyEdgeAwareAAAndCas(uv, finalCol, aaMode, aaStrength, aaThreshold, aaSharpness, aaDebug);
@@ -1917,30 +2019,37 @@ namespace LumiaColorStudio
         }
 
         // Spectral Prism Chromatic Aberration (skipped completely when CA == 0 or Bloom Debug is active)
+        [branch]
         if (abs(HCB_CA0.x) > 1e-4 && HCB_Bloom1.w < 0.5)
             finalCol = ApplySpectralChromaticAberration(uv, finalCol);
 
         // Stage 12A: Black Pro-Mist Diffusion (2-pass smooth Gaussian; 0% cost when Strength == 0)
+        [branch]
         if (HCB_OptFinish0.x > 1e-4 && HCB_Bloom1.w < 0.5)
             finalCol = ApplyBlackProMist(uv, finalCol, HCB_OptFinish0.x);
 
         // Stage 12B: Anamorphic Lens Streak (2-pass 255-tap continuous flare; 0% cost when Strength == 0)
+        [branch]
         if (HCB_OptFinish0.z > 1e-4 && HCB_Bloom1.w < 0.5)
             finalCol = ApplyAnamorphicStreak(uv, finalCol, HCB_OptFinish0.z, HCB_OptFinish1.yzw);
 
         // Stage 13: Procedural Analog Light Leaks & Crystal Prism (applied before Film Grain; 0% cost when Off)
+        [branch]
         if (HCB_Leak0.x > 1e-4 && HCB_Leak0.y > 0.5 && HCB_Bloom1.w < 0.5)
             finalCol = ApplyAnalogLightLeaks(uv, finalCol, HCB_Leak0.x, HCB_Leak0.y, HCB_Leak0.z, HCB_Leak0.w);
 
         // Stage 11: Organic Film Grain (applied after AA, CA, Optical Finish & Light Leaks so grain stays crisp; 0% cost when Amount == 0)
+        [branch]
         if (HCB_Grain0.x > 1e-4 && HCB_Bloom1.w < 0.5)
             finalCol = ApplyOrganicFilmGrain(finalCol, pos.xy, HCB_Grain0.x, HCB_Grain0.y, HCB_Grain0.z, HCB_Grain0.w);
 
         // Single 8-bit Triangular IGN Dithering pass at the very end of the 32-bit pipeline
+        [branch]
         if (HCB_DiagFloat.w > 0.5)
             finalCol = ApplyTriangularDither(finalCol, pos.xy);
 
         // Optional Clipping Warning Overlay
+        [branch]
         if (showClipping)
         {
             float clipSh = HCB_DiagFloat.y;
@@ -1963,7 +2072,7 @@ namespace LumiaColorStudio
 //  TECHNIQUE
 // ============================================================================
 technique Lumia_ColorStudio <
-    ui_label = "Lumia Color Studio v1.2.0 (Plugin-Driven + Solaris HDR Bloom + Pro-Mist + Anamorphic + Grain)";
+    ui_label = "Lumia Color Studio v1.3.3 (Plugin-Driven + Solaris HDR Bloom + Pro-Mist + Anamorphic + Grain)";
     ui_tooltip = "100% Plugin-Driven Universal Camera ISP, Solaris-Class 6-Mip HDR Bloom, 7-Tap Spectral Chromatic Aberration & 32-bit Color Grading Engine controlled via /lumia. Supports Native Pre-Tonemap HDR, Object Masking, and zero-cost passthrough when disabled.";
 >
 {
@@ -2017,33 +2126,53 @@ technique Lumia_ColorStudio <
     }
     pass BloomUp4
     {
-        VertexShader = PostProcessVS;
-        PixelShader  = LumiaColorStudio::PS_BloomUp4;
-        RenderTarget = LumiaColorStudio::TexBloomU4;
+        VertexShader       = PostProcessVS;
+        PixelShader        = LumiaColorStudio::PS_BloomUp4;
+        RenderTarget       = LumiaColorStudio::TexBloomM4;
+        BlendEnable        = true;
+        SrcBlend           = SRCALPHA;
+        DestBlend          = INVSRCALPHA;
+        ClearRenderTargets = false;
     }
     pass BloomUp3
     {
-        VertexShader = PostProcessVS;
-        PixelShader  = LumiaColorStudio::PS_BloomUp3;
-        RenderTarget = LumiaColorStudio::TexBloomU3;
+        VertexShader       = PostProcessVS;
+        PixelShader        = LumiaColorStudio::PS_BloomUp3;
+        RenderTarget       = LumiaColorStudio::TexBloomM3;
+        BlendEnable        = true;
+        SrcBlend           = SRCALPHA;
+        DestBlend          = INVSRCALPHA;
+        ClearRenderTargets = false;
     }
     pass BloomUp2
     {
-        VertexShader = PostProcessVS;
-        PixelShader  = LumiaColorStudio::PS_BloomUp2;
-        RenderTarget = LumiaColorStudio::TexBloomU2;
+        VertexShader       = PostProcessVS;
+        PixelShader        = LumiaColorStudio::PS_BloomUp2;
+        RenderTarget       = LumiaColorStudio::TexBloomM2;
+        BlendEnable        = true;
+        SrcBlend           = SRCALPHA;
+        DestBlend          = INVSRCALPHA;
+        ClearRenderTargets = false;
     }
     pass BloomUp1
     {
-        VertexShader = PostProcessVS;
-        PixelShader  = LumiaColorStudio::PS_BloomUp1;
-        RenderTarget = LumiaColorStudio::TexBloomU1;
+        VertexShader       = PostProcessVS;
+        PixelShader        = LumiaColorStudio::PS_BloomUp1;
+        RenderTarget       = LumiaColorStudio::TexBloomM1;
+        BlendEnable        = true;
+        SrcBlend           = SRCALPHA;
+        DestBlend          = INVSRCALPHA;
+        ClearRenderTargets = false;
     }
     pass BloomUp0
     {
-        VertexShader = PostProcessVS;
-        PixelShader  = LumiaColorStudio::PS_BloomUp0;
-        RenderTarget = LumiaColorStudio::TexBloomU0;
+        VertexShader       = PostProcessVS;
+        PixelShader        = LumiaColorStudio::PS_BloomUp0;
+        RenderTarget       = LumiaColorStudio::TexBloomM0;
+        BlendEnable        = true;
+        SrcBlend           = SRCALPHA;
+        DestBlend          = INVSRCALPHA;
+        ClearRenderTargets = false;
     }
     pass ColorStudio
     {

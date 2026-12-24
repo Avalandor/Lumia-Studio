@@ -1,5 +1,5 @@
 // ============================================================================
-//  Lumia_Particles.fx  (@version v1.1.2)
+//  Lumia_Particles.fx  (@version v1.3.3)
 //  Lumia Studio — 3D Depth-Aware Procedural & Custom PNG Particles (Channel 9)
 //  Controlled live via /lumia (Stage & Framing -> Particles)
 //  Modes:
@@ -120,7 +120,7 @@ float4 SamplePngSpriteBokeh(float2 localP, float angle, float cocRadius)
     {
         if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0)
             return float4(0.0, 0.0, 0.0, 0.0);
-        return tex2D(sLumiaParticleTex, uv);
+        return tex2Dlod(sLumiaParticleTex, float4(uv, 0.0, 0.0));
     }
 
     static const float2 kDisc[8] = {
@@ -135,7 +135,7 @@ float4 SamplePngSpriteBokeh(float2 localP, float angle, float cocRadius)
     };
 
     float4 center = (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0)
-        ? tex2D(sLumiaParticleTex, uv)
+        ? tex2Dlod(sLumiaParticleTex, float4(uv, 0.0, 0.0))
         : float4(0.0, 0.0, 0.0, 0.0);
 
     float3 sumRgb = center.rgb * center.a * 0.20;
@@ -147,21 +147,23 @@ float4 SamplePngSpriteBokeh(float2 localP, float angle, float cocRadius)
         float rScale = ((i & 1) == 0) ? pad : (pad * 0.56);
         float2 suv = uv + kDisc[i] * rScale;
         float inB = step(0.0, suv.x) * step(suv.x, 1.0) * step(0.0, suv.y) * step(suv.y, 1.0);
-        float4 tap = tex2D(sLumiaParticleTex, saturate(suv)) * inB;
+        float4 tap = tex2Dlod(sLumiaParticleTex, float4(saturate(suv), 0.0, 0.0)) * inB;
         sumRgb += tap.rgb * tap.a * 0.10;
         sumA   += tap.a * 0.10;
     }
 
     float3 outRgb = (sumA > 0.0005) ? (sumRgb / sumA) : float3(0.0, 0.0, 0.0);
-    // Preserve solid core opacity on blurred foreground petals while keeping silky soft bokeh edges
-    float solidAlpha = saturate(sumA * 1.25);
+    // Keep crisp opacity near focal plane while letting out-of-focus bokeh edges stay silky soft
+    float coreBoost = lerp(1.25, 1.0, saturate(cocRadius * 12.0));
+    float solidAlpha = saturate(sumA * coreBoost);
     return float4(outRgb, solidAlpha);
 }
 
 float4 PS_LumiaParticles(float4 vpos : SV_Position, float2 texcoord : TEXCOORD) : SV_Target
 {
-    float4 orig = tex2D(ReShade::BackBuffer, texcoord);
-    if (HPB_Active != 1)
+    float4 orig = tex2Dlod(ReShade::BackBuffer, float4(texcoord, 0.0, 0.0));
+    [branch]
+    if (HPB_Active != 1 || HPB_Params1.x <= 0.001 || HPB_Params0.x <= 0.001)
         return orig;
 
     float density    = saturate(HPB_Params0.x);
@@ -172,6 +174,7 @@ float4 PS_LumiaParticles(float4 vpos : SV_Position, float2 texcoord : TEXCOORD) 
     float opacity    = saturate(HPB_Params1.x);
     float glowBoost  = clamp(HPB_Params1.y, 0.0, 2.5);
     float t          = HPB_Params1.z;
+    float tMotion    = t * speed;
     float seedOff    = HPB_Params1.w;
 
     float depthNear  = clamp(HPB_Depth0.x, 0.0002, 0.5);
@@ -198,17 +201,16 @@ float4 PS_LumiaParticles(float4 vpos : SV_Position, float2 texcoord : TEXCOORD) 
     bool syncDof        = (flags & 8) != 0;
     bool isOpticalStack = (flags & 32) != 0;
 
-    if (opacity <= 0.001 || density <= 0.001)
-        return orig;
-
-    float sceneDepth = ReShade::GetLinearizedDepth(texcoord);
-    float dL = sceneDepth;
-    float dR = sceneDepth;
-    float dU = sceneDepth;
-    float dD = sceneDepth;
+    float sceneDepth = 1.0;
+    float dL = 1.0;
+    float dR = 1.0;
+    float dU = 1.0;
+    float dD = 1.0;
+    [branch]
     if (depthOcclude)
     {
         float2 px = ReShade::PixelSize;
+        sceneDepth = ReShade::GetLinearizedDepth(texcoord);
         dL = ReShade::GetLinearizedDepth(texcoord + float2(-px.x,  0.0));
         dR = ReShade::GetLinearizedDepth(texcoord + float2( px.x,  0.0));
         dU = ReShade::GetLinearizedDepth(texcoord + float2( 0.0, -px.y));
@@ -226,30 +228,14 @@ float4 PS_LumiaParticles(float4 vpos : SV_Position, float2 texcoord : TEXCOORD) 
     float  accAlpha = 0.0;
     float3 addColor = float3(0.0, 0.0, 0.0);
 
-    [unroll]
+    [loop]
     for (int L = 0; L < 4; L++)
     {
         float layerFrac  = kLayerDepth[L];
         float layerDepth = lerp(depthNear, depthFar, layerFrac);
 
-        float2 layerTc = texcoord;
-        if (isOpticalStack && syncDof)
-        {
-            // Thin-lens aperture parallax shift matching StackedDofController's physical camera offset:
-            // Zero shift at focusDepth (sharp); foreground & background layers accumulate into true bokeh!
-            float parallax = clamp(1.0 - (focusDepth / max(layerDepth, 0.0002)), -2.5, 1.0);
-            float sideGain = (layerDepth < focusDepth) ? lerp(0.25, 1.35, fgBokeh) : lerp(0.25, 1.35, bgBokeh);
-            layerTc = texcoord - float2(stackShiftU, stackShiftV) * (parallax * sideGain);
-        }
-
-        float2 uv = layerTc;
-        if (rotMode == 1)
-            uv = float2(1.0 - layerTc.y, layerTc.x);
-        else if (rotMode == 2)
-            uv = float2(layerTc.y, 1.0 - layerTc.x);
-        float2 aspectUV = float2(uv.x * aspect, uv.y);
-
         float visMask = 1.0;
+        [branch]
         if (depthOcclude)
         {
             float lo = layerDepth - depthSoft * 0.25;
@@ -262,102 +248,146 @@ float4 PS_LumiaParticles(float4 vpos : SV_Position, float2 texcoord : TEXCOORD) 
             visMask = m0 * 0.44 + (m1 + m2 + m3 + m4) * 0.14;
         }
 
-        float gridScale = kLayerGrid[L] / max(sizeScale * 0.65 + 0.35, 0.35);
-
-        float fallDir = 1.0;
-        if (!usePngSprite)
+        if (visMask > 0.001)
         {
-            if (pType == 2) fallDir = -0.35;
-            else if (pType == 3) fallDir = -0.10;
-            else if (pType == 4) fallDir =  0.08;
-            else if (pType == 5) fallDir =  3.40;
-        }
+            float2 layerTc = texcoord;
+            [branch]
+            if (isOpticalStack && syncDof)
+            {
+                // Thin-lens aperture parallax shift matching StackedDofController's physical camera offset:
+                // Zero shift at focusDepth (sharp); foreground & background layers accumulate into true bokeh!
+                float parallax = clamp(1.0 - (focusDepth / max(layerDepth, 0.0002)), -2.5, 1.0);
+                float sideGain = (layerDepth < focusDepth) ? lerp(0.25, 1.35, fgBokeh) : lerp(0.25, 1.35, bgBokeh);
+                layerTc = texcoord - float2(stackShiftU, stackShiftV) * (parallax * sideGain);
+            }
 
-        float layerSpeed = (0.35 + (1.0 - layerFrac) * 0.75) * max(speed, 0.01);
-        float2 drift = float2(-windX * 0.55 * layerSpeed * t, -fallDir * 0.42 * layerSpeed * t);
-        if (!usePngSprite && pType == 5)
-            drift.x = -windX * 0.90 * layerSpeed * t;
+            float2 uv = layerTc;
+            [branch]
+            if (rotMode == 1)
+                uv = float2(1.0 - layerTc.y, layerTc.x);
+            else if (rotMode == 2)
+                uv = float2(layerTc.y, 1.0 - layerTc.x);
+            float2 aspectUV = float2(uv.x * aspect, uv.y);
 
-        float2 pGrid = (aspectUV + float2(seedOff * (0.37 + L * 0.21), seedOff * (0.53 + L * 0.17))) * gridScale + drift;
-        float2 cellId = floor(pGrid);
-        float2 cellUv = frac(pGrid) - 0.5;
+            float gridScale = kLayerGrid[L] / max(sizeScale, 0.25);
 
-        float3 rnd = Hash23(cellId + float2(L * 31.7, L * 17.3));
-        float spawnMask = step(1.0 - density, rnd.x);
+            float fallDir = 1.0;
+            [branch]
+            if (!usePngSprite)
+            {
+                if (pType == 2) fallDir = -0.35;
+                else if (pType == 3) fallDir = -0.10;
+                else if (pType == 4) fallDir =  0.08;
+                else if (pType == 5) fallDir =  3.40;
+            }
 
-        float flutterPhase = t * (1.2 + rnd.y * 1.8) + rnd.z * 6.2831;
-        float wobbleAmt = (!usePngSprite && pType == 5) ? 0.02 : 0.20;
-        float2 jitter = float2(
-            (rnd.y - 0.5) * 0.52 + sin(flutterPhase) * wobbleAmt,
-            (rnd.z - 0.5) * 0.52 + cos(flutterPhase * 0.85) * (wobbleAmt * 0.75));
+            float layerSpeed = (0.35 + (1.0 - layerFrac) * 0.75) * speed;
+            float2 drift = float2(-windX * 0.55 * layerSpeed * t, -fallDir * 0.42 * layerSpeed * t);
+            if (!usePngSprite && pType == 5)
+                drift.x = -windX * 0.90 * layerSpeed * t;
 
-        float pSize = (0.58 + rnd.y * 0.68) * sizeScale;
-        float2 localP = (cellUv - jitter) / max(pSize, 0.15);
+            // Compute realistic per-layer Optical Circle of Confusion (CoC) blur radius!
+            float coc = 0.0;
+            if (isOpticalStack && syncDof)
+            {
+                // Multi-frame Optical Stack accumulates true physical bokeh via per-layer aperture parallax
+                coc = 0.0;
+            }
+            else if (syncDof)
+            {
+                // Thin-lens CoC proportional to |layerDepth - focusDepth| / layerDepth
+                float relDiff = abs(layerDepth - focusDepth) / max(layerDepth + 0.001, 0.002);
+                float sideWeight = (layerDepth < focusDepth) ? (0.45 + fgBokeh * 0.85) : (0.25 + bgBokeh * 0.65);
+                coc = clamp(relDiff * 0.055 * dofCocScale * sideWeight, 0.0, 0.135);
+            }
+            else
+            {
+                // Manual foreground/background bokeh falloff
+                float fgFactor = saturate(1.0 - layerFrac * 1.6);
+                float bgFactor = saturate((layerFrac - 0.45) * 1.6);
+                coc = clamp(fgFactor * fgBokeh * 0.11 + bgFactor * bgBokeh * 0.06, 0.0, 0.135);
+            }
 
-        float angle = (!usePngSprite && pType == 5)
-            ? atan2(windX * 0.28, 1.0)
-            : (rnd.z * 6.2831 + t * (rnd.y - 0.5) * 1.8);
+            // 2x2 neighborhood evaluation guarantees zero grid-box clipping at any sizeScale or bokeh radius
+            float2 pGrid    = (aspectUV + float2(seedOff * (0.37 + L * 0.21), seedOff * (0.53 + L * 0.17))) * gridScale + drift;
+            float2 baseCell = floor(pGrid - 0.5);
+            float  bound    = 0.52 + coc;
+            float  wobbleAmt = (!usePngSprite && pType == 5) ? 0.02 : 0.14;
+            float  cocBlend  = saturate(coc * 12.0);
 
-        // Compute realistic per-layer Optical Circle of Confusion (CoC) blur radius!
-        float coc = 0.0;
-        if (isOpticalStack && syncDof)
-        {
-            // Multi-frame Optical Stack accumulates true physical bokeh via per-layer aperture parallax
-            coc = 0.0;
-        }
-        else if (syncDof)
-        {
-            // Thin-lens CoC proportional to |layerDepth - focusDepth| / layerDepth
-            float relDiff = abs(layerDepth - focusDepth) / max(layerDepth + 0.001, 0.002);
-            float sideWeight = (layerDepth < focusDepth) ? (0.45 + fgBokeh * 0.85) : (0.25 + bgBokeh * 0.65);
-            coc = clamp(relDiff * 0.055 * dofCocScale * sideWeight, 0.0, 0.135);
-        }
-        else
-        {
-            // Manual foreground/background bokeh falloff
-            float fgFactor = saturate(1.0 - layerFrac * 1.6);
-            float bgFactor = saturate((layerFrac - 0.45) * 1.6);
-            coc = clamp(fgFactor * fgBokeh * 0.11 + bgFactor * bgBokeh * 0.06, 0.0, 0.135);
-        }
+            [unroll]
+            for (int dy = 0; dy <= 1; dy++)
+            {
+                [unroll]
+                for (int dx = 0; dx <= 1; dx++)
+                {
+                    float2 cellId = baseCell + float2(float(dx), float(dy));
+                    float2 relUv  = pGrid - (cellId + 0.5);
+                    float3 rnd    = Hash23(cellId + float2(L * 31.7, L * 17.3));
+                    float  spawnMask = step(1.0 - density, rnd.x);
 
-        float3 pCol = tintCol;
-        float w = 0.0;
+                    if (spawnMask >= 0.5)
+                    {
+                        float flutterPhase = tMotion * (1.2 + rnd.y * 1.8) + rnd.z * 6.2831;
+                        float2 jitter = float2(
+                            (rnd.y - 0.5) * 0.42 + sin(flutterPhase) * wobbleAmt,
+                            (rnd.z - 0.5) * 0.42 + cos(flutterPhase * 0.85) * (wobbleAmt * 0.75));
 
-        if (usePngSprite)
-        {
-            float4 sp = SamplePngSpriteBokeh(localP, angle, coc);
-            pCol = sp.rgb * lerp(float3(1.0, 1.0, 1.0), tintCol, 0.35) * lerp(1.0, 0.85 + 0.30 * rnd.z, colVar);
-            // Boost near-opaque PNG interiors to 1.0 so Opacity=1.00 is truly solid (not semi-transparent)
-            float spriteA = smoothstep(0.0, 0.88, sp.a);
-            w = spriteA * spawnMask * visMask * kLayerAlpha[L];
-        }
-        else
-        {
-            float softness = clamp(0.05 + coc * 2.2, 0.05, 0.32);
-            float twinkle  = 0.5 + 0.5 * sin(t * (2.6 + rnd.y * 4.0) + rnd.z * 12.56);
-            float shape = EvalParticleShape(localP, pType, angle, softness, twinkle);
-            w = shape * spawnMask * visMask * kLayerAlpha[L];
+                        float pSize = 0.58 + rnd.y * 0.42;
+                        float2 localP = (relUv - jitter) / max(pSize, 0.15);
 
-            pCol = tintCol * lerp(1.0, 0.78 + 0.44 * rnd.z, colVar);
-            if (pType == 0)
-                pCol = lerp(pCol, float3(1.0, 0.96, 0.98), rnd.y * 0.45 * colVar);
-            else if (pType == 2)
-                pCol = lerp(pCol, float3(1.0, 0.92, 0.65), rnd.y * 0.50 * colVar);
-        }
+                        if (abs(localP.x) <= bound && abs(localP.y) <= bound)
+                        {
+                            float angle = (!usePngSprite && pType == 5)
+                                ? atan2(windX * 0.63025, 1.0)
+                                : (rnd.z * 6.2831 + tMotion * (rnd.y - 0.5) * 1.8);
 
-        if (useAdditive)
-        {
-            addColor += pCol * w;
-            accAlpha  = saturate(accAlpha + w);
-        }
-        else
-        {
-            float remain = saturate(1.0 - accAlpha);
-            accColor += remain * pCol * w;
-            accAlpha += remain * w;
+                            float3 pCol = tintCol;
+                            float w = 0.0;
+
+                            [branch]
+                            if (usePngSprite)
+                            {
+                                float4 sp = SamplePngSpriteBokeh(localP, angle, coc);
+                                pCol = sp.rgb * lerp(float3(1.0, 1.0, 1.0), tintCol, 0.35) * lerp(1.0, 0.85 + 0.30 * rnd.z, colVar);
+                                // Boost near-opaque PNG interiors only near focal plane; preserve soft bokeh alpha when blurred
+                                float spriteA = lerp(smoothstep(0.0, 0.88, sp.a), sp.a, cocBlend);
+                                w = spriteA * visMask * kLayerAlpha[L];
+                            }
+                            else
+                            {
+                                float softness = clamp(0.05 + coc * 2.2, 0.05, 0.32);
+                                float twinkle  = 0.5 + 0.5 * sin(tMotion * (2.6 + rnd.y * 4.0) + rnd.z * 12.56);
+                                float shape = EvalParticleShape(localP, pType, angle, softness, twinkle);
+                                w = shape * visMask * kLayerAlpha[L];
+
+                                pCol = tintCol * lerp(1.0, 0.78 + 0.44 * rnd.z, colVar);
+                                if (pType == 0)
+                                    pCol = lerp(pCol, float3(1.0, 0.96, 0.98), rnd.y * 0.45 * colVar);
+                                else if (pType == 2)
+                                    pCol = lerp(pCol, float3(1.0, 0.92, 0.65), rnd.y * 0.50 * colVar);
+                            }
+
+                            [branch]
+                            if (useAdditive)
+                            {
+                                addColor += pCol * w;
+                                accAlpha  = saturate(accAlpha + w);
+                            }
+                            else
+                            {
+                                float remain = saturate(1.0 - accAlpha);
+                                accColor += remain * pCol * w;
+                                accAlpha += remain * w;
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
+    [branch]
     if (useAdditive)
     {
         if (accAlpha <= 0.0005)
@@ -379,7 +409,7 @@ float4 PS_LumiaParticles(float4 vpos : SV_Position, float2 texcoord : TEXCOORD) 
 
 technique Lumia_Particles
 <
-    ui_label = "Lumia 3D Particles (v1.1.2)";
+    ui_label = "Lumia 3D Particles (v1.3.3)";
     ui_tooltip = "Depth-aware procedural & custom PNG GPose particles with Optical DoF CoC bokeh driven live by Lumia Studio (/lumia).";
 >
 {

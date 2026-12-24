@@ -615,10 +615,16 @@ public static partial class StudioIconButtons
         }
         else if (iconKind == 3) // Mini Stage Backdrop Frame + Sparkle (Stage & Framing)
         {
-            uint uBack = active ? U32(0.76f, 0.58f, 1.00f, 0.65f) : uFg;
-            uint uSpark = active ? U32(0.38f, 0.88f, 1.00f, 0.96f) : uFg;
+            bool light = StudioTheme.IsLightTheme;
+            uint uBack = active
+                ? (light ? U32(0.427f, 0.231f, 0.839f, 0.72f) : U32(0.76f, 0.58f, 1.00f, 0.65f))
+                : uFg;
+            uint uSpark = active
+                ? (light ? U32(0.043f, 0.490f, 0.659f, 0.96f) : U32(0.38f, 0.88f, 1.00f, 0.96f))
+                : uFg;
+            uint uFrontFill = ImGui.ColorConvertFloat4ToU32(StudioTheme.UiIconSurface);
             dl.AddRect(ic + new Vector2(-3.2f, -4.6f), ic + new Vector2(4.6f, 2.2f), uBack, 1.2f, ImDrawFlags.None, 1.1f);
-            dl.AddRectFilled(ic + new Vector2(-4.8f, -2.4f), ic + new Vector2(3.0f, 4.4f), U32(0.11f, 0.11f, 0.16f, 0.92f), 1.2f);
+            dl.AddRectFilled(ic + new Vector2(-4.8f, -2.4f), ic + new Vector2(3.0f, 4.4f), uFrontFill, 1.2f);
             dl.AddRect(ic + new Vector2(-4.8f, -2.4f), ic + new Vector2(3.0f, 4.4f), uFg, 1.2f, ImDrawFlags.None, 1.3f);
             dl.AddCircleFilled(ic + new Vector2(4.4f, -4.2f), 1.4f, uSpark, 10);
         }
@@ -702,10 +708,15 @@ public static partial class StudioIconButtons
         dl.AddCircleFilled(ec, 34f, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, hov ? 0.09f : 0.045f)), 32);
         dl.AddCircleFilled(ec, 25f, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, hov ? 0.16f : 0.09f)), 32);
 
+        bool isLight = StudioTheme.IsLightTheme;
         if (emblemKind == 0) // Studio Softbox + GI Bounce Rays
         {
-            uint gold = U32(1.00f, 0.80f, 0.28f, hov ? 1.0f : 0.90f);
-            uint goldSoft = U32(1.00f, 0.80f, 0.28f, 0.24f);
+            uint gold = isLight
+                ? U32(0.761f, 0.455f, 0.000f, hov ? 1.0f : 0.94f)
+                : U32(1.00f, 0.80f, 0.28f, hov ? 1.0f : 0.90f);
+            uint goldSoft = isLight
+                ? U32(0.851f, 0.541f, 0.000f, 0.20f)
+                : U32(1.00f, 0.80f, 0.28f, 0.24f);
             Vector2 bMin = ec - new Vector2(14f, 11f);
             Vector2 bMax = ec + new Vector2(14f, 11f);
             dl.AddRectFilled(bMin, bMax, goldSoft, 3.5f);
@@ -724,28 +735,58 @@ public static partial class StudioIconButtons
             Vector2 pR = ec + new Vector2(0f, -spread * 0.95f);
             Vector2 pG = ec + new Vector2(-spread * 0.95f, spread * 0.72f);
             Vector2 pB = ec + new Vector2(spread * 0.95f, spread * 0.72f);
-            dl.AddCircleFilled(pR, cr, U32(1.00f, 0.26f, 0.32f, 0.75f), 24);
-            dl.AddCircleFilled(pG, cr, U32(0.18f, 0.92f, 0.44f, 0.72f), 24);
-            dl.AddCircleFilled(pB, cr, U32(0.24f, 0.58f, 1.00f, 0.75f), 24);
-            dl.AddCircle(pR, cr, U32(1.00f, 0.65f, 0.68f, 0.95f), 24, 1.3f);
-            dl.AddCircle(pG, cr, U32(0.65f, 1.00f, 0.76f, 0.95f), 24, 1.3f);
-            dl.AddCircle(pB, cr, U32(0.68f, 0.85f, 1.00f, 0.95f), 24, 1.3f);
-            dl.AddCircleFilled(ec + new Vector2(0f, 1.2f), 3.2f, U32(1f, 1f, 1f, 0.72f), 16);
+            if (isLight)
+            {
+                dl.AddCircleFilled(pR, cr, U32(0.91f, 0.20f, 0.26f, 0.82f), 24);
+                dl.AddCircleFilled(pG, cr, U32(0.07f, 0.67f, 0.34f, 0.80f), 24);
+                dl.AddCircleFilled(pB, cr, U32(0.14f, 0.44f, 0.90f, 0.82f), 24);
+                dl.AddCircle(pR, cr, U32(0.72f, 0.12f, 0.18f, 0.92f), 24, 1.3f);
+                dl.AddCircle(pG, cr, U32(0.04f, 0.48f, 0.24f, 0.92f), 24, 1.3f);
+                dl.AddCircle(pB, cr, U32(0.09f, 0.30f, 0.70f, 0.92f), 24, 1.3f);
+                dl.AddCircleFilled(ec + new Vector2(0f, 1.2f), 3.0f, U32(1f, 1f, 1f, 0.90f), 16);
+                dl.AddCircle(ec + new Vector2(0f, 1.2f), 3.0f, U32(0.12f, 0.18f, 0.29f, 0.26f), 16, 1.0f);
+            }
+            else
+            {
+                dl.AddCircleFilled(pR, cr, U32(1.00f, 0.26f, 0.32f, 0.75f), 24);
+                dl.AddCircleFilled(pG, cr, U32(0.18f, 0.92f, 0.44f, 0.72f), 24);
+                dl.AddCircleFilled(pB, cr, U32(0.24f, 0.58f, 1.00f, 0.75f), 24);
+                dl.AddCircle(pR, cr, U32(1.00f, 0.65f, 0.68f, 0.95f), 24, 1.3f);
+                dl.AddCircle(pG, cr, U32(0.65f, 1.00f, 0.76f, 0.95f), 24, 1.3f);
+                dl.AddCircle(pB, cr, U32(0.68f, 0.85f, 1.00f, 0.95f), 24, 1.3f);
+                dl.AddCircleFilled(ec + new Vector2(0f, 1.2f), 3.2f, U32(1f, 1f, 1f, 0.72f), 16);
+            }
         }
         else if (emblemKind == 2) // Stage Backdrop Frame + Floating 3D Sparkles
         {
-            uint vio = U32(0.76f, 0.58f, 1.00f, hov ? 1.0f : 0.92f);
-            uint vioSoft = U32(0.72f, 0.54f, 1.00f, 0.22f);
-            uint cyan = U32(0.38f, 0.88f, 1.00f, hov ? 1.0f : 0.88f);
+            uint vio = isLight
+                ? U32(0.427f, 0.231f, 0.839f, hov ? 1.0f : 0.95f)
+                : U32(0.76f, 0.58f, 1.00f, hov ? 1.0f : 0.92f);
+            uint vioSoft = isLight
+                ? U32(0.427f, 0.231f, 0.839f, 0.16f)
+                : U32(0.72f, 0.54f, 1.00f, 0.22f);
+            uint vioBorderBack = isLight
+                ? U32(0.427f, 0.231f, 0.839f, 0.55f)
+                : U32(0.72f, 0.54f, 1.00f, 0.55f);
+            uint cyan = isLight
+                ? U32(0.043f, 0.490f, 0.659f, hov ? 1.0f : 0.94f)
+                : U32(0.38f, 0.88f, 1.00f, hov ? 1.0f : 0.88f);
+            uint frontFill = isLight
+                ? U32(1.00f, 1.00f, 1.00f, 0.96f)
+                : U32(0.14f, 0.12f, 0.24f, 0.88f);
+            uint mtnFill = isLight
+                ? U32(0.427f, 0.231f, 0.839f, 0.34f)
+                : U32(0.74f, 0.56f, 1.00f, 0.45f);
+
             // Layered depth stage cards
             Vector2 backMin = ec + new Vector2(-12f, -12f);
             Vector2 backMax = ec + new Vector2( 16f,   8f);
             dl.AddRectFilled(backMin, backMax, vioSoft, 3.5f);
-            dl.AddRect(backMin, backMax, U32(0.72f, 0.54f, 1.00f, 0.55f), 3.5f, ImDrawFlags.None, 1.3f);
+            dl.AddRect(backMin, backMax, vioBorderBack, 3.5f, ImDrawFlags.None, 1.3f);
 
             Vector2 frontMin = ec + new Vector2(-16f, -7f);
             Vector2 frontMax = ec + new Vector2( 11f, 12f);
-            dl.AddRectFilled(frontMin, frontMax, U32(0.14f, 0.12f, 0.24f, 0.88f), 3.5f);
+            dl.AddRectFilled(frontMin, frontMax, frontFill, 3.5f);
             dl.AddRect(frontMin, frontMax, vio, 3.5f, ImDrawFlags.None, 1.7f);
 
             // Subtle horizon silhouette inside front frame
@@ -753,7 +794,7 @@ public static partial class StudioIconButtons
                 new Vector2(frontMin.X + 3f, frontMax.Y - 2f),
                 new Vector2(frontMin.X + 11f, frontMin.Y + 8f),
                 new Vector2(frontMin.X + 19f, frontMax.Y - 2f),
-                U32(0.74f, 0.56f, 1.00f, 0.45f));
+                mtnFill);
 
             // 4-point floating sparkle stars (Particles)
             Vector2 s1 = ec + new Vector2(12f, -13f);

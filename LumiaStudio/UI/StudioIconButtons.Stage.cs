@@ -24,15 +24,18 @@ public static partial class StudioIconButtons
 
         Vector2 c = (origin + maxPos) * 0.5f;
         float sc = MathF.Min(size.X, size.Y) / 34f;
+        bool isLight = StudioTheme.IsLightTheme;
         uint fg = state switch
         {
-            ToggleVisualState.Active  => U32(0.84f, 0.70f, 1.00f, 1.00f),
-            ToggleVisualState.Standby => U32(0.95f, 0.76f, 0.28f, 0.95f),
-            _                         => U32(0.56f, 0.58f, 0.65f, 0.85f),
+            ToggleVisualState.Active  => isLight ? U32(0.427f, 0.231f, 0.839f, 1.00f) : U32(0.84f, 0.70f, 1.00f, 1.00f),
+            ToggleVisualState.Standby => isLight ? U32(0.722f, 0.420f, 0.000f, 0.95f) : U32(0.95f, 0.76f, 0.28f, 0.95f),
+            _                         => isLight
+                ? ImGui.ColorConvertFloat4ToU32(hovered ? StudioTheme.UiIconOffHover : StudioTheme.UiIconOff)
+                : U32(0.56f, 0.58f, 0.65f, 0.85f),
         };
         uint fgSoft = state == ToggleVisualState.Active
-            ? U32(0.74f, 0.56f, 1.00f, 0.32f)
-            : U32(0.45f, 0.47f, 0.54f, 0.22f);
+            ? (isLight ? U32(0.427f, 0.231f, 0.839f, 0.18f) : U32(0.74f, 0.56f, 1.00f, 0.32f))
+            : (isLight ? U32(0.306f, 0.365f, 0.459f, 0.14f) : U32(0.45f, 0.47f, 0.54f, 0.22f));
 
         // Layered backdrop cards
         Vector2 bMin = c + new Vector2(-6.5f, -7.5f) * sc;
@@ -42,7 +45,7 @@ public static partial class StudioIconButtons
 
         Vector2 fMin = c + new Vector2(-8.5f, -4.5f) * sc;
         Vector2 fMax = c + new Vector2( 6.0f,  7.5f) * sc;
-        dl.AddRectFilled(fMin, fMax, U32(0.11f, 0.11f, 0.16f, 0.92f), 2.5f);
+        dl.AddRectFilled(fMin, fMax, ImGui.ColorConvertFloat4ToU32(StudioTheme.UiIconSurface), 2.5f);
         dl.AddRect(fMin, fMax, fg, 2.5f, ImDrawFlags.None, 1.5f);
 
         // Minimal mountain/subject silhouette inside front card
@@ -73,11 +76,14 @@ public static partial class StudioIconButtons
 
         Vector2 c = (origin + maxPos) * 0.5f;
         float sc = MathF.Min(size.X, size.Y) / 34f;
+        bool isLight = StudioTheme.IsLightTheme;
         uint fg = state switch
         {
-            ToggleVisualState.Active  => U32(1.00f, 0.74f, 0.90f, 1.00f),
-            ToggleVisualState.Standby => U32(0.95f, 0.76f, 0.28f, 0.95f),
-            _                         => U32(0.56f, 0.58f, 0.65f, 0.85f),
+            ToggleVisualState.Active  => isLight ? U32(0.753f, 0.149f, 0.478f, 1.00f) : U32(1.00f, 0.74f, 0.90f, 1.00f),
+            ToggleVisualState.Standby => isLight ? U32(0.722f, 0.420f, 0.000f, 0.95f) : U32(0.95f, 0.76f, 0.28f, 0.95f),
+            _                         => isLight
+                ? ImGui.ColorConvertFloat4ToU32(hovered ? StudioTheme.UiIconOffHover : StudioTheme.UiIconOff)
+                : U32(0.56f, 0.58f, 0.65f, 0.85f),
         };
 
         // Main 4-point sparkle star
@@ -118,11 +124,14 @@ public static partial class StudioIconButtons
 
         Vector2 c = (origin + maxPos) * 0.5f;
         float sc = MathF.Min(size.X, size.Y) / 34f;
+        bool isLight = StudioTheme.IsLightTheme;
         uint fg = state switch
         {
-            ToggleVisualState.Active  => U32(0.55f, 0.92f, 1.00f, 1.00f),
-            ToggleVisualState.Standby => U32(0.95f, 0.76f, 0.28f, 0.95f),
-            _                         => U32(0.56f, 0.58f, 0.65f, 0.85f),
+            ToggleVisualState.Active  => isLight ? U32(0.043f, 0.490f, 0.659f, 1.00f) : U32(0.55f, 0.92f, 1.00f, 1.00f),
+            ToggleVisualState.Standby => isLight ? U32(0.722f, 0.420f, 0.000f, 0.95f) : U32(0.95f, 0.76f, 0.28f, 0.95f),
+            _                         => isLight
+                ? ImGui.ColorConvertFloat4ToU32(hovered ? StudioTheme.UiIconOffHover : StudioTheme.UiIconOff)
+                : U32(0.56f, 0.58f, 0.65f, 0.85f),
         };
 
         float w = 8.0f * sc, h = 6.2f * sc, leg = 3.8f * sc;
@@ -159,11 +168,14 @@ public static partial class StudioIconButtons
 
         Vector2 c = (origin + maxPos) * 0.5f;
         float sc = MathF.Min(size.X, size.Y) / 34f;
+        bool isLight = StudioTheme.IsLightTheme;
         uint fg = state switch
         {
-            ToggleVisualState.Active  => U32(0.45f, 0.98f, 0.72f, 1.00f),
-            ToggleVisualState.Standby => U32(0.95f, 0.76f, 0.28f, 0.95f),
-            _                         => U32(0.56f, 0.58f, 0.65f, 0.85f),
+            ToggleVisualState.Active  => isLight ? U32(0.039f, 0.529f, 0.329f, 1.00f) : U32(0.45f, 0.98f, 0.72f, 1.00f),
+            ToggleVisualState.Standby => isLight ? U32(0.722f, 0.420f, 0.000f, 0.95f) : U32(0.95f, 0.76f, 0.28f, 0.95f),
+            _                         => isLight
+                ? ImGui.ColorConvertFloat4ToU32(hovered ? StudioTheme.UiIconOffHover : StudioTheme.UiIconOff)
+                : U32(0.56f, 0.58f, 0.65f, 0.85f),
         };
 
         // Upright 9:16 portrait frame with rule-of-thirds hint
@@ -171,8 +183,8 @@ public static partial class StudioIconButtons
         Vector2 rMax = c + new Vector2( 4.8f,  7.8f) * sc;
         dl.AddRect(rMin, rMax, fg, 2.0f, ImDrawFlags.None, 1.6f);
         uint gridCol = state == ToggleVisualState.Active
-            ? U32(0.45f, 0.98f, 0.72f, 0.45f)
-            : U32(0.56f, 0.58f, 0.65f, 0.35f);
+            ? (isLight ? U32(0.039f, 0.529f, 0.329f, 0.45f) : U32(0.45f, 0.98f, 0.72f, 0.45f))
+            : (isLight ? U32(0.306f, 0.365f, 0.459f, 0.40f) : U32(0.56f, 0.58f, 0.65f, 0.35f));
         dl.AddLine(new Vector2(rMin.X + 1.5f, c.Y - 2.4f * sc), new Vector2(rMax.X - 1.5f, c.Y - 2.4f * sc), gridCol, 1.0f);
         dl.AddLine(new Vector2(rMin.X + 1.5f, c.Y + 2.4f * sc), new Vector2(rMax.X - 1.5f, c.Y + 2.4f * sc), gridCol, 1.0f);
 
@@ -197,15 +209,18 @@ public static partial class StudioIconButtons
 
         Vector2 c = (origin + maxPos) * 0.5f;
         float sc = MathF.Min(size.X, size.Y) / 34f;
+        bool isLight = StudioTheme.IsLightTheme;
         uint fg = state switch
         {
-            ToggleVisualState.Active  => U32(1.00f, 0.84f, 0.44f, 1.00f),
-            ToggleVisualState.Standby => U32(0.95f, 0.76f, 0.28f, 0.95f),
-            _                         => U32(0.56f, 0.58f, 0.65f, 0.85f),
+            ToggleVisualState.Active  => isLight ? U32(0.761f, 0.455f, 0.000f, 1.00f) : U32(1.00f, 0.84f, 0.44f, 1.00f),
+            ToggleVisualState.Standby => isLight ? U32(0.722f, 0.420f, 0.000f, 0.95f) : U32(0.95f, 0.76f, 0.28f, 0.95f),
+            _                         => isLight
+                ? ImGui.ColorConvertFloat4ToU32(hovered ? StudioTheme.UiIconOffHover : StudioTheme.UiIconOff)
+                : U32(0.56f, 0.58f, 0.65f, 0.85f),
         };
         uint fgSoft = state == ToggleVisualState.Active
-            ? U32(1.00f, 0.80f, 0.36f, 0.28f)
-            : U32(0.45f, 0.47f, 0.54f, 0.20f);
+            ? (isLight ? U32(0.851f, 0.541f, 0.000f, 0.18f) : U32(1.00f, 0.80f, 0.36f, 0.28f))
+            : (isLight ? U32(0.306f, 0.365f, 0.459f, 0.12f) : U32(0.45f, 0.47f, 0.54f, 0.20f));
 
         // Peeled sticker / layered badge icon (rounded square with peeled bottom-right corner)
         float hw = 7.4f * sc;
@@ -219,7 +234,10 @@ public static partial class StudioIconButtons
         Vector2 foldA = new(p1.X - 5.2f * sc, p1.Y);
         Vector2 foldB = new(p1.X, p1.Y - 5.2f * sc);
         Vector2 foldC = new(p1.X - 5.2f * sc, p1.Y - 5.2f * sc);
-        dl.AddTriangleFilled(foldA, foldB, p1, U32(0.11f, 0.11f, 0.15f, 0.95f));
+        uint peelCutout = isLight
+            ? ImGui.ColorConvertFloat4ToU32(new Vector4(StudioTheme.ActivePalette.ButtonBg, 1.0f))
+            : U32(0.11f, 0.11f, 0.15f, 0.95f);
+        dl.AddTriangleFilled(foldA, foldB, p1, peelCutout);
         dl.AddTriangleFilled(foldA, foldB, foldC, fg);
 
         // Small star accent inside sticker
@@ -275,13 +293,13 @@ public static partial class StudioIconButtons
             }
 
             Vector2 c = (p0 + p1) * 0.5f + new Vector2(0f, -0.5f);
-            uint col = ImGui.ColorConvertFloat4ToU32(isAct ? accent : (hov ? new Vector4(0.92f, 0.94f, 0.99f, 1f) : new Vector4(0.68f, 0.71f, 0.78f, 0.90f)));
+            uint col = ImGui.ColorConvertFloat4ToU32(isAct ? accent : (hov ? StudioTheme.UiIconOffHover : StudioTheme.UiIconOff));
 
             switch (i)
             {
                 case 0: // Stage Depth (layered frames)
                     dl.AddRect(c + new Vector2(-5.5f, -6.2f), c + new Vector2(7.0f, 3.8f), col, 2f, ImDrawFlags.None, 1.2f);
-                    dl.AddRectFilled(c + new Vector2(-7.0f, -3.6f), c + new Vector2(5.2f, 6.2f), U32(0.11f, 0.11f, 0.16f, 0.92f), 2f);
+                    dl.AddRectFilled(c + new Vector2(-7.0f, -3.6f), c + new Vector2(5.2f, 6.2f), ImGui.ColorConvertFloat4ToU32(StudioTheme.UiIconSurface), 2f);
                     dl.AddRect(c + new Vector2(-7.0f, -3.6f), c + new Vector2(5.2f, 6.2f), col, 2f, ImDrawFlags.None, 1.5f);
                     break;
                 case 1: // 3D Particles (sparkle + dots)

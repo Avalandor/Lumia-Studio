@@ -10,17 +10,16 @@
 
 // ============================================================================
 //  ENGINE v2.0 — PHASE 2: NATIVE PRE-UI RENDERING INJECTOR
-//  Detects FFXIV's exact 3D-world-complete -> SwapChain blit (#159) -> UI (#160)
+//  Detects FFXIV's exact 3D-world-complete -> SwapChain blit (#159) -> UI (#160/#166)
 //  boundary and executes ReShade effects BEFORE nameplates & 2D HUD draw,
 //  eliminating the need for FFKeepUI / FFRestoreUI / REST.
 //
 //  Safety Guarantees:
-//    - 1 relaxed atomic check (~0 ns) when disabled (Standby v1.x Mode).
+//    - On-demand draw hooks + lock-free idle fast-path (~0 ns) when disabled.
+//    - Centralized RefreshPreUiBackbuffers() prevents stale RTVs across resize / toggle.
 //    - Re-entrancy guard prevents ReShade's own internal passes from re-triggering.
 //    - Unbinds DSV before render_effects (prevents D3D11 Depth SRV/DSV hazard)
 //      and restores FFXIV's exact RTVs + DSV immediately afterwards.
-//    - Automatic fallback to standard ReShade Present on title/loading screens
-//      or if a future FFXIV patch alters the pass sequence.
 // ============================================================================
 
 // Shared re-entrancy guard (also checked by FramePassLogger so ReShade's own passes aren't logged)
@@ -43,17 +42,20 @@ struct PreUiBackbufferViewCache
 
 static constexpr uint32_t       HSE2_PUI_MAX_CACHED_VIEWS = 8u;
 static std::atomic<bool>        g_puiEnabled{ false };
+static std::atomic<bool>        g_puiHasCachedViews{ false };
+static std::atomic<uint32_t>    g_puiSwpWidth{ 0 };
+static std::atomic<uint32_t>    g_puiSwpHeight{ 0 };
 static std::mutex               g_puiRuntimeMutex;
 static effect_runtime          *g_puiRuntime              = nullptr;
 static device                  *g_puiDevice               = nullptr;
 static PreUiBackbufferViewCache g_puiViews[HSE2_PUI_MAX_CACHED_VIEWS] = {};
 static uint32_t                 g_puiViewCount            = 0;
 
-// Backbuffer handles tracked for Pre-UI (kept updated every Present while Pre-UI is enabled)
+// Backbuffer handles tracked for Pre-UI & HDR (centralized under g_puiRuntimeMutex)
 static uint64_t                 g_puiBackbuffers[HSE2_PUI_MAX_CACHED_VIEWS] = {};
 static uint32_t                 g_puiBackbufferCount      = 0;
 
-// Per-frame state machine (render-thread owned, reset at end of each OnPresent)
+// Per-frame state machine (render-thread owned, reset at end of each OnPresent & on destroy/resize)
 static bool                     g_puiSeen3dScene          = false;
 static bool                     g_puiCurrentPassIs3dScene = false;
 static bool                     g_puiInSwapchainBlit      = false;
@@ -61,10 +63,13 @@ static bool                     g_puiBlitDrawn            = false;
 static bool                     g_puiInjectedThisFrame    = false;
 static uint64_t                 g_puiBlitBackbufferHandle = 0;
 
-// Telemetry / PatchWatch state
+// Telemetry / PatchWatch state + cached KeepUI technique handles (refreshed on effect reload)
 static uint32_t                 g_puiConsecutiveMisses    = 0;
 static uint32_t                 g_puiReportedState        = HSE2_STATE_STANDBY_V1;
 static bool                     g_puiKeepUiConflict       = false;
+static effect_technique         g_puiKeepUiTech           = { 0 };
+static effect_technique         g_puiRestoreUiTech        = { 0 };
+static bool                     g_puiKeepUiTechsResolved  = false;
 
 static bool IsPreUiKnownBackbuffer(uint64_t resHandle)
 {
@@ -91,6 +96,7 @@ static void DestroyPreUiCachedViewsLocked()
     }
     std::memset(g_puiViews, 0, sizeof(g_puiViews));
     g_puiViewCount = 0;
+    g_puiHasCachedViews.store(false, std::memory_order_release);
 }
 
 static void ResetPreUiPerFrameState()
@@ -103,11 +109,68 @@ static void ResetPreUiPerFrameState()
     g_puiBlitBackbufferHandle = 0;
 }
 
+static void InvalidatePreUiKeepUiTechCache()
+{
+    g_puiKeepUiTech          = { 0 };
+    g_puiRestoreUiTech       = { 0 };
+    g_puiKeepUiTechsResolved = false;
+}
+
+static void OnPreUiReloadedEffects(effect_runtime *runtime)
+{
+    InvalidatePreUiKeepUiTechCache();
+    if (runtime != nullptr)
+    {
+        g_puiKeepUiTech          = runtime->find_technique(nullptr, "FFKeepUI");
+        g_puiRestoreUiTech       = runtime->find_technique(nullptr, "FFRestoreUI");
+        g_puiKeepUiTechsResolved = true;
+    }
+}
+
+// Single centralized backbuffer handle refresh used by BOTH PreUiInjector and HdrCapture.
+// Guarantees cached Pre-UI RTVs are immediately destroyed whenever DXGI ResizeBuffers
+// replaces any swapchain backbuffer handle (even if Pre-UI was temporarily OFF).
+static void RefreshPreUiBackbuffers(effect_runtime *runtime)
+{
+    if (runtime == nullptr)
+        return;
+
+    const uint32_t bbCount  = runtime->get_back_buffer_count();
+    const uint32_t newCount = (bbCount < HSE2_PUI_MAX_CACHED_VIEWS) ? bbCount : HSE2_PUI_MAX_CACHED_VIEWS;
+    uint64_t newHandles[HSE2_PUI_MAX_CACHED_VIEWS] = {};
+    for (uint32_t i = 0; i < newCount; ++i)
+        newHandles[i] = runtime->get_back_buffer(i).handle;
+
+    std::lock_guard<std::mutex> lock(g_puiRuntimeMutex);
+    if (g_puiRuntime != runtime)
+    {
+        DestroyPreUiCachedViewsLocked();
+        InvalidatePreUiKeepUiTechCache();
+        g_puiRuntime = runtime;
+        g_puiDevice  = runtime->get_device();
+    }
+
+    bool handlesChanged = (newCount != g_puiBackbufferCount);
+    for (uint32_t i = 0; i < newCount; ++i)
+    {
+        if (g_puiBackbuffers[i] != newHandles[i])
+            handlesChanged = true;
+        g_puiBackbuffers[i] = newHandles[i];
+    }
+    for (uint32_t i = newCount; i < HSE2_PUI_MAX_CACHED_VIEWS; ++i)
+        g_puiBackbuffers[i] = 0;
+    g_puiBackbufferCount = newCount;
+
+    if (handlesChanged)
+        DestroyPreUiCachedViewsLocked();
+}
+
 static void ShutdownPreUiInjector()
 {
     g_puiEnabled.store(false, std::memory_order_release);
     std::lock_guard<std::mutex> lock(g_puiRuntimeMutex);
     DestroyPreUiCachedViewsLocked();
+    InvalidatePreUiKeepUiTechCache();
     g_puiRuntime         = nullptr;
     g_puiDevice          = nullptr;
     g_puiBackbufferCount = 0;
@@ -127,6 +190,7 @@ static void OnPreUiInitEffectRuntime(effect_runtime *runtime)
     if (g_puiRuntime != runtime)
     {
         DestroyPreUiCachedViewsLocked();
+        InvalidatePreUiKeepUiTechCache();
         g_puiRuntime = runtime;
         g_puiDevice  = runtime->get_device();
     }
@@ -134,29 +198,29 @@ static void OnPreUiInitEffectRuntime(effect_runtime *runtime)
 
 static void OnPreUiDestroyEffectRuntime(effect_runtime *runtime)
 {
-    CallbackGuard guard;
-    if (!guard.entered) return;
-
     std::lock_guard<std::mutex> lock(g_puiRuntimeMutex);
     if (runtime == nullptr || runtime == g_puiRuntime)
     {
         DestroyPreUiCachedViewsLocked();
+        InvalidatePreUiKeepUiTechCache();
+        ResetPreUiPerFrameState();
         g_puiRuntime         = nullptr;
         g_puiDevice          = nullptr;
         g_puiBackbufferCount = 0;
+        std::memset(g_puiBackbuffers, 0, sizeof(g_puiBackbuffers));
     }
 }
 
 static void OnPreUiDestroySwapchain(swapchain *swp)
 {
-    CallbackGuard guard;
-    if (!guard.entered) return;
-
     std::lock_guard<std::mutex> lock(g_puiRuntimeMutex);
-    if (swp == nullptr || g_puiDevice == nullptr || swp->get_device() == g_puiDevice)
+    const bool matchDev = (swp == nullptr) || (g_puiDevice != nullptr && swp->get_device() == g_puiDevice);
+    if (matchDev)
     {
         DestroyPreUiCachedViewsLocked();
+        ResetPreUiPerFrameState();
         g_puiBackbufferCount = 0;
+        std::memset(g_puiBackbuffers, 0, sizeof(g_puiBackbuffers));
     }
 }
 
@@ -220,6 +284,7 @@ static bool GetOrCreatePreUiBackbufferViews(
     slot.rtvNonSrgb     = nonSrgbView;
     slot.rtvSrgb        = srgbView;
     slot.ownsSrgb       = ownsSrgb;
+    g_puiHasCachedViews.store(true, std::memory_order_release);
 
     outNonSrgb = nonSrgbView;
     outSrgb    = srgbView;
@@ -242,6 +307,21 @@ static bool IsPreUiFloatFormat(format fmt)
     default:
         return false;
     }
+}
+
+static inline bool IsPreUiMainSceneResolution(uint32_t w, uint32_t h)
+{
+    if (w < 320u || h < 180u)
+        return false;
+    const uint32_t swpW = g_puiSwpWidth.load(std::memory_order_relaxed);
+    const uint32_t swpH = g_puiSwpHeight.load(std::memory_order_relaxed);
+    if (swpW >= 640u && swpH >= 360u)
+    {
+        // Reject mini 3D preview viewports (Try-On, Portrait, Ktisis) while allowing DLSS/FSR (>= 50%)
+        if (w < (swpW / 2u) || h < (swpH / 2u))
+            return false;
+    }
+    return true;
 }
 
 static void NotifyPreUiDraw()
@@ -269,7 +349,8 @@ static void ProcessPreUiBindRenderTargets(
         return;
 
     // 1. Trigger moment: FFXIV just finished drawing pass #159 (3D world blit onto SwapChain)
-    //    and is now switching render targets to pass #160 (Nameplates) or #166 (2D HUD).
+    //    and is now switching render targets to pass #160 (Nameplates) or #166 (2D HUD / GPose UI).
+    //    Note: In GPose (no nameplates), #166 also binds Backbuffer with dsv==0, so we MUST trigger here.
     if (g_puiBlitDrawn && g_puiBlitBackbufferHandle != 0)
     {
         g_puiInjectedThisFrame = true;
@@ -316,22 +397,29 @@ static void ProcessPreUiBindRenderTargets(
 
     if (dsv.handle != 0)
     {
-        // Either G-Buffer MRT>=3 + DSV (#29, #68) OR Linear HDR Float RT + DSV (#81, #90, #119..#131)
-        if (count >= 3u)
-        {
-            g_puiCurrentPassIs3dScene = true;
+        // Fast-path: once main 3D scene has already been confirmed this frame, skip DSV/format queries
+        if (g_puiSeen3dScene)
             return;
-        }
+
         if (rtvs[0].handle != 0)
         {
             const resource r0 = dev->get_resource_from_view(rtvs[0]);
             if (r0.handle != 0)
             {
                 const resource_desc rdesc = dev->get_resource_desc(r0);
-                const resource_view_desc vdesc = dev->get_resource_view_desc(rtvs[0]);
-                const format effFmt = (vdesc.format != format::unknown) ? vdesc.format : rdesc.texture.format;
-                if (IsPreUiFloatFormat(effFmt))
-                    g_puiCurrentPassIs3dScene = true;
+                if ((rdesc.type == resource_type::texture_2d || rdesc.type == resource_type::surface) &&
+                    IsPreUiMainSceneResolution(rdesc.texture.width, rdesc.texture.height))
+                {
+                    if (count >= 3u)
+                    {
+                        g_puiCurrentPassIs3dScene = true;
+                        return;
+                    }
+                    const resource_view_desc vdesc = dev->get_resource_view_desc(rtvs[0]);
+                    const format effFmt = (vdesc.format != format::unknown) ? vdesc.format : rdesc.texture.format;
+                    if (IsPreUiFloatFormat(effFmt))
+                        g_puiCurrentPassIs3dScene = true;
+                }
             }
         }
         return;
@@ -349,68 +437,58 @@ static void ProcessPreUiBindRenderTargets(
     }
 }
 
-static bool DetectKeepUiTechniqueEnabled(effect_runtime *runtime)
+static bool DetectKeepUiTechniqueEnabledCached(effect_runtime *runtime)
 {
     if (runtime == nullptr) return false;
 
-    const effect_technique keepUi = runtime->find_technique(nullptr, "FFKeepUI");
-    if (keepUi.handle != 0 && runtime->get_technique_state(keepUi))
-        return true;
+    if (!g_puiKeepUiTechsResolved)
+    {
+        g_puiKeepUiTech          = runtime->find_technique(nullptr, "FFKeepUI");
+        g_puiRestoreUiTech       = runtime->find_technique(nullptr, "FFRestoreUI");
+        g_puiKeepUiTechsResolved = true;
+    }
 
-    const effect_technique restoreUi = runtime->find_technique(nullptr, "FFRestoreUI");
-    if (restoreUi.handle != 0 && runtime->get_technique_state(restoreUi))
+    if (g_puiKeepUiTech.handle != 0 && runtime->get_technique_state(g_puiKeepUiTech))
+        return true;
+    if (g_puiRestoreUiTech.handle != 0 && runtime->get_technique_state(g_puiRestoreUiTech))
         return true;
 
     return false;
 }
 
-static uint32_t FinalizePreUiOnPresent(effect_runtime *runtime, bool wantPreUi, uint32_t presentTick)
+static uint32_t FinalizePreUiOnPresent(
+    effect_runtime *runtime, bool wantPreUi, uint32_t presentTick, uint32_t swpWidth, uint32_t swpHeight)
 {
-    if (runtime != nullptr)
-    {
-        std::lock_guard<std::mutex> lock(g_puiRuntimeMutex);
-        if (g_puiRuntime != runtime)
-        {
-            DestroyPreUiCachedViewsLocked();
-            g_puiRuntime = runtime;
-            g_puiDevice  = runtime->get_device();
-        }
-    }
+    g_puiSwpWidth.store(swpWidth, std::memory_order_relaxed);
+    g_puiSwpHeight.store(swpHeight, std::memory_order_relaxed);
 
     if (!wantPreUi)
     {
+        // Lock-free idle fast-path when Pre-UI is already disabled and RTV cache is empty
+        if (!g_puiEnabled.load(std::memory_order_relaxed) &&
+            !g_puiHasCachedViews.load(std::memory_order_acquire))
+        {
+            g_puiReportedState = HSE2_STATE_STANDBY_V1;
+            return g_puiReportedState;
+        }
+
         g_puiEnabled.store(false, std::memory_order_release);
         ResetPreUiPerFrameState();
         g_puiConsecutiveMisses = 0;
         g_puiReportedState     = HSE2_STATE_STANDBY_V1;
         g_puiKeepUiConflict    = false;
+
+        // Release cached backbuffer RTV references immediately when feature is disabled
+        std::lock_guard<std::mutex> lock(g_puiRuntimeMutex);
+        DestroyPreUiCachedViewsLocked();
         return g_puiReportedState;
     }
 
-    // Refresh swapchain backbuffer handle table for the next frame; invalidate cached RTVs immediately
-    // if DXGI ResizeBuffers (e.g. XIVWindowResizer 1080p <-> 4K/8K) replaced any backbuffer handle!
     if (runtime != nullptr)
     {
-        const uint32_t bbCount = runtime->get_back_buffer_count();
-        const uint32_t newCount = (bbCount < HSE2_PUI_MAX_CACHED_VIEWS) ? bbCount : HSE2_PUI_MAX_CACHED_VIEWS;
-        bool handlesChanged = (newCount != g_puiBackbufferCount);
-        for (uint32_t i = 0; i < newCount; ++i)
-        {
-            const uint64_t h = runtime->get_back_buffer(i).handle;
-            if (g_puiBackbuffers[i] != h)
-                handlesChanged = true;
-            g_puiBackbuffers[i] = h;
-        }
-        g_puiBackbufferCount = newCount;
-
-        if (handlesChanged)
-        {
-            std::lock_guard<std::mutex> lock(g_puiRuntimeMutex);
-            DestroyPreUiCachedViewsLocked();
-        }
-
+        RefreshPreUiBackbuffers(runtime);
         if ((presentTick % 30u) == 0u)
-            g_puiKeepUiConflict = DetectKeepUiTechniqueEnabled(runtime);
+            g_puiKeepUiConflict = DetectKeepUiTechniqueEnabledCached(runtime);
     }
 
     // Evaluate status of the frame that just finished
@@ -421,15 +499,12 @@ static uint32_t FinalizePreUiOnPresent(effect_runtime *runtime, bool wantPreUi, 
     }
     else if (g_puiSeen3dScene)
     {
-        // Saw a 3D scene but never caught the #159 -> #160 transition (e.g. UI completely hidden with
-        // Scroll Lock or unusual cutscene -> ReShade automatically rendered at Present as fallback)
         if (g_puiConsecutiveMisses < 120u)
             ++g_puiConsecutiveMisses;
         g_puiReportedState = (g_puiConsecutiveMisses >= 45u) ? HSE2_STATE_FALLBACK_V1 : HSE2_STATE_WAITING;
     }
     else
     {
-        // Title screen / loading screen (no 3D scene yet)
         g_puiConsecutiveMisses = 0;
         g_puiReportedState     = HSE2_STATE_WAITING;
     }

@@ -240,8 +240,40 @@ public static class PresetGroupUi
         ImGui.EndDisabled();
 
         var dl = ImGui.GetWindowDrawList();
+        var p = StudioTheme.ActivePalette;
         Vector4 bg, border, fg;
-        if (accentTint.HasValue && enabled)
+        if (p.IsLight)
+        {
+            if (accentTint.HasValue && enabled)
+            {
+                var a = StudioTheme.AdaptText(accentTint.Value);
+                float bgAlpha = held ? 0.26f : (hov ? 0.22f : 0.15f);
+                bg = new Vector4(
+                    Math.Clamp(p.CardTop.X * (1f - bgAlpha) + a.X * bgAlpha, 0f, 1f),
+                    Math.Clamp(p.CardTop.Y * (1f - bgAlpha) + a.Y * bgAlpha, 0f, 1f),
+                    Math.Clamp(p.CardTop.Z * (1f - bgAlpha) + a.Z * bgAlpha, 0f, 1f),
+                    1.00f);
+                border = new Vector4(a.X, a.Y, a.Z, hov ? 0.85f : 0.56f);
+                fg = new Vector4(a.X, a.Y, a.Z, 1.00f);
+            }
+            else
+            {
+                bg = !enabled
+                    ? new Vector4(p.FrameBg.X, p.FrameBg.Y, p.FrameBg.Z, 0.72f)
+                    : (held
+                        ? new Vector4(p.ButtonBg.X * 0.90f, p.ButtonBg.Y * 0.90f, p.ButtonBg.Z * 0.90f, 1.00f)
+                        : (hov
+                            ? new Vector4(p.ButtonBg.X * 0.94f, p.ButtonBg.Y * 0.94f, p.ButtonBg.Z * 0.94f, 1.00f)
+                            : new Vector4(0.906f, 0.925f, 0.957f, 1.00f)));
+                border = hov && enabled
+                    ? new Vector4(StudioTheme.ActiveAccent.X, StudioTheme.ActiveAccent.Y, StudioTheme.ActiveAccent.Z, 0.68f)
+                    : new Vector4(0.118f, 0.176f, 0.290f, enabled ? 0.25f : 0.14f);
+                fg = enabled
+                    ? (hov ? StudioTheme.UiTextPrimary : new Vector4(0.141f, 0.196f, 0.290f, 0.96f))
+                    : new Vector4(0.42f, 0.47f, 0.56f, 0.55f);
+            }
+        }
+        else if (accentTint.HasValue && enabled)
         {
             var a = accentTint.Value;
             bg = new Vector4(a.X * 0.20f + 0.08f, a.Y * 0.20f + 0.08f, a.Z * 0.20f + 0.09f, held ? 0.98f : (hov ? 0.92f : 0.78f));

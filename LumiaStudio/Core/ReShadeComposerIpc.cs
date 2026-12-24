@@ -1,21 +1,33 @@
 using System.IO.MemoryMappedFiles;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 
 namespace LumiaStudio;
 
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
-public unsafe struct HCompCmdV1
+public unsafe struct HCompCmdSlotV2
 {
-    public uint Magic;
-    public uint Version;
-    public uint Sequence;
     public uint CmdSeq;
     public uint CmdType;
     public int  Arg0;
     public int  Arg1;
-    public uint Pad0;
     public fixed byte TextArg[528];
+    public fixed byte EffectFile[64];
+}
+
+[StructLayout(LayoutKind.Sequential, Pack = 4)]
+public unsafe struct HCompCmdQueueV2
+{
+    public uint Magic;
+    public uint Version;
+    public uint Capacity;
+    public uint WriteIdx;
+    public uint Pad0;
+    public uint Pad1;
+    public uint Pad2;
+    public uint Pad3;
+    public fixed byte Slots[ReShadeComposerIpc.CmdQueueCapacity * 608];
 }
 
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
@@ -43,16 +55,14 @@ public unsafe struct HCompStatusV1
 }
 
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
-public unsafe struct HCompParamCmdV1
+public unsafe struct HCompParamCmdSlotV2
 {
-    public uint Magic;
-    public uint Version;
-    public uint Sequence;
     public uint CmdSeq;
     public uint CmdType;
     public uint ValueType; // 0=bool, 1=float, 2=int, 3=uint
     public uint Rows;      // 1..4
     public int  Arg0;
+    public uint Pad0;
     public fixed float FVal[4];
     public fixed int   IVal[4];
     public fixed byte  EffectFile[64];
@@ -60,7 +70,21 @@ public unsafe struct HCompParamCmdV1
 }
 
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
-public unsafe struct HCompParamEntryV1
+public unsafe struct HCompParamCmdQueueV2
+{
+    public uint Magic;
+    public uint Version;
+    public uint Capacity;
+    public uint WriteIdx;
+    public uint Pad0;
+    public uint Pad1;
+    public uint Pad2;
+    public uint Pad3;
+    public fixed byte Slots[ReShadeComposerIpc.ParamCmdQueueCapacity * 184];
+}
+
+[StructLayout(LayoutKind.Sequential, Pack = 4)]
+public unsafe struct HCompParamEntryV2
 {
     public uint BaseType; // 0=bool, 1=float, 2=int, 3=uint
     public uint Rows;     // 1..4
@@ -76,11 +100,11 @@ public unsafe struct HCompParamEntryV1
     public fixed byte  Label[64];
     public fixed byte  Category[48];
     public fixed byte  Tooltip[128];
-    public fixed byte  Items[192];
+    public fixed byte  Items[512];
 }
 
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
-public unsafe struct HCompParamSnapshotV1
+public unsafe struct HCompParamSnapshotV2
 {
     public uint Magic;
     public uint Version;
@@ -89,9 +113,11 @@ public unsafe struct HCompParamSnapshotV1
     public uint ParamCount;
     public uint PerformanceMode;
     public uint TotalUniformsFound;
-    public uint LastCmdResult;
+    public uint LastCmdResult;   // 0=ok, 1=error, 2=locked (PerformanceMode)
+    public uint EntriesVersion;  // Incremented only when Entries[] are refreshed
+    public uint Pad0;
     public fixed byte EffectFile[64];
-    public fixed byte Entries[ReShadeComposerIpc.MaxParams * 560];
+    public fixed byte Entries[ReShadeComposerIpc.MaxParams * 880];
 }
 
 public readonly record struct LiveTechniqueItem(
@@ -125,22 +151,24 @@ public sealed class LiveParamItem
 }
 
 /// <summary>
-/// On-demand ReShade 6 Preset Composer &amp; External Parameter Inspector IPC channel (Channel 10 + 10B).
-/// Zero per-frame overhead when idle — sends discrete commands and polls snapshots only when open.
+/// On-demand ReShade 6 Preset Composer &amp; External Parameter Inspector IPC channel (Channel 10 + 10B, ABI v2).
+/// Uses lock-free SPSC command ring buffers (32 slots) and zero-stack pointer-based snapshot reads.
 /// </summary>
 public sealed unsafe class ReShadeComposerIpc : IDisposable
 {
-    public const uint CmdMagic    = 0x48434D31u; // 'HCM1'
-    public const uint CmdVersion  = 1u;
-    public const uint StatMagic   = 0x48435331u; // 'HCS1'
-    public const uint StatVersion = 2u;
-    public const int  MaxTechniques = 1024;
+    public const uint CmdMagic         = 0x48434D32u; // 'HCM2'
+    public const uint CmdVersion       = 2u;
+    public const int  CmdQueueCapacity = 32;
+    public const uint StatMagic        = 0x48435331u; // 'HCS1'
+    public const uint StatVersion      = 2u;
+    public const int  MaxTechniques    = 1024;
 
-    public const uint PCmdMagic   = 0x48435031u; // 'HCP1'
-    public const uint PCmdVersion = 1u;
-    public const uint PDatMagic   = 0x48435053u; // 'HCPS'
-    public const uint PDatVersion = 1u;
-    public const int  MaxParams   = 64;
+    public const uint PCmdMagic             = 0x48435032u; // 'HCP2'
+    public const uint PCmdVersion           = 2u;
+    public const int  ParamCmdQueueCapacity = 32;
+    public const uint PDatMagic             = 0x48435053u; // 'HCPS'
+    public const uint PDatVersion           = 2u;
+    public const int  MaxParams             = 256;
 
     public const uint CmdRefresh     = 1u;
     public const uint CmdSetPreset   = 2u;
@@ -160,10 +188,10 @@ public sealed unsafe class ReShadeComposerIpc : IDisposable
     public const uint PCmdResetAll      = 4u;
     public const uint PCmdSetPerfMode   = 5u;
 
-    public static string CmdMapName { get; }       = $@"Local\LumiaComposerCmd_v1_{Environment.ProcessId}";
+    public static string CmdMapName { get; }       = $@"Local\LumiaComposerCmd_v2_{Environment.ProcessId}";
     public static string StatusMapName { get; }    = $@"Local\LumiaComposerStatus_v2_{Environment.ProcessId}";
-    public static string ParamCmdMapName { get; }  = $@"Local\LumiaComposerParamCmd_v1_{Environment.ProcessId}";
-    public static string ParamDataMapName { get; } = $@"Local\LumiaComposerParamData_v1_{Environment.ProcessId}";
+    public static string ParamCmdMapName { get; }  = $@"Local\LumiaComposerParamCmd_v2_{Environment.ProcessId}";
+    public static string ParamDataMapName { get; } = $@"Local\LumiaComposerParamData_v2_{Environment.ProcessId}";
 
     private MemoryMappedFile? _cmdMmf;
     private MemoryMappedViewAccessor? _cmdView;
@@ -175,14 +203,21 @@ public sealed unsafe class ReShadeComposerIpc : IDisposable
     private MemoryMappedFile? _paramDatMmf;
     private MemoryMappedViewAccessor? _paramDatView;
 
-    private uint _writeSeq;
+    // Reusable heap scratch buffers — zero stack allocation on UI thread
+    private readonly HCompTechEntryV1[] _techScratch = new HCompTechEntryV1[MaxTechniques];
+    private readonly HCompParamEntryV2[] _paramScratch = new HCompParamEntryV2[MaxParams];
+    private readonly byte[] _pathScratch = new byte[528];
+    private readonly byte[] _fxScratch = new byte[64];
+
     private uint _cmdSeq;
+    private uint _cmdWriteIdx;
     private uint _lastObservedStatSeq;
     private uint _lastObservedHeartbeat;
 
-    private uint _paramWriteSeq;
     private uint _paramCmdSeq;
+    private uint _paramCmdWriteIdx;
     private uint _lastObservedParamSeq;
+    private uint _lastObservedEntriesVersion;
     private bool _disposed;
 
     public bool IsReady { get; private set; }
@@ -199,6 +234,8 @@ public sealed unsafe class ReShadeComposerIpc : IDisposable
     public string InspectedEffectFile { get; private set; } = string.Empty;
     public bool PerformanceModeEnabled { get; private set; }
     public int TotalUniformsFound { get; private set; }
+    public uint LastParamHandledCmdSeq { get; private set; }
+    public uint LastParamCmdResult { get; private set; } // 0=ok, 1=error, 2=locked (PerformanceMode)
     public IReadOnlyList<LiveParamItem> Parameters => _parameters;
     private readonly List<LiveParamItem> _parameters = [];
 
@@ -206,16 +243,17 @@ public sealed unsafe class ReShadeComposerIpc : IDisposable
     {
         try
         {
-            _cmdMmf = MemoryMappedFile.CreateOrOpen(CmdMapName, BridgeAbiContract.HCompCmdV1Size, MemoryMappedFileAccess.ReadWrite);
-            _cmdView = _cmdMmf.CreateViewAccessor(0, BridgeAbiContract.HCompCmdV1Size, MemoryMappedFileAccess.ReadWrite);
+            _cmdMmf = MemoryMappedFile.CreateOrOpen(CmdMapName, BridgeAbiContract.HCompCmdQueueV2Size, MemoryMappedFileAccess.ReadWrite);
+            _cmdView = _cmdMmf.CreateViewAccessor(0, BridgeAbiContract.HCompCmdQueueV2Size, MemoryMappedFileAccess.ReadWrite);
             _statMmf = MemoryMappedFile.CreateOrOpen(StatusMapName, BridgeAbiContract.HCompStatusV1Size, MemoryMappedFileAccess.ReadWrite);
             _statView = _statMmf.CreateViewAccessor(0, BridgeAbiContract.HCompStatusV1Size, MemoryMappedFileAccess.ReadWrite);
 
-            _paramCmdMmf = MemoryMappedFile.CreateOrOpen(ParamCmdMapName, BridgeAbiContract.HCompParamCmdV1Size, MemoryMappedFileAccess.ReadWrite);
-            _paramCmdView = _paramCmdMmf.CreateViewAccessor(0, BridgeAbiContract.HCompParamCmdV1Size, MemoryMappedFileAccess.ReadWrite);
-            _paramDatMmf = MemoryMappedFile.CreateOrOpen(ParamDataMapName, BridgeAbiContract.HCompParamSnapshotV1Size, MemoryMappedFileAccess.ReadWrite);
-            _paramDatView = _paramDatMmf.CreateViewAccessor(0, BridgeAbiContract.HCompParamSnapshotV1Size, MemoryMappedFileAccess.ReadWrite);
+            _paramCmdMmf = MemoryMappedFile.CreateOrOpen(ParamCmdMapName, BridgeAbiContract.HCompParamCmdQueueV2Size, MemoryMappedFileAccess.ReadWrite);
+            _paramCmdView = _paramCmdMmf.CreateViewAccessor(0, BridgeAbiContract.HCompParamCmdQueueV2Size, MemoryMappedFileAccess.ReadWrite);
+            _paramDatMmf = MemoryMappedFile.CreateOrOpen(ParamDataMapName, BridgeAbiContract.HCompParamSnapshotV2Size, MemoryMappedFileAccess.ReadWrite);
+            _paramDatView = _paramDatMmf.CreateViewAccessor(0, BridgeAbiContract.HCompParamSnapshotV2Size, MemoryMappedFileAccess.ReadWrite);
 
+            InitializeCommandQueues();
             IsReady = true;
         }
         catch
@@ -224,21 +262,65 @@ public sealed unsafe class ReShadeComposerIpc : IDisposable
         }
     }
 
-    public uint RequestRefresh() => SendCommand(CmdRefresh, 0, 0, null);
-    public uint RequestSetPreset(string fullIniPath, bool saveCurrentFirst = false, bool enforceLumiaOnly = false)
+    private void InitializeCommandQueues()
+    {
+        if (_cmdView != null)
+        {
+            byte* raw = null;
+            _cmdView.SafeMemoryMappedViewHandle.AcquirePointer(ref raw);
+            try
+            {
+                HCompCmdQueueV2* q = (HCompCmdQueueV2*)(raw + _cmdView.PointerOffset);
+                q->Magic    = CmdMagic;
+                q->Version  = CmdVersion;
+                q->Capacity = CmdQueueCapacity;
+                q->WriteIdx = 0u;
+                q->Pad0 = 0u; q->Pad1 = 0u; q->Pad2 = 0u; q->Pad3 = 0u;
+                Thread.MemoryBarrier();
+            }
+            finally
+            {
+                if (raw != null) _cmdView.SafeMemoryMappedViewHandle.ReleasePointer();
+            }
+        }
+
+        if (_paramCmdView != null)
+        {
+            byte* raw = null;
+            _paramCmdView.SafeMemoryMappedViewHandle.AcquirePointer(ref raw);
+            try
+            {
+                HCompParamCmdQueueV2* q = (HCompParamCmdQueueV2*)(raw + _paramCmdView.PointerOffset);
+                q->Magic    = PCmdMagic;
+                q->Version  = PCmdVersion;
+                q->Capacity = ParamCmdQueueCapacity;
+                q->WriteIdx = 0u;
+                q->Pad0 = 0u; q->Pad1 = 0u; q->Pad2 = 0u; q->Pad3 = 0u;
+                Thread.MemoryBarrier();
+            }
+            finally
+            {
+                if (raw != null) _paramCmdView.SafeMemoryMappedViewHandle.ReleasePointer();
+            }
+        }
+    }
+
+    public uint RequestRefresh() => SendCommand(CmdRefresh, 0, 0, null, null);
+    public uint RequestSetPreset(string fullIniPath, bool saveCurrentFirst = false, bool enforceLumiaOnly = false, uint lumiaModuleMask = 0u)
     {
         int flags = (saveCurrentFirst ? 1 : 0) | (enforceLumiaOnly ? 2 : 0);
-        return SendCommand(CmdSetPreset, flags, 0, fullIniPath);
+        return SendCommand(CmdSetPreset, flags, unchecked((int)lumiaModuleMask), fullIniPath, null);
     }
-    public uint RequestSavePreset() => SendCommand(CmdSavePreset, 0, 0, null);
-    public uint RequestSetTechniqueState(string techName, int index, bool enabled) => SendCommand(CmdSetTech, index, enabled ? 1 : 0, techName);
-    public uint RequestMoveTechnique(int index, int delta) => SendCommand(CmdMoveTech, index, delta < 0 ? -1 : 1, null);
-    public uint RequestAutoSortLumia() => SendCommand(CmdAutoSort, 0, 0, null);
-    public uint RequestSetEffectsState(bool enabled) => SendCommand(CmdSetEffects, enabled ? 1 : 0, 0, null);
-    public uint RequestReloadAll() => SendCommand(CmdReloadAll, 0, 0, null);
-    public uint RequestReorderTechnique(int fromIndex, int toIndex) => SendCommand(CmdReorderTech, fromIndex, toIndex, null);
-    public uint RequestUndoOrder() => SendCommand(CmdUndoOrder, 0, 0, null);
-    public uint RequestRedoOrder() => SendCommand(CmdRedoOrder, 0, 0, null);
+    public uint RequestSavePreset() => SendCommand(CmdSavePreset, 0, 0, null, null);
+    public uint RequestSetTechniqueState(string techName, int index, bool enabled, string? effectFile = null)
+        => SendCommand(CmdSetTech, index, enabled ? 1 : 0, techName, effectFile);
+    public uint RequestMoveTechnique(int index, int delta) => SendCommand(CmdMoveTech, index, delta < 0 ? -1 : 1, null, null);
+    public uint RequestAutoSortLumia() => SendCommand(CmdAutoSort, 0, 0, null, null);
+    public uint RequestSetEffectsState(bool enabled) => SendCommand(CmdSetEffects, enabled ? 1 : 0, 0, null, null);
+    public uint RequestReloadAll() => SendCommand(CmdReloadAll, 0, 0, null, null);
+    public uint RequestReorderTechnique(int fromIndex, int toIndex) => SendCommand(CmdReorderTech, fromIndex, toIndex, null, null);
+    public uint RequestUndoOrder() => SendCommand(CmdUndoOrder, 0, 0, null, null);
+    public uint RequestRedoOrder() => SendCommand(CmdRedoOrder, 0, 0, null, null);
 
     public uint RequestInspectEffect(string effectFile)
         => SendParamCommand(PCmdInspectEffect, effectFile, null, 0u, 1u, 0, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -261,32 +343,37 @@ public sealed unsafe class ReShadeComposerIpc : IDisposable
     public uint RequestSetPerformanceMode(bool enabled)
         => SendParamCommand(PCmdSetPerfMode, null, null, 0u, 1u, enabled ? 1 : 0, 0, 0, 0, 0, 0, 0, 0, 0);
 
-    public uint SendCommand(uint cmdType, int arg0, int arg1, string? textArg)
+    public uint SendCommand(uint cmdType, int arg0, int arg1, string? textArg, string? effectFile = null)
     {
         if (!IsReady || _cmdView == null || _disposed)
             return 0u;
 
-        HCompCmdV1 cmd = default;
-        cmd.Magic   = CmdMagic;
-        cmd.Version = CmdVersion;
-        cmd.CmdSeq  = ++_cmdSeq;
-        cmd.CmdType = cmdType;
-        cmd.Arg0    = arg0;
-        cmd.Arg1    = arg1;
+        HCompCmdSlotV2 slot = default;
+        slot.CmdSeq  = ++_cmdSeq;
+        slot.CmdType = cmdType;
+        slot.Arg0    = arg0;
+        slot.Arg1    = arg1;
+        WriteUtf8(textArg, slot.TextArg, 528);
+        WriteUtf8(effectFile, slot.EffectFile, 64);
 
-        WriteUtf8(textArg, cmd.TextArg, 528);
+        byte* raw = null;
+        _cmdView.SafeMemoryMappedViewHandle.AcquirePointer(ref raw);
+        try
+        {
+            HCompCmdQueueV2* q = (HCompCmdQueueV2*)(raw + _cmdView.PointerOffset);
+            uint slotIdx = _cmdWriteIdx & (CmdQueueCapacity - 1u);
+            HCompCmdSlotV2* dst = (HCompCmdSlotV2*)(q->Slots + slotIdx * (uint)sizeof(HCompCmdSlotV2));
+            *dst = slot;
+            Thread.MemoryBarrier();
+            _cmdWriteIdx++;
+            Volatile.Write(ref q->WriteIdx, _cmdWriteIdx);
+        }
+        finally
+        {
+            if (raw != null) _cmdView.SafeMemoryMappedViewHandle.ReleasePointer();
+        }
 
-        uint odd = ++_writeSeq | 1u;
-        _writeSeq = odd;
-        cmd.Sequence = odd;
-        _cmdView.Write(8, odd);
-        Thread.MemoryBarrier();
-        _cmdView.Write(0, ref cmd);
-        Thread.MemoryBarrier();
-        uint even = ++_writeSeq;
-        _cmdView.Write(8, even);
-
-        return cmd.CmdSeq;
+        return slot.CmdSeq;
     }
 
     private uint SendParamCommand(
@@ -298,31 +385,35 @@ public sealed unsafe class ReShadeComposerIpc : IDisposable
         if (!IsReady || _paramCmdView == null || _disposed)
             return 0u;
 
-        HCompParamCmdV1 cmd = default;
-        cmd.Magic     = PCmdMagic;
-        cmd.Version   = PCmdVersion;
-        cmd.CmdSeq    = ++_paramCmdSeq;
-        cmd.CmdType   = cmdType;
-        cmd.ValueType = valueType;
-        cmd.Rows      = rows;
-        cmd.Arg0      = arg0;
-        cmd.FVal[0] = f0; cmd.FVal[1] = f1; cmd.FVal[2] = f2; cmd.FVal[3] = f3;
-        cmd.IVal[0] = i0; cmd.IVal[1] = i1; cmd.IVal[2] = i2; cmd.IVal[3] = i3;
+        HCompParamCmdSlotV2 slot = default;
+        slot.CmdSeq    = ++_paramCmdSeq;
+        slot.CmdType   = cmdType;
+        slot.ValueType = valueType;
+        slot.Rows      = rows;
+        slot.Arg0      = arg0;
+        slot.FVal[0] = f0; slot.FVal[1] = f1; slot.FVal[2] = f2; slot.FVal[3] = f3;
+        slot.IVal[0] = i0; slot.IVal[1] = i1; slot.IVal[2] = i2; slot.IVal[3] = i3;
+        WriteUtf8(effectFile, slot.EffectFile, 64);
+        WriteUtf8(varName, slot.VarName, 64);
 
-        WriteUtf8(effectFile, cmd.EffectFile, 64);
-        WriteUtf8(varName, cmd.VarName, 64);
+        byte* raw = null;
+        _paramCmdView.SafeMemoryMappedViewHandle.AcquirePointer(ref raw);
+        try
+        {
+            HCompParamCmdQueueV2* q = (HCompParamCmdQueueV2*)(raw + _paramCmdView.PointerOffset);
+            uint slotIdx = _paramCmdWriteIdx & (ParamCmdQueueCapacity - 1u);
+            HCompParamCmdSlotV2* dst = (HCompParamCmdSlotV2*)(q->Slots + slotIdx * (uint)sizeof(HCompParamCmdSlotV2));
+            *dst = slot;
+            Thread.MemoryBarrier();
+            _paramCmdWriteIdx++;
+            Volatile.Write(ref q->WriteIdx, _paramCmdWriteIdx);
+        }
+        finally
+        {
+            if (raw != null) _paramCmdView.SafeMemoryMappedViewHandle.ReleasePointer();
+        }
 
-        uint odd = ++_paramWriteSeq | 1u;
-        _paramWriteSeq = odd;
-        cmd.Sequence = odd;
-        _paramCmdView.Write(8, odd);
-        Thread.MemoryBarrier();
-        _paramCmdView.Write(0, ref cmd);
-        Thread.MemoryBarrier();
-        uint even = ++_paramWriteSeq;
-        _paramCmdView.Write(8, even);
-
-        return cmd.CmdSeq;
+        return slot.CmdSeq;
     }
 
     public bool PollSnapshot()
@@ -330,127 +421,243 @@ public sealed unsafe class ReShadeComposerIpc : IDisposable
         if (!IsReady || _statView == null || _disposed)
             return false;
 
-        for (int attempt = 0; attempt < 3; attempt++)
+        byte* raw = null;
+        _statView.SafeMemoryMappedViewHandle.AcquirePointer(ref raw);
+        try
         {
-            uint seq1 = _statView.ReadUInt32(8);
-            if ((seq1 & 1u) != 0u)
-                continue;
-            if (seq1 == 0u)
-                return false;
-            if (seq1 == _lastObservedStatSeq && _lastObservedHeartbeat > 0u)
-                return true;
+            HCompStatusV1* view = (HCompStatusV1*)(raw + _statView.PointerOffset);
 
-            Thread.MemoryBarrier();
-            _statView.Read(0, out HCompStatusV1 snap);
-            Thread.MemoryBarrier();
-            uint seq2 = _statView.ReadUInt32(8);
-
-            if (seq1 != seq2)
-                continue;
-
-            if (snap.Magic != StatMagic || snap.Version != StatVersion || snap.BridgeHeartbeat == 0u)
-                return false;
-
-            _lastObservedStatSeq = seq1;
-            if (snap.BridgeHeartbeat == _lastObservedHeartbeat)
-                return true;
-
-            _lastObservedHeartbeat = snap.BridgeHeartbeat;
-            EffectsEnabled         = snap.EffectsEnabled != 0u;
-            LastHandledCmdSeq      = snap.LastHandledCmdSeq;
-            LastCmdResult          = snap.LastCmdResult;
-            CurrentPresetPath      = ReadUtf8NullTerminated(snap.CurrentPresetPath, 528);
-
-            _techniques.Clear();
-            int count = Math.Clamp((int)snap.TechniqueCount, 0, MaxTechniques);
-            byte* basePtr = snap.Techniques;
-            for (int i = 0; i < count; i++)
+            for (int attempt = 0; attempt < 3; attempt++)
             {
-                HCompTechEntryV1* entry = (HCompTechEntryV1*)(basePtr + i * sizeof(HCompTechEntryV1));
-                string name = ReadUtf8NullTerminated(entry->Name, 64);
-                string fx   = ReadUtf8NullTerminated(entry->EffectFile, 64);
-                _techniques.Add(new LiveTechniqueItem(
-                    Index: i,
-                    Name: name,
-                    EffectFile: fx,
-                    Enabled: entry->Enabled != 0u,
-                    IsLumia: (entry->Flags & 1u) != 0u,
-                    Key: $"{name}@{fx}",
-                    SelectLabel: $"{name}##sel"));
+                uint seq1 = Volatile.Read(ref view->Sequence);
+                if ((seq1 & 1u) != 0u)
+                    continue;
+                if (seq1 == 0u)
+                    return false;
+                if (seq1 == _lastObservedStatSeq && _lastObservedHeartbeat > 0u)
+                    return true;
+
+                Thread.MemoryBarrier();
+                uint magic          = view->Magic;
+                uint version        = view->Version;
+                uint lastHandledSeq = view->LastHandledCmdSeq;
+                uint heartbeat      = view->BridgeHeartbeat;
+                uint fxEnabled      = view->EffectsEnabled;
+                uint rawTechCount   = view->TechniqueCount;
+                uint lastCmdResult  = view->LastCmdResult;
+
+                if (magic != StatMagic || version != StatVersion || heartbeat == 0u)
+                    return false;
+
+                int count = Math.Clamp((int)rawTechCount, 0, MaxTechniques);
+                fixed (byte* pDst = _pathScratch)
+                {
+                    Buffer.MemoryCopy(view->CurrentPresetPath, pDst, 528, 528);
+                }
+
+                if (count > 0)
+                {
+                    fixed (HCompTechEntryV1* tDst = _techScratch)
+                    {
+                        long bytes = (long)count * sizeof(HCompTechEntryV1);
+                        Buffer.MemoryCopy(view->Techniques, tDst, (long)MaxTechniques * sizeof(HCompTechEntryV1), bytes);
+                    }
+                }
+
+                Thread.MemoryBarrier();
+                uint seq2 = Volatile.Read(ref view->Sequence);
+                if (seq1 != seq2)
+                    continue;
+
+                _lastObservedStatSeq = seq1;
+                if (heartbeat == _lastObservedHeartbeat)
+                    return true;
+
+                _lastObservedHeartbeat = heartbeat;
+                EffectsEnabled         = fxEnabled != 0u;
+                LastHandledCmdSeq      = lastHandledSeq;
+                LastCmdResult          = lastCmdResult;
+
+                fixed (byte* pDst = _pathScratch)
+                {
+                    CurrentPresetPath = ReadUtf8NullTerminated(pDst, 528);
+                }
+
+                _techniques.Clear();
+                fixed (HCompTechEntryV1* tBase = _techScratch)
+                {
+                    for (int i = 0; i < count; i++)
+                    {
+                        HCompTechEntryV1* entry = tBase + i;
+                        string name = ReadUtf8NullTerminated(entry->Name, 64);
+                        string fx   = ReadUtf8NullTerminated(entry->EffectFile, 64);
+                        _techniques.Add(new LiveTechniqueItem(
+                            Index: i,
+                            Name: name,
+                            EffectFile: fx,
+                            Enabled: entry->Enabled != 0u,
+                            IsLumia: (entry->Flags & 1u) != 0u,
+                            Key: $"{name}@{fx}",
+                            SelectLabel: $"{name}##sel"));
+                    }
+                }
+                return true;
             }
-            return true;
+        }
+        finally
+        {
+            if (raw != null) _statView.SafeMemoryMappedViewHandle.ReleasePointer();
         }
 
         return false;
     }
 
-    public bool PollParamSnapshot()
+    public bool PollParamSnapshot(string? activeDragKey = null)
     {
         if (!IsReady || _paramDatView == null || _disposed)
             return false;
 
-        for (int attempt = 0; attempt < 3; attempt++)
+        byte* raw = null;
+        _paramDatView.SafeMemoryMappedViewHandle.AcquirePointer(ref raw);
+        try
         {
-            uint seq1 = _paramDatView.ReadUInt32(8);
-            if ((seq1 & 1u) != 0u || seq1 == 0u)
-                return false;
+            HCompParamSnapshotV2* view = (HCompParamSnapshotV2*)(raw + _paramDatView.PointerOffset);
 
-            if (seq1 == _lastObservedParamSeq)
-                return true;
-
-            Thread.MemoryBarrier();
-            _paramDatView.Read(0, out HCompParamSnapshotV1 snap);
-            Thread.MemoryBarrier();
-            uint seq2 = _paramDatView.ReadUInt32(8);
-
-            if (seq1 != seq2)
-                continue;
-
-            if (snap.Magic != PDatMagic || snap.Version != PDatVersion)
-                return false;
-
-            _lastObservedParamSeq  = seq1;
-            PerformanceModeEnabled = snap.PerformanceMode != 0u;
-            TotalUniformsFound     = (int)snap.TotalUniformsFound;
-            InspectedEffectFile    = ReadUtf8NullTerminated(snap.EffectFile, 64);
-
-            _parameters.Clear();
-            int count = Math.Clamp((int)snap.ParamCount, 0, MaxParams);
-            byte* basePtr = snap.Entries;
-            for (int i = 0; i < count; i++)
+            for (int attempt = 0; attempt < 3; attempt++)
             {
-                HCompParamEntryV1* e = (HCompParamEntryV1*)(basePtr + i * sizeof(HCompParamEntryV1));
-                string rawItems = ReadUtf8NullTerminated(e->Items, 192);
-                string[] items = string.IsNullOrEmpty(rawItems) ? [] : rawItems.Split('|');
+                uint seq1 = Volatile.Read(ref view->Sequence);
+                if ((seq1 & 1u) != 0u)
+                    continue;
+                if (seq1 == 0u)
+                    return false;
+                if (seq1 == _lastObservedParamSeq)
+                    return true;
 
-                float minVal = SanitizeFloat(e->MinVal, 0f);
-                float maxVal = SanitizeFloat(e->MaxVal, e->BaseType == 1u ? 1f : 100f);
-                float stepVal = SanitizeFloat(e->StepVal, e->BaseType == 1u ? 0.01f : 1f);
+                Thread.MemoryBarrier();
+                uint magic           = view->Magic;
+                uint version         = view->Version;
+                uint lastHandledSeq  = view->LastHandledCmdSeq;
+                uint rawParamCount   = view->ParamCount;
+                uint perfMode        = view->PerformanceMode;
+                uint totalFound      = view->TotalUniformsFound;
+                uint lastCmdResult   = view->LastCmdResult;
+                uint entriesVersion  = view->EntriesVersion;
 
-                _parameters.Add(new LiveParamItem
+                if (magic != PDatMagic || version != PDatVersion)
+                    return false;
+
+                bool entriesChanged = (entriesVersion != _lastObservedEntriesVersion);
+                int count = entriesChanged ? Math.Clamp((int)rawParamCount, 0, MaxParams) : 0;
+
+                if (entriesChanged)
                 {
-                    VarName  = ReadUtf8NullTerminated(e->VarName, 64),
-                    Label    = ReadUtf8NullTerminated(e->Label, 64),
-                    Category = ReadUtf8NullTerminated(e->Category, 48),
-                    Tooltip  = ReadUtf8NullTerminated(e->Tooltip, 128),
-                    Items    = items,
-                    BaseType = e->BaseType,
-                    Rows     = Math.Clamp((int)e->Rows, 1, 4),
-                    UiType   = e->UiType,
-                    HasMin   = (e->Flags & 1u) != 0u && float.IsFinite(e->MinVal),
-                    HasMax   = (e->Flags & 2u) != 0u && float.IsFinite(e->MaxVal),
-                    HasStep  = (e->Flags & 4u) != 0u && float.IsFinite(e->StepVal) && e->StepVal > 0f,
-                    MinVal   = minVal,
-                    MaxVal   = maxVal,
-                    StepVal  = stepVal,
-                    F0 = SanitizeFloat(e->FVal[0], 0f),
-                    F1 = SanitizeFloat(e->FVal[1], 0f),
-                    F2 = SanitizeFloat(e->FVal[2], 0f),
-                    F3 = SanitizeFloat(e->FVal[3], 0f),
-                    I0 = e->IVal[0], I1 = e->IVal[1], I2 = e->IVal[2], I3 = e->IVal[3],
-                });
+                    fixed (byte* fxDst = _fxScratch)
+                    {
+                        Buffer.MemoryCopy(view->EffectFile, fxDst, 64, 64);
+                    }
+                    if (count > 0)
+                    {
+                        fixed (HCompParamEntryV2* eDst = _paramScratch)
+                        {
+                            long bytes = (long)count * sizeof(HCompParamEntryV2);
+                            Buffer.MemoryCopy(view->Entries, eDst, (long)MaxParams * sizeof(HCompParamEntryV2), bytes);
+                        }
+                    }
+                }
+
+                Thread.MemoryBarrier();
+                uint seq2 = Volatile.Read(ref view->Sequence);
+                if (seq1 != seq2)
+                    continue;
+
+                _lastObservedParamSeq  = seq1;
+                LastParamHandledCmdSeq = lastHandledSeq;
+                LastParamCmdResult     = lastCmdResult;
+                PerformanceModeEnabled = perfMode != 0u;
+
+                if (!entriesChanged)
+                    return true;
+
+                _lastObservedEntriesVersion = entriesVersion;
+                TotalUniformsFound          = (int)totalFound;
+
+                string newEffectFile;
+                fixed (byte* fxDst = _fxScratch)
+                {
+                    newEffectFile = ReadUtf8NullTerminated(fxDst, 64);
+                }
+
+                // Preserve active slider value during drag if a settle/refresh snapshot arrives mid-drag
+                LiveParamItem? preservedDrag = null;
+                if (!string.IsNullOrEmpty(activeDragKey) &&
+                    string.Equals(InspectedEffectFile, newEffectFile, StringComparison.OrdinalIgnoreCase))
+                {
+                    for (int i = 0; i < _parameters.Count; i++)
+                    {
+                        if (string.Equals($"{InspectedEffectFile}:{_parameters[i].VarName}", activeDragKey, StringComparison.Ordinal))
+                        {
+                            preservedDrag = _parameters[i];
+                            break;
+                        }
+                    }
+                }
+
+                InspectedEffectFile = newEffectFile;
+                _parameters.Clear();
+
+                fixed (HCompParamEntryV2* eBase = _paramScratch)
+                {
+                    for (int i = 0; i < count; i++)
+                    {
+                        HCompParamEntryV2* e = eBase + i;
+                        string varName = ReadUtf8NullTerminated(e->VarName, 64);
+                        string rawItems = ReadUtf8NullTerminated(e->Items, 512);
+                        string[] items = string.IsNullOrEmpty(rawItems) ? [] : rawItems.Split('|');
+
+                        float minVal  = SanitizeFloat(e->MinVal, 0f);
+                        float maxVal  = SanitizeFloat(e->MaxVal, e->BaseType == 1u ? 1f : 100f);
+                        float stepVal = SanitizeFloat(e->StepVal, e->BaseType == 1u ? 0.01f : 1f);
+
+                        var item = new LiveParamItem
+                        {
+                            VarName  = varName,
+                            Label    = ReadUtf8NullTerminated(e->Label, 64),
+                            Category = ReadUtf8NullTerminated(e->Category, 48),
+                            Tooltip  = ReadUtf8NullTerminated(e->Tooltip, 128),
+                            Items    = items,
+                            BaseType = e->BaseType,
+                            Rows     = Math.Clamp((int)e->Rows, 1, 4),
+                            UiType   = e->UiType,
+                            HasMin   = (e->Flags & 1u) != 0u && float.IsFinite(e->MinVal),
+                            HasMax   = (e->Flags & 2u) != 0u && float.IsFinite(e->MaxVal),
+                            HasStep  = (e->Flags & 4u) != 0u && float.IsFinite(e->StepVal) && e->StepVal > 0f,
+                            MinVal   = minVal,
+                            MaxVal   = maxVal,
+                            StepVal  = stepVal,
+                            F0 = SanitizeFloat(e->FVal[0], 0f),
+                            F1 = SanitizeFloat(e->FVal[1], 0f),
+                            F2 = SanitizeFloat(e->FVal[2], 0f),
+                            F3 = SanitizeFloat(e->FVal[3], 0f),
+                            I0 = e->IVal[0], I1 = e->IVal[1], I2 = e->IVal[2], I3 = e->IVal[3],
+                        };
+
+                        if (preservedDrag != null && string.Equals(preservedDrag.VarName, varName, StringComparison.Ordinal))
+                        {
+                            item.F0 = preservedDrag.F0; item.F1 = preservedDrag.F1;
+                            item.F2 = preservedDrag.F2; item.F3 = preservedDrag.F3;
+                            item.I0 = preservedDrag.I0; item.I1 = preservedDrag.I1;
+                            item.I2 = preservedDrag.I2; item.I3 = preservedDrag.I3;
+                        }
+
+                        _parameters.Add(item);
+                    }
+                }
+                return true;
             }
-            return true;
+        }
+        finally
+        {
+            if (raw != null) _paramDatView.SafeMemoryMappedViewHandle.ReleasePointer();
         }
 
         return false;
@@ -461,10 +668,23 @@ public sealed unsafe class ReShadeComposerIpc : IDisposable
 
     private static void WriteUtf8(string? text, byte* dst, int maxLen)
     {
-        if (string.IsNullOrEmpty(text) || maxLen <= 1)
+        if (maxLen <= 0)
             return;
+        if (string.IsNullOrEmpty(text) || maxLen == 1)
+        {
+            dst[0] = 0;
+            return;
+        }
+
         byte[] utf8 = Encoding.UTF8.GetBytes(text);
         int copyLen = Math.Min(utf8.Length, maxLen - 1);
+        // Never slice through a multi-byte UTF-8 character sequence
+        if (copyLen < utf8.Length)
+        {
+            while (copyLen > 0 && (utf8[copyLen] & 0xC0) == 0x80)
+                copyLen--;
+        }
+
         for (int i = 0; i < copyLen; i++)
             dst[i] = utf8[i];
         dst[copyLen] = 0;

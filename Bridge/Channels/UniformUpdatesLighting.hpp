@@ -111,8 +111,9 @@ static void UpdateStudioChannel(effect_runtime *runtime, uint32_t frameTick)
         SafeInt(snap.maxAccumFrames, 1, 64),
         SafeInt(snap.shadowSteps, 4, 48),
         SafeInt(snap.debugView, 0, 16));
+    const float penumbraScale = SafeFloat(snap.penumbraScale, 0.0f, 4.0f, 1.0f);
     SetFloat4(runtime, g_u.shad0,
-        SafeFloat(snap.penumbraScale, 0.0f, 4.0f, 1.0f),
+        penumbraScale,
         SafeFloat(snap.shadowMaxDistance, 0.05f, 20.0f, 1.6f),
         SafeFloat(snap.shadowThickness, 0.005f, 2.0f, 0.16f),
         SafeFloat(snap.shadowBias, 0.0f, 0.5f, 0.022f));
@@ -121,6 +122,10 @@ static void UpdateStudioChannel(effect_runtime *runtime, uint32_t frameTick)
         SafeFloat(snap.shadowBlurRadius, 0.0f, 6.0f, 1.5f),
         SafeFloat(snap.skyCutoff, 0.5f, 1.0f, 0.985f),
         SafeFloat(snap.splitPosition, 0.0f, 1.0f, 0.5f));
+
+    int32_t featureMask = 0;
+    float   blurMask[8] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+    bool    blurSeen[8] = { false, false, false, false, false, false, false, false };
 
     for (int i = 0; i < clampedCount; ++i)
     {
@@ -157,6 +162,31 @@ static void UpdateStudioChannel(effect_runtime *runtime, uint32_t frameTick)
             SafeInt(L.castShadow, -1, 7)
         };
 
+        if (flags[0] != 0)
+        {
+            const int32_t type = flags[1];
+            const int32_t slot = flags[3];
+            if (posInt[3] > 0.001f && slot >= 0 && slot < 8)
+                featureMask |= 1;
+            if (type >= 4 && type != 8 && params[3] > 0.005f)
+                featureMask |= 2;
+            if (posInt[3] > 0.001f && (type == 0 || type == 1 || type == 2 || type == 8 || type == 10) && shadCfg[3] > 0.001f)
+                featureMask |= 4;
+            if (slot >= 0 && slot < 8 && !blurSeen[slot])
+            {
+                blurSeen[slot] = true;
+                const float sz = (tgtSize[3] > 0.05f) ? tgtSize[3] : 0.05f;
+                const float soft = (shadCfg[1] < 0.0f) ? 0.0f : ((shadCfg[1] > 2.0f) ? 2.0f : shadCfg[1]);
+                const bool isArea = (type >= 4 && type <= 7);
+                const float typeMult = (type == 0 || isArea) ? 1.0f : ((type == 1 || type == 8) ? 0.65f : 0.55f);
+                const float effSz = (isArea && sz < 0.45f) ? 0.45f : sz;
+                const float effPenumbra = effSz * soft * typeMult * penumbraScale;
+                const float t = (effPenumbra - 0.06f) / 0.49f;
+                const float tc = (t < 0.0f) ? 0.0f : ((t > 1.0f) ? 1.0f : t);
+                blurMask[slot] = tc * tc * (3.0f - 2.0f * tc);
+            }
+        }
+
         if (g_u.arrPosInt.handle  != 0) runtime->set_uniform_value_float(g_u.arrPosInt,  posInt,  4, static_cast<size_t>(i));
         if (g_u.arrTgtSize.handle != 0) runtime->set_uniform_value_float(g_u.arrTgtSize, tgtSize, 4, static_cast<size_t>(i));
         if (g_u.arrColKelv.handle != 0) runtime->set_uniform_value_float(g_u.arrColKelv, colKelv, 4, static_cast<size_t>(i));
@@ -164,6 +194,10 @@ static void UpdateStudioChannel(effect_runtime *runtime, uint32_t frameTick)
         if (g_u.arrShadCfg.handle != 0) runtime->set_uniform_value_float(g_u.arrShadCfg, shadCfg, 4, static_cast<size_t>(i));
         if (g_u.arrFlags.handle   != 0) runtime->set_uniform_value_int  (g_u.arrFlags,   flags,   4, static_cast<size_t>(i));
     }
+
+    SetInt1  (runtime, g_u.featureMask, featureMask);
+    SetFloat4(runtime, g_u.shadowBlurMaskA, blurMask[0], blurMask[1], blurMask[2], blurMask[3]);
+    SetFloat4(runtime, g_u.shadowBlurMaskB, blurMask[4], blurMask[5], blurMask[6], blurMask[7]);
 
     // Companion IES Photometric LUT upload (only uploads when sequence changes!)
     if (g_u.arrIesLut.handle != 0)

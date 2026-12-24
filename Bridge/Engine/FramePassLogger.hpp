@@ -175,8 +175,48 @@ static void ResetEngineV2State()
     std::memset(g_e2LastRtvRes, 0, sizeof(g_e2LastRtvRes));
 }
 
+// On-demand ReShade D3D11 draw/bind/pipeline hook registration state
+static std::mutex                g_e2HookMutex;
+static bool                      g_e2DrawHooksRegistered = false;
+static bool                      g_e2PipeHookRegistered  = false;
+
+static void OnEngineV2BindPipeline(command_list *, pipeline_stage stages, pipeline pipe);
+static bool OnEngineV2Draw(command_list *, uint32_t, uint32_t, uint32_t, uint32_t);
+static bool OnEngineV2DrawIndexed(command_list *, uint32_t, uint32_t, uint32_t, int32_t, uint32_t);
+static void OnEngineV2BindRenderTargets(command_list *cmd_list, uint32_t count, const resource_view *rtvs, resource_view dsv);
+
+static void SyncEngineV2OnDemandHooks(bool wantDrawHooks, bool wantPipeHook)
+{
+    std::lock_guard<std::mutex> lock(g_e2HookMutex);
+    if (wantDrawHooks != g_e2DrawHooksRegistered)
+    {
+        if (wantDrawHooks)
+        {
+            reshade::register_event<reshade::addon_event::bind_render_targets_and_depth_stencil>(OnEngineV2BindRenderTargets);
+            reshade::register_event<reshade::addon_event::draw>(OnEngineV2Draw);
+            reshade::register_event<reshade::addon_event::draw_indexed>(OnEngineV2DrawIndexed);
+        }
+        else
+        {
+            reshade::unregister_event<reshade::addon_event::draw_indexed>(OnEngineV2DrawIndexed);
+            reshade::unregister_event<reshade::addon_event::draw>(OnEngineV2Draw);
+            reshade::unregister_event<reshade::addon_event::bind_render_targets_and_depth_stencil>(OnEngineV2BindRenderTargets);
+        }
+        g_e2DrawHooksRegistered = wantDrawHooks;
+    }
+
+    if (wantPipeHook != g_e2PipeHookRegistered)
+    {
+        if (wantPipeHook)
+            reshade::register_event<reshade::addon_event::bind_pipeline>(OnEngineV2BindPipeline);
+        else
+            reshade::unregister_event<reshade::addon_event::bind_pipeline>(OnEngineV2BindPipeline);
+        g_e2PipeHookRegistered = wantPipeHook;
+    }
+}
+
 // ============================================================================
-//  D3D11 / RESHADE EVENT CALLBACKS (ZERO-OVERHEAD WHEN IDLE)
+//  D3D11 / RESHADE EVENT CALLBACKS (ON-DEMAND, ZERO-OVERHEAD WHEN IDLE)
 // ============================================================================
 static void OnEngineV2BindPipeline(command_list *, pipeline_stage stages, pipeline pipe)
 {
@@ -455,7 +495,7 @@ static void UpdateEngineV2OnPresent(effect_runtime *runtime, uint32_t presentTic
         else if ((cfg.featureFlags & HSE2_FEAT_HDR_INSPECT_HEAT) != 0u)
             hdrInspector = 1;
     }
-    const uint32_t preUiState      = FinalizePreUiOnPresent(runtime, wantPreUi, presentTick);
+    const uint32_t preUiState      = FinalizePreUiOnPresent(runtime, wantPreUi, presentTick, g_e2SwpWidth, g_e2SwpHeight);
     const uint32_t gBufferState    = FinalizeGBufferOnPresent(runtime, wantGBuffer, useSecMrt, g_e2SwpWidth, g_e2SwpHeight);
     const uint32_t preTonemapState = FinalizeHdrOnPresent(runtime, wantHdr, hdrPostVfx, hdrInspector, g_e2SwpWidth, g_e2SwpHeight);
 
@@ -548,4 +588,9 @@ static void UpdateEngineV2OnPresent(effect_runtime *runtime, uint32_t presentTic
             }
         }
     }
+
+    // 4. Register/unregister heavy D3D11 draw & bind hooks strictly on-demand
+    const bool capActive     = (g_e2CaptureState.load(std::memory_order_relaxed) == 1);
+    const bool needDrawHooks = wantPreUi || wantGBuffer || wantHdr || capActive;
+    SyncEngineV2OnDemandHooks(needDrawHooks, capActive);
 }

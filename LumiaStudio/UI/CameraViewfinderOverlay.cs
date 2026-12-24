@@ -402,7 +402,7 @@ public sealed class CameraViewfinderOverlay : IDisposable
 
         if (cfg.ViewfinderEnabled && cfg.ViewfinderGposeOnly && !inGpose)
         {
-            ImGui.TextColored(new Vector4(0.95f, 0.78f, 0.34f, 1f), "Waiting for GPose (/gpose) to display overlay.");
+            ImGui.TextColored(StudioTheme.StatusAmber, "Waiting for GPose (/gpose) to display overlay.");
         }
 
         ImGui.Spacing();
@@ -506,7 +506,7 @@ public sealed class CameraViewfinderOverlay : IDisposable
         ImGui.Separator();
         ImGui.Spacing();
 
-        ImGui.TextColored(new Vector4(0.38f, 0.88f, 1.00f, 1f), "Burn-In to Saved Screenshots (Lossless PNG)");
+        ImGui.TextColored(StudioTheme.AdaptText(new Vector4(0.38f, 0.88f, 1.00f, 1f)), "Burn-In to Saved Screenshots (Lossless PNG)");
 
         bool stamp = cfg.ViewfinderStampToScreenshot;
         if (ImGui.Checkbox("Stamp Overlay into Saved Screenshots##vf_stamp", ref stamp))
@@ -555,15 +555,15 @@ public sealed class CameraViewfinderOverlay : IDisposable
             }
 
             if (_stamper.IsWatching)
-                ImGui.TextColored(new Vector4(0.36f, 0.92f, 0.56f, 1f), $"● Watching: {_stamper.ActiveWatchDir}");
+                ImGui.TextColored(StudioTheme.StatusGreen, $"● Watching: {_stamper.ActiveWatchDir}");
             else if (cfg.ViewfinderEnabled)
-                ImGui.TextColored(new Vector4(0.95f, 0.72f, 0.30f, 1f), $"○ Standby ({_stamper.DetectedSource})");
+                ImGui.TextColored(StudioTheme.StatusAmber, $"○ Standby ({_stamper.DetectedSource})");
 
             if (!string.IsNullOrEmpty(_stamper.LastStatus))
             {
                 var stCol = _stamper.LastStatusIsError
-                    ? new Vector4(1.00f, 0.44f, 0.38f, 1f)
-                    : new Vector4(0.64f, 0.90f, 0.74f, 1f);
+                    ? StudioTheme.StatusRed
+                    : StudioTheme.StatusGreen;
                 ImGui.TextColored(stCol, $"{_stamper.LastStatus} (Total: {_stamper.ProcessedCount})");
             }
         }
@@ -845,11 +845,12 @@ public sealed class CameraViewfinderOverlay : IDisposable
         if (!string.IsNullOrEmpty(curAvatar))
         {
             ImGui.SameLine(0, 6);
-            ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.16f, 0.56f, 0.52f, 0.92f));
-            ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.22f, 0.68f, 0.63f, 1.00f));
+            ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.12f, 0.52f, 0.48f, 0.96f));
+            ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.16f, 0.62f, 0.58f, 1.00f));
+            ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1.00f, 1.00f, 1.00f, 1.00f));
             if (ImGui.SmallButton($"Crop##vf_{idSuffix}_crop"))
                 BeginOpenAvatarCropModal(cfg);
-            ImGui.PopStyleColor(2);
+            ImGui.PopStyleColor(3);
             if (ImGui.IsItemHovered())
                 ImGui.SetTooltip("Adjust circular crop position & zoom (non-destructive; synced with 4K/8K screenshots).");
 
@@ -1042,8 +1043,9 @@ public sealed class CameraViewfinderOverlay : IDisposable
             ImGui.CloseCurrentPopup();
 
         ImGui.SameLine(0, 6);
-        ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.16f, 0.56f, 0.52f, 0.95f));
-        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.22f, 0.68f, 0.63f, 1.00f));
+        ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.12f, 0.52f, 0.48f, 0.96f));
+        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.16f, 0.62f, 0.58f, 1.00f));
+        ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1.00f, 1.00f, 1.00f, 1.00f));
         if (ImGui.Button("Apply##vf_crop_apply", new Vector2(76f, 0f)))
         {
             cfg.ViewfinderLiveAvatarCropZoom = _cropDraftZoom;
@@ -1052,7 +1054,7 @@ public sealed class CameraViewfinderOverlay : IDisposable
             saveConfig();
             ImGui.CloseCurrentPopup();
         }
-        ImGui.PopStyleColor(2);
+        ImGui.PopStyleColor(3);
 
         ImGui.EndPopup();
     }

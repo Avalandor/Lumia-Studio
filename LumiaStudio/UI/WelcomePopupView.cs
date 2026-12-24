@@ -157,15 +157,16 @@ public sealed class WelcomePopupView
                 float btnW = MathF.Floor((availW - gap * 2f) / 3f);
                 Vector2 btnSize = new(btnW, 30f);
 
-                ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.20f, 0.42f, 0.62f, 0.90f));
-                ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.26f, 0.52f, 0.76f, 1.00f));
-                ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.16f, 0.36f, 0.55f, 1.00f));
+                ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.16f, 0.40f, 0.66f, 0.96f));
+                ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.22f, 0.50f, 0.78f, 1.00f));
+                ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.14f, 0.34f, 0.56f, 1.00f));
+                ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1.00f, 1.00f, 1.00f, 1.00f));
                 if (ImGui.Button("Guided Shader Setup", btnSize))
                 {
                     windowStillOpen = false;
                     onOpenGuidedSetup();
                 }
-                ImGui.PopStyleColor(3);
+                ImGui.PopStyleColor(4);
 
                 ImGui.SameLine(0, gap);
                 if (ImGui.Button("Open Studio Hub", btnSize))

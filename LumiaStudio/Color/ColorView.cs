@@ -229,7 +229,7 @@ public sealed partial class ColorView
 
         CaptureDevAnchorBounds(ImGui.GetWindowPos(), ImGui.GetWindowSize());
 
-        if (ImGui.BeginChild("##ColorTabScrollContent", Vector2.Zero, false))
+        if (StudioTheme.BeginScrollChild("##ColorTabScrollContent", Vector2.Zero))
         {
             if (_activeTab != prevTab)
             {
@@ -305,9 +305,9 @@ public sealed partial class ColorView
         ImGui.SetCursorPosY(ctrlY);
         ImGui.AlignTextToFramePadding();
         if (colorState == StudioIconButtons.ToggleVisualState.Active || dofState == StudioIconButtons.ToggleVisualState.Active)
-            ImGui.TextColored(new Vector4(0.25f, 0.95f, 0.55f, 1f), _clientState.IsGPosing ? "LIVE (GPose)" : "LIVE");
+            ImGui.TextColored(StudioTheme.StatusGreen, _clientState.IsGPosing ? "LIVE (GPose)" : "LIVE");
         else if (colorState == StudioIconButtons.ToggleVisualState.Standby || dofState == StudioIconButtons.ToggleVisualState.Standby)
-            ImGui.TextColored(new Vector4(1.00f, 0.78f, 0.25f, 1f), "STANDBY");
+            ImGui.TextColored(StudioTheme.StatusAmber, "STANDBY");
         else
             ImGui.TextDisabled("OFF");
 
@@ -365,19 +365,19 @@ public sealed partial class ColorView
         {
             ImGui.SameLine(0, 10);
             ImGui.SetCursorPosY(badgeTextY);
-            ImGui.TextColored(new Vector4(1.00f, 0.78f, 0.28f, 1f), "VIEWING B");
+            ImGui.TextColored(StudioTheme.StatusAmber, "VIEWING B");
         }
         else if (_state.SplitMode > 0)
         {
             ImGui.SameLine(0, 10);
             ImGui.SetCursorPosY(badgeTextY);
-            ImGui.TextColored(new Vector4(0.32f, 0.88f, 1.00f, 1f), $"SPLIT: {SplitModes[splitIdx].ToUpperInvariant()}");
+            ImGui.TextColored(StudioTheme.AdaptText(new Vector4(0.32f, 0.88f, 1.00f, 1f)), $"SPLIT: {SplitModes[splitIdx].ToUpperInvariant()}");
         }
         else if (_state.ShowClipping)
         {
             ImGui.SameLine(0, 10);
             ImGui.SetCursorPosY(badgeTextY);
-            ImGui.TextColored(new Vector4(1.00f, 0.44f, 0.36f, 1f), "CLIPPING");
+            ImGui.TextColored(StudioTheme.StatusRed, "CLIPPING");
         }
 
         ImGui.SameLine(0, 8);
@@ -446,14 +446,14 @@ public sealed partial class ColorView
         if (activeLook.ProfileStrength <= 0.001f || string.Equals(cam.Brand, "Neutral", StringComparison.OrdinalIgnoreCase))
             ImGui.TextDisabled($"[{cam.Brand}] {cam.Name}");
         else
-            ImGui.TextColored(new Vector4(1.00f, 0.86f, 0.36f, 1f), $"[{cam.Brand}] {cam.Name} ({activeLook.ProfileStrength * 100f:F0}%)");
+            ImGui.TextColored(StudioTheme.StatusAmber, $"[{cam.Brand}] {cam.Name} ({activeLook.ProfileStrength * 100f:F0}%)");
 
         ImGui.TextDisabled($"Lens: {aOpt.LensLabel} ({aOpt.SensorWidth:F1}mm)  |  DoF:");
         ImGui.SameLine();
         if (_state.DoFEnabled && (!_state.DoFGposeOnly || _clientState.IsGPosing))
-            ImGui.TextColored(new Vector4(0.25f, 0.95f, 0.55f, 1f), $"ON ({effectiveFocalMm:F0}mm f/{aOpt.FNumber:F1})");
+            ImGui.TextColored(StudioTheme.StatusGreen, $"ON ({effectiveFocalMm:F0}mm f/{aOpt.FNumber:F1})");
         else if (_state.DoFEnabled && _state.DoFGposeOnly)
-            ImGui.TextColored(new Vector4(1.00f, 0.78f, 0.25f, 1f), "STANDBY (GPose)");
+            ImGui.TextColored(StudioTheme.StatusAmber, "STANDBY (GPose)");
         else
             ImGui.TextDisabled("OFF");
 

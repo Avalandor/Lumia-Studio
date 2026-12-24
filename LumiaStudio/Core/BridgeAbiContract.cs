@@ -40,13 +40,15 @@ public static unsafe class BridgeAbiContract
     public const int HSRenderPassRecordV1Size     = 80;
     public const int HSEngineV2StatusHeaderV1Size = 64;
 
-    public const int HCompCmdV1Size               = 560;
+    public const int HCompCmdSlotV2Size           = 608;
+    public const int HCompCmdQueueV2Size          = 19488;
     public const int HCompTechEntryV1Size         = 136;
     public const int HCompStatusV1Size            = 139824;
 
-    public const int HCompParamCmdV1Size          = 192;
-    public const int HCompParamEntryV1Size        = 560;
-    public const int HCompParamSnapshotV1Size     = 35936;
+    public const int HCompParamCmdSlotV2Size      = 184;
+    public const int HCompParamCmdQueueV2Size     = 5920;
+    public const int HCompParamEntryV2Size        = 880;
+    public const int HCompParamSnapshotV2Size     = 225384;
 
     public static void EnsureSize<T>(int expectedBytes) where T : unmanaged
     {
@@ -86,7 +88,7 @@ public static unsafe class BridgeAbiContract
 
     /// <summary>
     /// Verifies exact struct sizes and shared seqlock/status header field offsets across
-    /// all 26 Bridge ABI structs (Channels 1–10B, IES LUT, and Engine v2).
+    /// all 28 Bridge ABI structs (Channels 1–10B, IES LUT, and Engine v2).
     /// </summary>
     public static int VerifyAll()
     {
@@ -141,30 +143,33 @@ public static unsafe class BridgeAbiContract
         EnsureOffset<HSEngineV2StatusHeaderV1>("Sequence", 8);
         EnsureOffset<HSEngineV2StatusHeaderV1>("BridgeHeartbeat", 12);
 
-        // Channel 10 — ReShade Preset Composer (On-Demand Control Channel)
-        EnsureSize<HCompCmdV1>(HCompCmdV1Size);
-        EnsureOffset<HCompCmdV1>("Magic", 0);
-        EnsureOffset<HCompCmdV1>("Version", 4);
-        EnsureOffset<HCompCmdV1>("Sequence", 8);
-        EnsureOffset<HCompCmdV1>("CmdSeq", 12);
+        // Channel 10 — ReShade Preset Composer (On-Demand Control Channel, ABI v2)
+        EnsureSize<HCompCmdSlotV2>(HCompCmdSlotV2Size);
+        EnsureSize<HCompCmdQueueV2>(HCompCmdQueueV2Size);
+        EnsureOffset<HCompCmdQueueV2>("Magic", 0);
+        EnsureOffset<HCompCmdQueueV2>("Version", 4);
+        EnsureOffset<HCompCmdQueueV2>("Capacity", 8);
+        EnsureOffset<HCompCmdQueueV2>("WriteIdx", 12);
         EnsureSize<HCompTechEntryV1>(HCompTechEntryV1Size);
         EnsureSize<HCompStatusV1>(HCompStatusV1Size);
         EnsureOffset<HCompStatusV1>("Magic", 0);
         EnsureOffset<HCompStatusV1>("Version", 4);
         EnsureOffset<HCompStatusV1>("Sequence", 8);
 
-        // Channel 10B — External Shader Parameter Inspector
-        EnsureSize<HCompParamCmdV1>(HCompParamCmdV1Size);
-        EnsureOffset<HCompParamCmdV1>("Magic", 0);
-        EnsureOffset<HCompParamCmdV1>("Version", 4);
-        EnsureOffset<HCompParamCmdV1>("Sequence", 8);
-        EnsureOffset<HCompParamCmdV1>("CmdSeq", 12);
-        EnsureSize<HCompParamEntryV1>(HCompParamEntryV1Size);
-        EnsureSize<HCompParamSnapshotV1>(HCompParamSnapshotV1Size);
-        EnsureOffset<HCompParamSnapshotV1>("Magic", 0);
-        EnsureOffset<HCompParamSnapshotV1>("Version", 4);
-        EnsureOffset<HCompParamSnapshotV1>("Sequence", 8);
+        // Channel 10B — External Shader Parameter Inspector (ABI v2)
+        EnsureSize<HCompParamCmdSlotV2>(HCompParamCmdSlotV2Size);
+        EnsureSize<HCompParamCmdQueueV2>(HCompParamCmdQueueV2Size);
+        EnsureOffset<HCompParamCmdQueueV2>("Magic", 0);
+        EnsureOffset<HCompParamCmdQueueV2>("Version", 4);
+        EnsureOffset<HCompParamCmdQueueV2>("Capacity", 8);
+        EnsureOffset<HCompParamCmdQueueV2>("WriteIdx", 12);
+        EnsureSize<HCompParamEntryV2>(HCompParamEntryV2Size);
+        EnsureSize<HCompParamSnapshotV2>(HCompParamSnapshotV2Size);
+        EnsureOffset<HCompParamSnapshotV2>("Magic", 0);
+        EnsureOffset<HCompParamSnapshotV2>("Version", 4);
+        EnsureOffset<HCompParamSnapshotV2>("Sequence", 8);
+        EnsureOffset<HCompParamSnapshotV2>("EntriesVersion", 32);
 
-        return 26;
+        return 28;
     }
 }

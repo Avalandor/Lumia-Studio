@@ -208,11 +208,22 @@ static inline void OnStageTextureDestroyRuntimeOrSwapchain(effect_runtime *runti
     }
 }
 
+static inline void UnbindStageTextureOnRenderThread(effect_runtime *runtime)
+{
+    std::lock_guard<std::mutex> lock(g_sdTexMutex);
+    if (runtime != nullptr && g_sdTexBound)
+        runtime->update_texture_bindings("HS_STAGE_TEX", { 0 }, { 0 });
+    g_sdTexBound   = false;
+    g_sdTexRuntime = nullptr;
+}
+
 static inline void ShutdownStageTextureLoader()
 {
     std::lock_guard<std::mutex> lock(g_sdTexMutex);
-    DestroyStageTextureLocked();
+    // Never destroy SRV while ReShade still holds a live HS_STAGE_TEX binding.
     g_sdTexRuntime = nullptr;
+    if (!g_sdTexBound)
+        DestroyStageTextureLocked();
     g_sdTexDevice  = nullptr;
     g_sdLoadedSeq  = 0;
 }

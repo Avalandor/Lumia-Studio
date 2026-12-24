@@ -163,11 +163,30 @@ foreach ($sf in $shaderFiles) {
     # 2. FXC X3511 guard: dynamic break inside [unroll]
     Test-UnrollBreakSafety $clean $sf.Name
 
-    # 3. Portability guard: ban sincos()
+    # 3. Portability guard: ban sincos(), R11G11B10F, and BUFFER_ASPECT_RATIO
     $sincosMatches = [regex]::Matches($clean, '\bsincos\s*\(')
     foreach ($sm in $sincosMatches) {
         $ln = ($clean.Substring(0, $sm.Index) -split "`n").Count
         Add-Failure "$($sf.Name):L${ln} uses 'sincos(...)' (use sin()/cos() for ReShade/GShade portability)."
+    }
+
+    $r11Matches = [regex]::Matches($clean, '\bR11G11B10F\b')
+    foreach ($rm in $r11Matches) {
+        $ln = ($clean.Substring(0, $rm.Index) -split "`n").Count
+        Add-Failure "$($sf.Name):L${ln} uses 'R11G11B10F' (use RGBA16F for ReShade 5.x/6.x & GShade compatibility)."
+    }
+
+    $arMatches = [regex]::Matches($clean, '\bBUFFER_ASPECT_RATIO\b')
+    foreach ($am in $arMatches) {
+        $ln = ($clean.Substring(0, $am.Index) -split "`n").Count
+        Add-Failure "$($sf.Name):L${ln} uses 'BUFFER_ASPECT_RATIO' (use (float(BUFFER_WIDTH) * BUFFER_RCP_HEIGHT) for older ReShade.fxh compatibility)."
+    }
+
+    # ReShade FX treats `discard;` as a block terminator, so a `return` in the same block triggers `error: unreachable code`
+    $discardRetMatches = [regex]::Matches($clean, '[\{\;]\s*discard\s*;\s*return\b')
+    foreach ($dm in $discardRetMatches) {
+        $ln = ($clean.Substring(0, $dm.Index) -split "`n").Count
+        Add-Failure "$($sf.Name):L${ln} has 'return' after 'discard;' in the same block (triggers ReShade FX 'unreachable code' error)."
     }
 
     # 4. Technique presence

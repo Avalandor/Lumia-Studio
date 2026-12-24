@@ -16,10 +16,10 @@
 //  them to ReShade semantics HS_GBUF_RT0 / HS_GBUF_RT1 / HS_GBUF_RT2.
 //
 //  Safety Guarantees:
-//    - 1 relaxed atomic load (~0 ns) & 0 bytes VRAM when disabled.
+//    - On-demand draw hooks + lock-free idle fast-path & 0 bytes VRAM when disabled.
 //    - Lazy texture allocation + automatic recreation on resize / DLSS scale change.
 //    - Full resource cleanup on destroy_swapchain, destroy_effect_runtime & Shutdown.
-//    - Graceful auto-fallback (HSB_HasGBuffer = 0) if MRT pass isn't present.
+//    - Render-thread-only SRV detachment (never calls effect_runtime* from shutdown thread).
 // ============================================================================
 
 static constexpr uint32_t HSE2_GBUF_SLOTS = 3u; // RT0, RT1, RT2
@@ -34,27 +34,27 @@ struct GBufferCopySlot
     format        fmt    = format::unknown;
 };
 
-static std::atomic<bool> g_gbEnabled{ false };
-static std::atomic<bool> g_gbUseSecondaryMrt{ false };
-static std::mutex        g_gbResMutex;
-static effect_runtime   *g_gbRuntime = nullptr;
-static device           *g_gbDevice  = nullptr;
-static GBufferCopySlot   g_gbSlots[HSE2_GBUF_SLOTS] = {};
-static bool              g_gbBindingsDirty  = false;
-static bool              g_gbBindingsLive   = false;
-static bool              g_gbStartupCleared = false;
-
-// Per-frame render-thread state (reset at end of OnPresent)
-static bool              g_gbInMrtPass           = false;
-static uint32_t          g_gbCurrentMrtDraws     = 0;
-static resource          g_gbCurrentMrtRes[HSE2_GBUF_SLOTS] = {};
-static uint32_t          g_gbCompletedMrtCount   = 0;
-static bool              g_gbCapturedThisFrame   = false;
-static bool              g_gbCapturedLastFrame   = false;
-static uint32_t          g_gbConsecutiveMisses   = 0;
-static uint32_t          g_gbReportedState       = HSE2_STATE_STANDBY_V1;
+static std::atomic<bool>     g_gbEnabled{ false };
+static std::atomic<bool>     g_gbUseSecondaryMrt{ false };
+static std::atomic<bool>     g_gbBindingsLive{ false };
+static std::atomic<bool>     g_gbHasResources{ false };
+static std::atomic<bool>     g_gbStartupCleared{ false };
 static std::atomic<uint32_t> g_gbSwpWidth{ 0 };
 static std::atomic<uint32_t> g_gbSwpHeight{ 0 };
+static std::mutex            g_gbResMutex;
+static effect_runtime       *g_gbRuntime       = nullptr;
+static device               *g_gbDevice        = nullptr;
+static GBufferCopySlot       g_gbSlots[HSE2_GBUF_SLOTS] = {};
+static bool                  g_gbBindingsDirty = false;
+
+// Per-frame render-thread state (reset at end of OnPresent & on destroy/resize)
+static bool                  g_gbInMrtPass           = false;
+static uint32_t              g_gbCurrentMrtDraws     = 0;
+static resource              g_gbCurrentMrtRes[HSE2_GBUF_SLOTS] = {};
+static uint32_t              g_gbCompletedMrtCount   = 0;
+static bool                  g_gbCapturedThisFrame   = false;
+static uint32_t              g_gbConsecutiveMisses   = 0;
+static uint32_t              g_gbReportedState       = HSE2_STATE_STANDBY_V1;
 
 static inline bool IsGBufferMainSceneResolution(uint32_t w, uint32_t h, uint32_t swpW, uint32_t swpH)
 {
@@ -63,8 +63,6 @@ static inline bool IsGBufferMainSceneResolution(uint32_t w, uint32_t h, uint32_t
 
     if (swpW >= 640u && swpH >= 360u)
     {
-        // Reject mini 3D preview viewports (e.g. Ktisis Pose View, Try-On, Portrait) while
-        // keeping 100% compatibility with DLSS / FSR / Dynamic Resolution (>= 50% scale).
         if (w < (swpW / 2u) || h < (swpH / 2u))
             return false;
 
@@ -76,6 +74,16 @@ static inline bool IsGBufferMainSceneResolution(uint32_t w, uint32_t h, uint32_t
     return true;
 }
 
+static bool HasAnyGBufferResourceLocked()
+{
+    for (uint32_t i = 0; i < HSE2_GBUF_SLOTS; ++i)
+    {
+        if (g_gbSlots[i].tex.handle != 0 || g_gbSlots[i].srv.handle != 0)
+            return true;
+    }
+    return false;
+}
+
 static void UnbindGBufferFromRuntimeLocked(effect_runtime *rt)
 {
     if (rt != nullptr)
@@ -84,7 +92,7 @@ static void UnbindGBufferFromRuntimeLocked(effect_runtime *rt)
         rt->update_texture_bindings("HS_GBUF_RT1", { 0 }, { 0 });
         rt->update_texture_bindings("HS_GBUF_RT2", { 0 }, { 0 });
     }
-    g_gbBindingsLive = false;
+    g_gbBindingsLive.store(false, std::memory_order_release);
 }
 
 static void DestroyGBufferResourcesLocked()
@@ -100,7 +108,8 @@ static void DestroyGBufferResourcesLocked()
         }
     }
     std::memset(g_gbSlots, 0, sizeof(g_gbSlots));
-    g_gbBindingsLive = false;
+    g_gbBindingsLive.store(false, std::memory_order_release);
+    g_gbHasResources.store(false, std::memory_order_release);
 }
 
 static void ResetGBufferPerFrameState()
@@ -113,19 +122,26 @@ static void ResetGBufferPerFrameState()
         g_gbCurrentMrtRes[i] = { 0 };
 }
 
+static void UnbindGBufferOnRenderThread(effect_runtime *runtime)
+{
+    std::lock_guard<std::mutex> lock(g_gbResMutex);
+    if (runtime != nullptr && g_gbBindingsLive.load(std::memory_order_acquire))
+        UnbindGBufferFromRuntimeLocked(runtime);
+    g_gbRuntime = nullptr;
+}
+
 static void ShutdownGBufferCapture()
 {
     g_gbEnabled.store(false, std::memory_order_release);
     std::lock_guard<std::mutex> lock(g_gbResMutex);
-    // CRITICAL: Always detach SRV bindings from ReShade BEFORE destroying the D3D11 views/textures!
-    if (g_gbRuntime != nullptr)
-        UnbindGBufferFromRuntimeLocked(g_gbRuntime);
-    DestroyGBufferResourcesLocked();
-    g_gbRuntime           = nullptr;
+    // Never touch effect_runtime* from a non-render shutdown thread, and NEVER destroy SRVs
+    // while ReShade still holds live bindings (prevents dangling-SRV Access Violation on Present).
+    g_gbRuntime = nullptr;
+    if (!g_gbBindingsLive.load(std::memory_order_acquire))
+        DestroyGBufferResourcesLocked();
     g_gbDevice            = nullptr;
     g_gbBindingsDirty     = false;
-    g_gbStartupCleared    = false;
-    g_gbCapturedLastFrame = false;
+    g_gbStartupCleared.store(false, std::memory_order_release);
     g_gbConsecutiveMisses = 0;
     g_gbReportedState     = HSE2_STATE_STANDBY_V1;
     ResetGBufferPerFrameState();
@@ -135,13 +151,15 @@ static void OnGBufferDestroyRuntimeOrSwapchain(effect_runtime *rt, device *dev)
 {
     std::lock_guard<std::mutex> lock(g_gbResMutex);
     const bool matchRt  = (rt != nullptr && rt == g_gbRuntime);
-    const bool matchDev = (dev == nullptr || g_gbDevice == nullptr || dev == g_gbDevice);
+    const bool matchDev = (dev == nullptr && rt == nullptr) ||
+                          (dev != nullptr && g_gbDevice != nullptr && dev == g_gbDevice);
     if (matchRt || matchDev)
     {
         if (g_gbRuntime != nullptr && !matchRt)
             UnbindGBufferFromRuntimeLocked(g_gbRuntime);
         DestroyGBufferResourcesLocked();
-        if (matchRt || rt == nullptr)
+        ResetGBufferPerFrameState();
+        if (matchRt || (rt == nullptr && matchDev))
             g_gbRuntime = nullptr;
         if (dev == nullptr || dev == g_gbDevice)
             g_gbDevice = nullptr;
@@ -162,10 +180,13 @@ static bool EnsureGBufferCopySlotLocked(device *dev, uint32_t idx, resource srcR
 
     const resource_desc srcDesc = dev->get_resource_desc(srcRes);
     if ((srcDesc.type != resource_type::texture_2d && srcDesc.type != resource_type::surface) ||
-        srcDesc.texture.width < 16u || srcDesc.texture.height < 16u || srcDesc.texture.samples > 1u)
+        srcDesc.texture.width < 16u || srcDesc.texture.height < 16u ||
+        srcDesc.texture.samples > 1u || srcDesc.texture.depth_or_layers != 1u)
     {
         return false;
     }
+
+    const uint16_t reqLevels = (srcDesc.texture.levels > 0u) ? srcDesc.texture.levels : 1u;
 
     GBufferCopySlot &slot = g_gbSlots[idx];
     const bool matches =
@@ -173,20 +194,20 @@ static bool EnsureGBufferCopySlotLocked(device *dev, uint32_t idx, resource srcR
         (slot.srv.handle != 0) &&
         (slot.width  == srcDesc.texture.width) &&
         (slot.height == srcDesc.texture.height) &&
-        (slot.levels == srcDesc.texture.levels) &&
+        (slot.levels == reqLevels) &&
         (slot.fmt    == srcDesc.texture.format);
 
     if (matches)
         return true;
 
-    // Recreate copy destination matching exact source dimensions/format/mips for valid D3D11 CopyResource.
     // CRITICAL 4K/8K Hotsampling Safety: Always unbind old SRVs from ReShade BEFORE destroying them
     // so an OOM failure at 8K can never leave ReShade holding a dangling SRV handle!
-    if (g_gbBindingsLive && g_gbRuntime != nullptr)
+    if (g_gbBindingsLive.load(std::memory_order_acquire) && g_gbRuntime != nullptr)
         UnbindGBufferFromRuntimeLocked(g_gbRuntime);
     if (slot.srv.handle != 0) { dev->destroy_resource_view(slot.srv); slot.srv = { 0 }; }
     if (slot.tex.handle != 0) { dev->destroy_resource(slot.tex);      slot.tex = { 0 }; }
     slot.width = 0; slot.height = 0; slot.levels = 0; slot.fmt = format::unknown;
+    g_gbHasResources.store(HasAnyGBufferResourceLocked(), std::memory_order_release);
     g_gbBindingsDirty = true;
 
     resource_desc dstDesc = {};
@@ -194,7 +215,7 @@ static bool EnsureGBufferCopySlotLocked(device *dev, uint32_t idx, resource srcR
     dstDesc.texture.width           = srcDesc.texture.width;
     dstDesc.texture.height          = srcDesc.texture.height;
     dstDesc.texture.depth_or_layers = 1;
-    dstDesc.texture.levels          = srcDesc.texture.levels > 0 ? srcDesc.texture.levels : 1;
+    dstDesc.texture.levels          = reqLevels;
     dstDesc.texture.format          = srcDesc.texture.format;
     dstDesc.texture.samples         = 1;
     dstDesc.heap                    = memory_heap::gpu_only;
@@ -218,8 +239,9 @@ static bool EnsureGBufferCopySlotLocked(device *dev, uint32_t idx, resource srcR
     slot.srv    = newSrv;
     slot.width  = srcDesc.texture.width;
     slot.height = srcDesc.texture.height;
-    slot.levels = dstDesc.texture.levels;
+    slot.levels = reqLevels;
     slot.fmt    = srcDesc.texture.format;
+    g_gbHasResources.store(true, std::memory_order_release);
     g_gbBindingsDirty = true;
     return true;
 }
@@ -249,7 +271,6 @@ static void ProcessGBufferBindRenderTargets(
     //    check whether it had enough real geometry draws (>= 5) to copy RT0..RT2!
     if (g_gbInMrtPass)
     {
-        // Check if this bind is still the exact same MRT RT0 (redundant re-bind inside same pass)
         resource newR0 = { 0 };
         if (count >= 3u && rtvs != nullptr && rtvs[0].handle != 0 && dsv.handle != 0)
             newR0 = dev->get_resource_from_view(rtvs[0]);
@@ -257,7 +278,6 @@ static void ProcessGBufferBindRenderTargets(
         if (newR0.handle != 0 && newR0.handle == g_gbCurrentMrtRes[0].handle)
             return; // Still inside the same G-Buffer pass
 
-        // Leaving the MRT pass
         g_gbInMrtPass = false;
 
         if (g_gbCurrentMrtDraws >= 5u)
@@ -293,9 +313,7 @@ static void ProcessGBufferBindRenderTargets(
             return;
     }
 
-    // 2. Check if the newly bound pass is a candidate FFXIV main-scene G-Buffer MRT pass:
-    //    rtvCount >= 3 + active 2D DSV + valid RT0..RT2 matching main scene scale & aspect ratio
-    //    (rejects mini 3D preview viewports such as Ktisis Pose View, Try-On, and Portraits).
+    // 2. Check if the newly bound pass is a candidate FFXIV main-scene G-Buffer MRT pass
     if (count >= 3u && rtvs != nullptr && dsv.handle != 0)
     {
         const resource dsvRes = dev->get_resource_from_view(dsv);
@@ -336,9 +354,10 @@ static void ProcessGBufferBindRenderTargets(
 
 static bool IsGBufferAvailableForShaders()
 {
+    // Strict current-frame check prevents 1-frame stale G-Buffer ghosting on loading screens / cuts
     return g_gbEnabled.load(std::memory_order_relaxed) &&
-           (g_gbCapturedThisFrame || g_gbCapturedLastFrame) &&
-           g_gbBindingsLive;
+           g_gbCapturedThisFrame &&
+           g_gbBindingsLive.load(std::memory_order_acquire);
 }
 
 static void SyncGBufferBindingsOnBeginEffects(effect_runtime *runtime)
@@ -347,17 +366,26 @@ static void SyncGBufferBindingsOnBeginEffects(effect_runtime *runtime)
         return;
 
     const bool enabled = g_gbEnabled.load(std::memory_order_relaxed);
+    // Lock-free idle fast-path when disabled and already clean
+    if (!enabled &&
+        !g_gbBindingsLive.load(std::memory_order_acquire) &&
+        !g_gbHasResources.load(std::memory_order_acquire) &&
+        g_gbStartupCleared.load(std::memory_order_acquire))
+    {
+        return;
+    }
+
     std::lock_guard<std::mutex> lock(g_gbResMutex);
     g_gbRuntime = runtime;
 
     if (!enabled)
     {
-        if (g_gbBindingsLive || !g_gbStartupCleared)
+        if (g_gbBindingsLive.load(std::memory_order_acquire) || !g_gbStartupCleared.load(std::memory_order_acquire))
         {
             UnbindGBufferFromRuntimeLocked(runtime);
-            g_gbStartupCleared = true;
+            g_gbStartupCleared.store(true, std::memory_order_release);
         }
-        if (g_gbSlots[0].tex.handle != 0)
+        if (HasAnyGBufferResourceLocked())
             DestroyGBufferResourcesLocked();
         g_gbBindingsDirty = false;
         return;
@@ -369,23 +397,22 @@ static void SyncGBufferBindingsOnBeginEffects(effect_runtime *runtime)
 
     if (!ready)
     {
-        // Proactively clear any stale SRV left over from a previous bridge instance during hot-reload
-        if (g_gbBindingsLive || !g_gbStartupCleared)
+        if (g_gbBindingsLive.load(std::memory_order_acquire) || !g_gbStartupCleared.load(std::memory_order_acquire))
         {
             UnbindGBufferFromRuntimeLocked(runtime);
-            g_gbStartupCleared = true;
+            g_gbStartupCleared.store(true, std::memory_order_release);
         }
         return;
     }
 
-    if (g_gbBindingsDirty || !g_gbBindingsLive)
+    if (g_gbBindingsDirty || !g_gbBindingsLive.load(std::memory_order_acquire))
     {
         runtime->update_texture_bindings("HS_GBUF_RT0", g_gbSlots[0].srv, g_gbSlots[0].srv);
         runtime->update_texture_bindings("HS_GBUF_RT1", g_gbSlots[1].srv, g_gbSlots[1].srv);
         runtime->update_texture_bindings("HS_GBUF_RT2", g_gbSlots[2].srv, g_gbSlots[2].srv);
-        g_gbBindingsLive   = true;
-        g_gbBindingsDirty  = false;
-        g_gbStartupCleared = true;
+        g_gbBindingsLive.store(true, std::memory_order_release);
+        g_gbBindingsDirty = false;
+        g_gbStartupCleared.store(true, std::memory_order_release);
     }
 }
 
@@ -406,38 +433,46 @@ static uint32_t FinalizeGBufferOnPresent(
     g_gbSwpWidth.store(swpWidth, std::memory_order_relaxed);
     g_gbSwpHeight.store(swpHeight, std::memory_order_relaxed);
 
+    if (!wantGBuffer)
+    {
+        // Lock-free idle fast-path when already disabled and clean
+        if (!g_gbEnabled.load(std::memory_order_relaxed) &&
+            !g_gbBindingsLive.load(std::memory_order_acquire) &&
+            !g_gbHasResources.load(std::memory_order_acquire))
+        {
+            g_gbReportedState = HSE2_STATE_STANDBY_V1;
+            return g_gbReportedState;
+        }
+
+        g_gbEnabled.store(false, std::memory_order_release);
+        g_gbConsecutiveMisses = 0;
+        g_gbReportedState     = HSE2_STATE_STANDBY_V1;
+        ResetGBufferPerFrameState();
+
+        std::lock_guard<std::mutex> lock(g_gbResMutex);
+        if (runtime != nullptr)
+            g_gbRuntime = runtime;
+        if (g_gbBindingsLive.load(std::memory_order_acquire) && runtime != nullptr)
+            UnbindGBufferFromRuntimeLocked(runtime);
+        if (HasAnyGBufferResourceLocked())
+            DestroyGBufferResourcesLocked();
+
+        return g_gbReportedState;
+    }
+
     if (runtime != nullptr)
     {
         std::lock_guard<std::mutex> lock(g_gbResMutex);
         g_gbRuntime = runtime;
     }
 
-    if (!wantGBuffer)
-    {
-        g_gbEnabled.store(false, std::memory_order_release);
-        g_gbCapturedLastFrame = false;
-        g_gbConsecutiveMisses = 0;
-        g_gbReportedState     = HSE2_STATE_STANDBY_V1;
-        ResetGBufferPerFrameState();
-
-        std::lock_guard<std::mutex> lock(g_gbResMutex);
-        if (g_gbBindingsLive && runtime != nullptr)
-            UnbindGBufferFromRuntimeLocked(runtime);
-        if (g_gbSlots[0].tex.handle != 0)
-            DestroyGBufferResourcesLocked();
-
-        return g_gbReportedState;
-    }
-
     if (g_gbCapturedThisFrame)
     {
-        g_gbCapturedLastFrame = true;
         g_gbConsecutiveMisses = 0;
         g_gbReportedState     = HSE2_STATE_ACTIVE;
     }
     else
     {
-        g_gbCapturedLastFrame = false;
         if (g_gbConsecutiveMisses < 120u)
             ++g_gbConsecutiveMisses;
         g_gbReportedState = (g_gbConsecutiveMisses >= 60u) ? HSE2_STATE_FALLBACK_V1 : HSE2_STATE_WAITING;

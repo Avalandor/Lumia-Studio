@@ -4,15 +4,18 @@ using Dalamud.Bindings.ImGui;
 namespace LumiaStudio.UI;
 
 /// <summary>
-/// Dedicated Dual-Pane ReShade 6 Preset Composer workspace (Option 1 — Studio Command Strip).
-/// Matches Lumia Studio's Obsidian Glass design language: glass command strip with custom vector icons,
-/// capsule LUMIA/EXT badges, drag-and-drop insertion line, segmented underline tabs, and glass sliders.
+/// Dedicated Dual-Pane ReShade 6 Preset Composer workspace (Studio Command Strip + Option A Obsidian Glass Pill).
+/// Features async zero-stutter preset scanning, filter-aware reordering, Opsi A collapsible parameter categories,
+/// Opsi A unsaved-edits confirmation modal, full int2..4 / uint / Input controls, and unified Undo/Redo.
 /// </summary>
-public sealed class PresetComposerView
+public sealed class PresetComposerView : IDisposable
 {
     private const string DragDropPayloadType = "LUMIA_COMP_TECH";
+    private const string UnsavedModalId      = "Unsaved Composer Changes##pc_unsaved_modal";
 
     private readonly PresetComposeOptions _mixOpts = new();
+    private bool? _lastSyncedCompanionMode = null;
+
     private string _techFilter = string.Empty;
     private string _presetFilter = string.Empty;
     private string _paramFilter = string.Empty;
@@ -23,6 +26,23 @@ public sealed class PresetComposerView
     private bool _hasUnsavedParamEdits = false;
     private string _statusToast = string.Empty;
     private long _statusToastUntilMs = 0;
+
+    // Auto re-inspect when a selected OFF technique is toggled ON (SkipLoadingDisabledEffects=1)
+    private string _pendingReinspectFx = string.Empty;
+    private uint _pendingReinspectSnapVer = 0u;
+
+    // Option A: Unsaved preset-switch confirmation modal state
+    private bool _openUnsavedModal = false;
+    private string _pendingSwitchPath = string.Empty;
+    private string _pendingSwitchName = string.Empty;
+
+    // Option A: Collapsible category state (keyed by "{effectFile}::{category}")
+    private readonly HashSet<string> _collapsedCategories = new(StringComparer.OrdinalIgnoreCase);
+
+    // Cached fallback preset path detection (5-second cooldown when bridge is offline)
+    private long _lastFallbackDetectMs = 0;
+    private string _lastFallbackBasePath = string.Empty;
+    private string _cachedFallbackPresetPath = string.Empty;
 
     private readonly record struct PresetFileEntry(string FullPath, string FileName, string RelativeDir);
 
@@ -35,13 +55,28 @@ public sealed class PresetComposerView
         public int TotalFileCount { get; set; }
     }
 
-    private readonly List<PresetTreeNode> _presetRoots = [];
-    private readonly List<PresetFileEntry> _presetEntries = [];
+    private sealed class PresetScanSnapshot
+    {
+        public static readonly PresetScanSnapshot Empty = new([], []);
+        public List<PresetTreeNode> Roots { get; }
+        public List<PresetFileEntry> Entries { get; }
+        public PresetScanSnapshot(List<PresetTreeNode> roots, List<PresetFileEntry> entries)
+        {
+            Roots = roots;
+            Entries = entries;
+        }
+    }
+
+    private volatile PresetScanSnapshot _scanSnapshot = PresetScanSnapshot.Empty;
+    private CancellationTokenSource? _presetScanCts;
+    private int _presetScanInFlight = 0;
+    private int _presetScanGeneration = 0;
     private int _presetTreeExpandCmd = 0; // 1 = expand all, -1 = collapse all
     private bool _presetPopupJustOpened = false;
     private string _lastScannedDir = string.Empty;
     private long _lastPresetScanMs = 0;
     private bool _requestedInitialRefresh = false;
+    private bool _disposed = false;
 
     // Cached filtered technique indices for zero-allocation viewport-virtualized scrolling
     private readonly List<int> _filteredTechIndices = [];
@@ -50,11 +85,17 @@ public sealed class PresetComposerView
     private string _cachedFilterQuery = string.Empty;
     private int _cachedActiveTechCount = 0;
 
-    private enum ComposerHistoryKind { Order, TechToggle, ParamEdit }
+    private enum ComposerHistoryKind { Order, TechToggle, ParamEdit, ParamBatchReset }
 
     private readonly record struct ParamValSnap(
         float F0, float F1, float F2, float F3,
         int I0, int I1, int I2, int I3);
+
+    private readonly record struct ParamBatchItem(
+        string VarName,
+        uint BaseType,
+        int Rows,
+        ParamValSnap Value);
 
     private sealed class ComposerHistoryEntry
     {
@@ -73,6 +114,8 @@ public sealed class PresetComposerView
         public ParamValSnap Before { get; init; }
         public ParamValSnap After { get; init; }
         public bool IsReset { get; init; }
+
+        public List<ParamBatchItem>? BatchBefore { get; init; }
     }
 
     private const int MaxComposerHistory = 100;
@@ -80,6 +123,10 @@ public sealed class PresetComposerView
     private readonly List<ComposerHistoryEntry> _redoStack = [];
     private string _activeDragKey = string.Empty;
     private ParamValSnap _activeDragBefore;
+    private string _activeColorKey = string.Empty;
+    private string _activeColorEffect = string.Empty;
+    private LiveParamItem? _activeColorParam;
+    private ParamValSnap _activeColorBefore;
     private string _lastTrackedPresetPath = string.Empty;
 
     private void PushHistory(ComposerHistoryEntry entry)
@@ -91,18 +138,25 @@ public sealed class PresetComposerView
     }
 
     private void RecordOrderMutation(string desc = "technique order")
-        => PushHistory(new ComposerHistoryEntry { Kind = ComposerHistoryKind.Order, Description = desc });
+    {
+        PushHistory(new ComposerHistoryEntry { Kind = ComposerHistoryKind.Order, Description = desc });
+        _hasUnsavedParamEdits = true;
+    }
 
-    private void RecordTechToggle(string name, int index, bool beforeEnabled, bool afterEnabled)
-        => PushHistory(new ComposerHistoryEntry
+    private void RecordTechToggle(string name, string effectFile, int index, bool beforeEnabled, bool afterEnabled)
+    {
+        PushHistory(new ComposerHistoryEntry
         {
             Kind = ComposerHistoryKind.TechToggle,
             Description = $"{(afterEnabled ? "Enable" : "Disable")} {name}",
             TechName = name,
+            EffectFile = effectFile,
             TechIndex = index,
             BeforeEnabled = beforeEnabled,
             AfterEnabled = afterEnabled,
         });
+        _hasUnsavedParamEdits = true;
+    }
 
     private void RecordParamEdit(string effectFile, LiveParamItem p, ParamValSnap before, ParamValSnap after, bool isReset = false)
         => PushHistory(new ComposerHistoryEntry
@@ -118,6 +172,24 @@ public sealed class PresetComposerView
             IsReset = isReset,
         });
 
+    private void RecordParamBatchReset(string effectFile, IReadOnlyList<LiveParamItem> parms)
+    {
+        var batch = new List<ParamBatchItem>(parms.Count);
+        for (int i = 0; i < parms.Count; i++)
+        {
+            LiveParamItem p = parms[i];
+            batch.Add(new ParamBatchItem(p.VarName, p.BaseType, p.Rows, CaptureParam(p)));
+        }
+        PushHistory(new ComposerHistoryEntry
+        {
+            Kind = ComposerHistoryKind.ParamBatchReset,
+            Description = $"Reset All ({effectFile})",
+            EffectFile = effectFile,
+            BatchBefore = batch,
+        });
+        _hasUnsavedParamEdits = true;
+    }
+
     private static ParamValSnap CaptureParam(LiveParamItem p)
         => new(p.F0, p.F1, p.F2, p.F3, p.I0, p.I1, p.I2, p.I3);
 
@@ -126,23 +198,25 @@ public sealed class PresetComposerView
         _undoStack.Clear();
         _redoStack.Clear();
         _activeDragKey = string.Empty;
+        _activeColorKey = string.Empty;
+        _activeColorParam = null;
     }
 
-    private void ApplyParamSnap(ReShadeComposerIpc composerIpc, ComposerHistoryEntry e, ParamValSnap val)
+    private void ApplyParamValue(ReShadeComposerIpc composerIpc, string effectFile, string varName, uint baseType, int rows, ParamValSnap val)
     {
-        if (e.BaseType == 0u)
-            composerIpc.RequestSetUniformBool(e.EffectFile, e.VarName, val.I0 != 0);
-        else if (e.BaseType == 1u)
-            composerIpc.RequestSetUniformFloat(e.EffectFile, e.VarName, e.Rows, val.F0, val.F1, val.F2, val.F3);
+        if (baseType == 0u)
+            composerIpc.RequestSetUniformBool(effectFile, varName, val.I0 != 0);
+        else if (baseType == 1u)
+            composerIpc.RequestSetUniformFloat(effectFile, varName, rows, val.F0, val.F1, val.F2, val.F3);
         else
-            composerIpc.RequestSetUniformInt(e.EffectFile, e.VarName, e.Rows, val.I0, val.I1, val.I2, val.I3, isUint: e.BaseType == 3u);
+            composerIpc.RequestSetUniformInt(effectFile, varName, rows, val.I0, val.I1, val.I2, val.I3, isUint: baseType == 3u);
 
-        if (string.Equals(composerIpc.InspectedEffectFile, e.EffectFile, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(composerIpc.InspectedEffectFile, effectFile, StringComparison.OrdinalIgnoreCase))
         {
             var parms = composerIpc.Parameters;
             for (int i = 0; i < parms.Count; i++)
             {
-                if (string.Equals(parms[i].VarName, e.VarName, StringComparison.Ordinal))
+                if (string.Equals(parms[i].VarName, varName, StringComparison.Ordinal))
                 {
                     parms[i].F0 = val.F0; parms[i].F1 = val.F1; parms[i].F2 = val.F2; parms[i].F3 = val.F3;
                     parms[i].I0 = val.I0; parms[i].I1 = val.I1; parms[i].I2 = val.I2; parms[i].I3 = val.I3;
@@ -165,12 +239,24 @@ public sealed class PresetComposerView
         {
             case ComposerHistoryKind.Order:
                 composerIpc.RequestUndoOrder();
+                _hasUnsavedParamEdits = true;
                 break;
             case ComposerHistoryKind.TechToggle:
-                composerIpc.RequestSetTechniqueState(entry.TechName, entry.TechIndex, entry.BeforeEnabled);
+                composerIpc.RequestSetTechniqueState(entry.TechName, entry.TechIndex, entry.BeforeEnabled, entry.EffectFile);
+                _hasUnsavedParamEdits = true;
                 break;
             case ComposerHistoryKind.ParamEdit:
-                ApplyParamSnap(composerIpc, entry, entry.Before);
+                ApplyParamValue(composerIpc, entry.EffectFile, entry.VarName, entry.BaseType, entry.Rows, entry.Before);
+                break;
+            case ComposerHistoryKind.ParamBatchReset:
+                if (entry.BatchBefore != null)
+                {
+                    for (int i = 0; i < entry.BatchBefore.Count; i++)
+                    {
+                        var item = entry.BatchBefore[i];
+                        ApplyParamValue(composerIpc, entry.EffectFile, item.VarName, item.BaseType, item.Rows, item.Value);
+                    }
+                }
                 break;
         }
         SetToast($"Undo: {entry.Description}");
@@ -188,15 +274,26 @@ public sealed class PresetComposerView
         {
             case ComposerHistoryKind.Order:
                 composerIpc.RequestRedoOrder();
+                _hasUnsavedParamEdits = true;
                 break;
             case ComposerHistoryKind.TechToggle:
-                composerIpc.RequestSetTechniqueState(entry.TechName, entry.TechIndex, entry.AfterEnabled);
+                composerIpc.RequestSetTechniqueState(entry.TechName, entry.TechIndex, entry.AfterEnabled, entry.EffectFile);
+                _hasUnsavedParamEdits = true;
                 break;
             case ComposerHistoryKind.ParamEdit:
                 if (entry.IsReset)
+                {
                     composerIpc.RequestResetUniform(entry.EffectFile, entry.VarName);
+                    _hasUnsavedParamEdits = true;
+                }
                 else
-                    ApplyParamSnap(composerIpc, entry, entry.After);
+                {
+                    ApplyParamValue(composerIpc, entry.EffectFile, entry.VarName, entry.BaseType, entry.Rows, entry.After);
+                }
+                break;
+            case ComposerHistoryKind.ParamBatchReset:
+                composerIpc.RequestResetAllUniforms(entry.EffectFile);
+                _hasUnsavedParamEdits = true;
                 break;
         }
         SetToast($"Redo: {entry.Description}");
@@ -204,9 +301,16 @@ public sealed class PresetComposerView
 
     public void OnEnteredWorkspace(ReShadeComposerIpc? composerIpc)
     {
-        _requestedInitialRefresh = false;
         _lastRequestedInspectFx = string.Empty;
-        composerIpc?.RequestRefresh();
+        if (composerIpc != null)
+        {
+            _requestedInitialRefresh = true;
+            composerIpc.RequestRefresh();
+        }
+        else
+        {
+            _requestedInitialRefresh = false;
+        }
     }
 
     public void DrawWorkspace(
@@ -226,6 +330,13 @@ public sealed class PresetComposerView
             return;
         }
 
+        // Sync Quick Mix ColorStudio option with CompanionMode on first entry or external mode switch
+        if (!_lastSyncedCompanionMode.HasValue || _lastSyncedCompanionMode.Value != cfg.CompanionMode)
+        {
+            _lastSyncedCompanionMode = cfg.CompanionMode;
+            _mixOpts.IncludeColorStudio = !cfg.CompanionMode;
+        }
+
         if (!_requestedInitialRefresh)
         {
             _requestedInitialRefresh = true;
@@ -233,26 +344,39 @@ public sealed class PresetComposerView
         }
 
         composerIpc.PollSnapshot();
-        composerIpc.PollParamSnapshot();
+        composerIpc.PollParamSnapshot(_activeDragKey);
+
+        // Flush deferred ColorEdit3/4 popup undo once color picker popup closes
+        FlushPendingColorEditUndo();
+
+        // Trigger automatic re-inspect once ReShade finishes enabling a previously disabled technique
+        if (!string.IsNullOrEmpty(_pendingReinspectFx) && composerIpc.SnapshotVersion != _pendingReinspectSnapVer)
+        {
+            if (string.Equals(_lastRequestedInspectFx, _pendingReinspectFx, StringComparison.OrdinalIgnoreCase))
+                _lastRequestedInspectFx = string.Empty;
+            _pendingReinspectFx = string.Empty;
+        }
 
         string activePresetPath = composerIpc.CurrentPresetPath;
         if (string.IsNullOrWhiteSpace(activePresetPath) && !string.IsNullOrWhiteSpace(reshadeBasePath))
-            PresetComposer.TryDetectActivePresetPath(reshadeBasePath, out activePresetPath, out _);
+            activePresetPath = GetCachedFallbackPresetPath(reshadeBasePath);
 
         if (!string.Equals(activePresetPath, _lastTrackedPresetPath, StringComparison.OrdinalIgnoreCase))
         {
             _lastTrackedPresetPath = activePresetPath;
             _hasUnsavedParamEdits = false;
             _lastRequestedInspectFx = string.Empty;
+            _pendingReinspectFx = string.Empty;
             ResetOrderHistory();
         }
 
-        EnsurePresetListScanned(activePresetPath, reshadeBasePath, force: false);
+        EnsurePresetListScannedAsync(activePresetPath, reshadeBasePath, force: false);
 
         drawBridgeStatusBar();
         ImGui.Spacing();
 
         DrawTopCommandStrip(composerIpc, cfg, activePresetPath, reshadeBasePath, saveConfig);
+        DrawUnsavedChangesModal(composerIpc, cfg, saveConfig);
 
         if (!string.IsNullOrEmpty(_statusToast) && Environment.TickCount64 < _statusToastUntilMs)
         {
@@ -284,13 +408,103 @@ public sealed class PresetComposerView
         ImGui.EndChild();
     }
 
+    private string GetCachedFallbackPresetPath(string reshadeBasePath)
+    {
+        long now = Environment.TickCount64;
+        if (!string.Equals(reshadeBasePath, _lastFallbackBasePath, StringComparison.OrdinalIgnoreCase)
+            || (now - _lastFallbackDetectMs) >= 5000)
+        {
+            _lastFallbackBasePath = reshadeBasePath;
+            _lastFallbackDetectMs = now;
+            _cachedFallbackPresetPath = PresetComposer.TryDetectActivePresetPath(reshadeBasePath, out string detected, out _)
+                ? detected
+                : string.Empty;
+        }
+        return _cachedFallbackPresetPath;
+    }
+
+    private void FlushPendingColorEditUndo()
+    {
+        if (string.IsNullOrEmpty(_activeColorKey) || _activeColorParam == null)
+            return;
+
+        // Wait until no ImGui popup (such as the ColorEdit picker) and no item is active
+        if (ImGui.IsAnyItemActive() || ImGui.IsPopupOpen(string.Empty, ImGuiPopupFlags.AnyPopupId))
+            return;
+
+        ParamValSnap afterSnap = CaptureParam(_activeColorParam);
+        if (afterSnap != _activeColorBefore)
+            RecordParamEdit(_activeColorEffect, _activeColorParam, _activeColorBefore, afterSnap);
+
+        _activeColorKey = string.Empty;
+        _activeColorEffect = string.Empty;
+        _activeColorParam = null;
+    }
+
+    private void ScheduleReinspectIfSelected(ReShadeComposerIpc composerIpc, LiveTechniqueItem item, bool newEnabled)
+    {
+        if (!newEnabled || item.Enabled || string.IsNullOrWhiteSpace(item.EffectFile))
+            return;
+
+        if (string.Equals(_lastRequestedInspectFx, item.EffectFile, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(_selectedTechKey, item.Key, StringComparison.OrdinalIgnoreCase))
+        {
+            _pendingReinspectFx = item.EffectFile;
+            _pendingReinspectSnapVer = composerIpc.SnapshotVersion;
+        }
+    }
+
+    private bool IsStackFiltered => _activeOnly || !string.IsNullOrWhiteSpace(_techFilter);
+
+    private bool TryGetFilteredMoveTarget(int techIndex, int delta, out int targetActualIndex)
+    {
+        targetActualIndex = -1;
+        if (!IsStackFiltered)
+            return false;
+
+        int fi = _filteredTechIndices.IndexOf(techIndex);
+        if (fi < 0)
+            return false;
+
+        int targetFi = fi + (delta < 0 ? -1 : 1);
+        if (targetFi < 0 || targetFi >= _filteredTechIndices.Count)
+            return false;
+
+        targetActualIndex = _filteredTechIndices[targetFi];
+        return targetActualIndex != techIndex;
+    }
+
+    private bool CanMoveTechnique(int techIndex, int totalCount, int delta)
+    {
+        if (IsStackFiltered)
+            return TryGetFilteredMoveTarget(techIndex, delta, out _);
+        return delta < 0 ? techIndex > 0 : techIndex < totalCount - 1;
+    }
+
+    private void MoveTechniqueSmart(ReShadeComposerIpc composerIpc, LiveTechniqueItem item, int delta)
+    {
+        string dirLabel = delta < 0 ? "up" : "down";
+        if (TryGetFilteredMoveTarget(item.Index, delta, out int targetActualIdx))
+        {
+            RecordOrderMutation($"Move {item.Name} {dirLabel}");
+            composerIpc.RequestReorderTechnique(item.Index, targetActualIdx);
+        }
+        else if (!IsStackFiltered)
+        {
+            RecordOrderMutation($"Move {item.Name} {dirLabel}");
+            composerIpc.RequestMoveTechnique(item.Index, delta < 0 ? -1 : +1);
+        }
+    }
+
     // ========================================================================
-    //  TOP PRESET BAR + LUMIA GLASS COMMAND STRIP (OPTION 1)
+    //  TOP PRESET BAR + LUMIA GLASS COMMAND STRIP
     // ========================================================================
     private void DrawTopCommandStrip(ReShadeComposerIpc composerIpc, StudioConfig cfg, string activePresetPath, string reshadeBasePath, Action saveConfig)
     {
         float availW = MathF.Max(260f, ImGui.GetContentRegionAvail().X);
         string activeName = FormatActivePresetDisplay(activePresetPath);
+        PresetScanSnapshot snap = _scanSnapshot;
+        bool scanning = Volatile.Read(ref _presetScanInFlight) != 0;
 
         // Row 1: Preset Explorer combo + Glass Refresh icon button
         const float refreshW = 28f;
@@ -331,9 +545,12 @@ public sealed class PresetComposerView
                 ImGui.SetTooltip("Open the active preset's folder in Windows Explorer.");
 
             string filter = _presetFilter.Trim();
-            if (filter.Length == 0 && _presetRoots.Count > 0)
+            if (filter.Length == 0 && (snap.Roots.Count > 0 || scanning))
             {
-                ImGui.TextDisabled($"Explorer ({_presetEntries.Count} presets)");
+                string statusText = scanning
+                    ? $"Explorer ({snap.Entries.Count} presets · scanning...)"
+                    : $"Explorer ({snap.Entries.Count} presets)";
+                ImGui.TextDisabled(statusText);
                 ImGui.SameLine();
                 float expX = ImGui.GetWindowContentRegionMax().X - 92f;
                 if (expX > ImGui.GetCursorPosX())
@@ -347,16 +564,18 @@ public sealed class PresetComposerView
 
             ImGui.Separator();
 
-            if (_presetEntries.Count == 0)
+            if (snap.Entries.Count == 0)
             {
-                ImGui.TextDisabled("No .ini presets found in ReShade preset folders.");
+                ImGui.TextDisabled(scanning
+                    ? "Scanning ReShade preset folders in background..."
+                    : "No .ini presets found in ReShade preset folders.");
             }
             else if (ImGui.BeginChild("##pc_preset_explorer_scroll", new Vector2(0f, 270f), false))
             {
                 if (filter.Length > 0)
                 {
                     int shown = 0;
-                    foreach (var entry in _presetEntries)
+                    foreach (var entry in snap.Entries)
                     {
                         if (!entry.FileName.Contains(filter, StringComparison.OrdinalIgnoreCase)
                             && !entry.RelativeDir.Contains(filter, StringComparison.OrdinalIgnoreCase))
@@ -370,7 +589,7 @@ public sealed class PresetComposerView
 
                         if (ImGui.Selectable($"{label}##{entry.FullPath}", isSelected))
                         {
-                            SelectPresetFromExplorer(composerIpc, cfg, entry.FullPath, entry.FileName, saveConfig);
+                            RequestSwitchPresetFromExplorer(composerIpc, cfg, entry.FullPath, entry.FileName, saveConfig);
                             ImGui.CloseCurrentPopup();
                         }
                         if (ImGui.IsItemHovered())
@@ -385,7 +604,7 @@ public sealed class PresetComposerView
                 }
                 else
                 {
-                    foreach (var root in _presetRoots)
+                    foreach (var root in snap.Roots)
                     {
                         DrawPresetTreeNode(composerIpc, cfg, root, activePresetPath, isRoot: true, saveConfig);
                     }
@@ -403,7 +622,7 @@ public sealed class PresetComposerView
         if (DrawGlassIconButton("##pc_refresh", new Vector2(refreshW, 24f), VectorIconKind.Refresh, StudioTheme.AccentComposer, false, true,
             "Refresh live techniques, parameters & rescan preset folders."))
         {
-            EnsurePresetListScanned(activePresetPath, reshadeBasePath, force: true);
+            EnsurePresetListScannedAsync(activePresetPath, reshadeBasePath, force: true);
             _lastRequestedInspectFx = string.Empty;
             composerIpc.RequestRefresh();
             SetToast("Refreshed live ReShade stack.");
@@ -468,12 +687,12 @@ public sealed class PresetComposerView
         // Reload FX icon button
         ImGui.SameLine(0, 5f);
         if (DrawGlassIconButton("##pc_reload", new Vector2(28f, 24f), VectorIconKind.Reload, StudioTheme.AccentSettings, false, connected,
-            "Reload all ReShade effects cleanly without opening ReShade Home."))
+            "Reload all ReShade effects cleanly without polluting preset PreprocessorDefinitions."))
         {
             ResetOrderHistory();
             _lastRequestedInspectFx = string.Empty;
             composerIpc.RequestReloadAll();
-            SetToast("Triggered ReShade effect reload...");
+            SetToast("Triggered clean ReShade effect reload...");
         }
 
         // Right-aligned FX ON/OFF status pill
@@ -496,6 +715,95 @@ public sealed class PresetComposerView
         ImGui.SetCursorScreenPos(new Vector2(stripMin.X, stripMax.Y + 2f));
         if (!connected)
             ImGui.TextColored(StudioTheme.StatusAmber, "Waiting for ReShade 6 Bridge...");
+    }
+
+    // ========================================================================
+    //  OPTION A: OBSIDIAN GLASS UNSAVED CHANGES CONFIRMATION MODAL
+    // ========================================================================
+    private void DrawUnsavedChangesModal(ReShadeComposerIpc composerIpc, StudioConfig cfg, Action saveConfig)
+    {
+        if (_openUnsavedModal)
+        {
+            _openUnsavedModal = false;
+            ImGui.OpenPopup(UnsavedModalId);
+        }
+
+        ImGui.SetNextWindowSize(new Vector2(360f, 0f), ImGuiCond.Always);
+        bool modalOpen = true;
+        if (!ImGui.BeginPopupModal(UnsavedModalId, ref modalOpen,
+            ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoTitleBar))
+            return;
+
+        var dl = ImGui.GetWindowDrawList();
+        Vector2 wPos = ImGui.GetWindowPos();
+        float wWidth = ImGui.GetWindowWidth();
+
+        // Top 2px amber->coral gradient accent hairline
+        dl.AddRectFilledMultiColor(
+            wPos,
+            wPos + new Vector2(wWidth, 2.5f),
+            ImGui.ColorConvertFloat4ToU32(StudioTheme.StatusAmber),
+            ImGui.ColorConvertFloat4ToU32(new Vector4(StudioTheme.AccentComposer.X, StudioTheme.AccentComposer.Y, StudioTheme.AccentComposer.Z, 0.15f)),
+            ImGui.ColorConvertFloat4ToU32(new Vector4(StudioTheme.AccentComposer.X, StudioTheme.AccentComposer.Y, StudioTheme.AccentComposer.Z, 0.15f)),
+            ImGui.ColorConvertFloat4ToU32(StudioTheme.StatusAmber));
+
+        ImGui.Spacing();
+
+        // Circular amber '!' badge + title
+        Vector2 badgePos = ImGui.GetCursorScreenPos();
+        Vector2 badgeCenter = badgePos + new Vector2(10f, 9f);
+        dl.AddCircleFilled(badgeCenter, 9f, ImGui.ColorConvertFloat4ToU32(new Vector4(StudioTheme.StatusAmber.X, StudioTheme.StatusAmber.Y, StudioTheme.StatusAmber.Z, 0.18f)), 16);
+        dl.AddCircle(badgeCenter, 9f, ImGui.ColorConvertFloat4ToU32(new Vector4(StudioTheme.StatusAmber.X, StudioTheme.StatusAmber.Y, StudioTheme.StatusAmber.Z, 0.62f)), 16, 1.1f);
+        Vector2 exclSize = ImGui.CalcTextSize("!");
+        dl.AddText(badgeCenter - exclSize * 0.5f, ImGui.ColorConvertFloat4ToU32(StudioTheme.StatusAmber), "!");
+        ImGui.Dummy(new Vector2(22f, 18f));
+
+        ImGui.SameLine(0, 6f);
+        ImGui.TextColored(StudioTheme.StatusAmber, "Unsaved Composer Changes");
+
+        ImGui.Spacing();
+        ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + 332f);
+        ImGui.TextUnformatted($"Switch to {_pendingSwitchName}? You have unsaved edits on the current preset.");
+        ImGui.Spacing();
+        ImGui.TextDisabled("Note: If GShade AutoSavePreset is ON, ReShade may auto-save the current preset when switching.");
+        ImGui.PopTextWrapPos();
+
+        ImGui.Spacing();
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        float availW = MathF.Max(240f, ImGui.GetContentRegionAvail().X);
+        const float gap = 6f;
+        float btnW = MathF.Floor((availW - gap * 2f) / 3f);
+
+        if (DrawGlassPillButton("##pc_um_save", "Save & Switch", new Vector2(btnW, 26f), VectorIconKind.None,
+            StudioTheme.StatusAmber, active: true, enabled: true,
+            "Save the current preset to disk first, then switch to the selected preset."))
+        {
+            ExecutePresetSwitch(composerIpc, cfg, _pendingSwitchPath, _pendingSwitchName, saveConfig, saveCurrentFirst: true);
+            ImGui.CloseCurrentPopup();
+        }
+
+        ImGui.SameLine(0, gap);
+        if (DrawGlassPillButton("##pc_um_now", "Switch Now", new Vector2(btnW, 26f), VectorIconKind.None,
+            StudioTheme.AccentComposer, active: false, enabled: true,
+            "Switch to the selected preset immediately without explicitly calling Save first."))
+        {
+            ExecutePresetSwitch(composerIpc, cfg, _pendingSwitchPath, _pendingSwitchName, saveConfig, saveCurrentFirst: false);
+            ImGui.CloseCurrentPopup();
+        }
+
+        ImGui.SameLine(0, gap);
+        if (DrawGlassPillButton("##pc_um_cancel", "Cancel", new Vector2(availW - btnW * 2f - gap * 2f, 26f), VectorIconKind.None,
+            StudioTheme.AccentSettings, active: false, enabled: true,
+            "Stay on the current preset."))
+        {
+            _pendingSwitchPath = string.Empty;
+            _pendingSwitchName = string.Empty;
+            ImGui.CloseCurrentPopup();
+        }
+
+        ImGui.EndPopup();
     }
 
     // ========================================================================
@@ -607,8 +915,9 @@ public sealed class PresetComposerView
                     bool enabled = item.Enabled;
                     if (ImGui.Checkbox("##chk", ref enabled))
                     {
-                        RecordTechToggle(item.Name, item.Index, item.Enabled, enabled);
-                        composerIpc.RequestSetTechniqueState(item.Name, item.Index, enabled);
+                        RecordTechToggle(item.Name, item.EffectFile, item.Index, item.Enabled, enabled);
+                        ScheduleReinspectIfSelected(composerIpc, item, enabled);
+                        composerIpc.RequestSetTechniqueState(item.Name, item.Index, enabled, item.EffectFile);
                     }
 
                     ImGui.SameLine(0, 5f);
@@ -691,8 +1000,10 @@ public sealed class PresetComposerView
                         ImGui.Separator();
                         if (ImGui.MenuItem(item.Enabled ? "Disable Technique" : "Enable Technique"))
                         {
-                            RecordTechToggle(item.Name, item.Index, item.Enabled, !item.Enabled);
-                            composerIpc.RequestSetTechniqueState(item.Name, item.Index, !item.Enabled);
+                            bool nextEnabled = !item.Enabled;
+                            RecordTechToggle(item.Name, item.EffectFile, item.Index, item.Enabled, nextEnabled);
+                            ScheduleReinspectIfSelected(composerIpc, item, nextEnabled);
+                            composerIpc.RequestSetTechniqueState(item.Name, item.Index, nextEnabled, item.EffectFile);
                         }
                         if (ImGui.MenuItem("Move to Top", string.Empty, false, item.Index > 0))
                         {
@@ -710,18 +1021,21 @@ public sealed class PresetComposerView
                     if (ImGui.IsItemHovered())
                         ImGui.SetTooltip($"{item.Name}\nFile: {item.EffectFile}\nOrder: #{item.Index + 1} ({(item.IsLumia ? "Lumia Studio" : "External ReShade")})\nClick to inspect sliders, drag & drop to reorder, or right-click for Top / Bottom.");
 
+                    bool canUp = CanMoveTechnique(item.Index, techs.Count, -1);
+                    bool canDn = CanMoveTechnique(item.Index, techs.Count, +1);
+
                     ImGui.SameLine(0, 3f);
-                    if (DrawGlassIconButton("##up", new Vector2(moveBtnW, 19f), VectorIconKind.ChevronUp, StudioTheme.AccentComposer, false, item.Index > 0, "Move up"))
+                    if (DrawGlassIconButton("##up", new Vector2(moveBtnW, 19f), VectorIconKind.ChevronUp, StudioTheme.AccentComposer, false, canUp,
+                        IsStackFiltered ? "Move above previous visible shader" : "Move up"))
                     {
-                        RecordOrderMutation($"Move {item.Name} up");
-                        composerIpc.RequestMoveTechnique(item.Index, -1);
+                        MoveTechniqueSmart(composerIpc, item, -1);
                     }
 
                     ImGui.SameLine(0, 2f);
-                    if (DrawGlassIconButton("##dn", new Vector2(moveBtnW, 19f), VectorIconKind.ChevronDown, StudioTheme.AccentComposer, false, item.Index < techs.Count - 1, "Move down"))
+                    if (DrawGlassIconButton("##dn", new Vector2(moveBtnW, 19f), VectorIconKind.ChevronDown, StudioTheme.AccentComposer, false, canDn,
+                        IsStackFiltered ? "Move below next visible shader" : "Move down"))
                     {
-                        RecordOrderMutation($"Move {item.Name} down");
-                        composerIpc.RequestMoveTechnique(item.Index, +1);
+                        MoveTechniqueSmart(composerIpc, item, +1);
                     }
 
                     ImGui.PopID();
@@ -813,8 +1127,10 @@ public sealed class PresetComposerView
             s.Enabled ? StudioTheme.StatusGreen : StudioTheme.StatusAmber, s.Enabled, true,
             s.Enabled ? "Click to disable this technique." : "Click to enable this technique."))
         {
-            RecordTechToggle(s.Name, s.Index, s.Enabled, !s.Enabled);
-            composerIpc.RequestSetTechniqueState(s.Name, s.Index, !s.Enabled);
+            bool nextEnabled = !s.Enabled;
+            RecordTechToggle(s.Name, s.EffectFile, s.Index, s.Enabled, nextEnabled);
+            ScheduleReinspectIfSelected(composerIpc, s, nextEnabled);
+            composerIpc.RequestSetTechniqueState(s.Name, s.Index, nextEnabled, s.EffectFile);
         }
 
         // Row 2: Capsule badge (LUMIA #N / EXT #N) + .fx filename cleanly clipped
@@ -831,6 +1147,9 @@ public sealed class PresetComposerView
         float btnW = MathF.Floor((innerW - 12f) / 4f);
         ImGui.SetCursorScreenPos(cMin + new Vector2(8f, 47f));
 
+        bool canUp = CanMoveTechnique(s.Index, totalCount, -1);
+        bool canDn = CanMoveTechnique(s.Index, totalCount, +1);
+
         if (DrawGlassIconButton("##pc_sel_top", new Vector2(btnW, 22f), VectorIconKind.MoveTop, cardAcc, false, s.Index > 0, "Move to Top (#1)"))
         {
             RecordOrderMutation($"Move {s.Name} to Top");
@@ -838,16 +1157,16 @@ public sealed class PresetComposerView
             SetToast($"Moved {s.Name} to top (#1).");
         }
         ImGui.SameLine(0, 4f);
-        if (DrawGlassIconButton("##pc_sel_up", new Vector2(btnW, 22f), VectorIconKind.ChevronUp, cardAcc, false, s.Index > 0, "Move Up"))
+        if (DrawGlassIconButton("##pc_sel_up", new Vector2(btnW, 22f), VectorIconKind.ChevronUp, cardAcc, false, canUp,
+            IsStackFiltered ? "Move above previous visible shader" : "Move Up"))
         {
-            RecordOrderMutation($"Move {s.Name} up");
-            composerIpc.RequestMoveTechnique(s.Index, -1);
+            MoveTechniqueSmart(composerIpc, s, -1);
         }
         ImGui.SameLine(0, 4f);
-        if (DrawGlassIconButton("##pc_sel_dn", new Vector2(btnW, 22f), VectorIconKind.ChevronDown, cardAcc, false, s.Index < totalCount - 1, "Move Down"))
+        if (DrawGlassIconButton("##pc_sel_dn", new Vector2(btnW, 22f), VectorIconKind.ChevronDown, cardAcc, false, canDn,
+            IsStackFiltered ? "Move below next visible shader" : "Move Down"))
         {
-            RecordOrderMutation($"Move {s.Name} down");
-            composerIpc.RequestMoveTechnique(s.Index, +1);
+            MoveTechniqueSmart(composerIpc, s, +1);
         }
         ImGui.SameLine(0, 4f);
         if (DrawGlassIconButton("##pc_sel_btm", new Vector2(innerW - btnW * 3f - 12f, 22f), VectorIconKind.MoveBottom, cardAcc, false, s.Index < totalCount - 1, $"Move to Bottom (#{totalCount})"))
@@ -890,7 +1209,7 @@ public sealed class PresetComposerView
             ImGui.PushStyleColor(ImGuiCol.Text, StudioTheme.StatusAmber);
             ImGui.TextWrapped("ReShade Performance Mode is ON — external shader sliders are locked.");
             ImGui.PopStyleColor();
-            if (DrawGlassPillButton("##pc_dis_perf", "Disable Performance Mode & Reload", new Vector2(-1f, 26f), VectorIconKind.Reload, StudioTheme.StatusAmber, active: true, enabled: true, "Turns off ReShade Performance Mode and reloads effects so sliders become editable."))
+            if (DrawGlassPillButton("##pc_dis_perf", "Disable Performance Mode & Reload", new Vector2(-1f, 26f), VectorIconKind.Reload, StudioTheme.StatusAmber, active: true, enabled: true, "Turns off ReShade Performance Mode and reloads effects cleanly so sliders become editable."))
             {
                 composerIpc.RequestSetPerformanceMode(false);
                 _lastRequestedInspectFx = string.Empty;
@@ -917,7 +1236,9 @@ public sealed class PresetComposerView
         {
             ImGui.TextWrapped(composerIpc.PerformanceModeEnabled
                 ? "No editable parameters while Performance Mode is enabled."
-                : $"No editable uniform parameters found in {s.EffectFile}.");
+                : (!s.Enabled
+                    ? $"No parameters loaded for disabled shader {s.EffectFile}. Enable it on the left to inspect."
+                    : $"No editable uniform parameters found in {s.EffectFile}."));
             return;
         }
 
@@ -937,11 +1258,12 @@ public sealed class PresetComposerView
         }
 
         ImGui.SameLine(0, 6f);
-        if (DrawGlassIconButton("##pc_rst_all", new Vector2(resetAllW, 22f), VectorIconKind.Reset, StudioTheme.AccentComposer, false, true,
+        if (DrawGlassIconButton("##pc_rst_all", new Vector2(resetAllW, 22f), VectorIconKind.Reset, StudioTheme.AccentComposer, false,
+            !composerIpc.PerformanceModeEnabled,
             $"Reset all parameters in {s.EffectFile} to their default values."))
         {
+            RecordParamBatchReset(s.EffectFile, parms);
             composerIpc.RequestResetAllUniforms(s.EffectFile);
-            _hasUnsavedParamEdits = true;
             SetToast($"Reset all parameters in {s.EffectFile}.");
         }
 
@@ -950,39 +1272,187 @@ public sealed class PresetComposerView
 
         ImGui.Separator();
 
+        // Build ordered unique category groups for Option A collapsible headers
         string pf = _paramFilter.Trim();
-        string lastCategory = string.Empty;
+        var uncategorized = new List<int>();
+        var catOrder = new List<string>();
+        var catGroups = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+
+        for (int i = 0; i < parms.Count; i++)
+        {
+            LiveParamItem p = parms[i];
+            if (pf.Length > 0
+                && !p.Label.Contains(pf, StringComparison.OrdinalIgnoreCase)
+                && !p.VarName.Contains(pf, StringComparison.OrdinalIgnoreCase)
+                && !p.Category.Contains(pf, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (string.IsNullOrWhiteSpace(p.Category))
+            {
+                uncategorized.Add(i);
+            }
+            else
+            {
+                if (!catGroups.TryGetValue(p.Category, out var list))
+                {
+                    list = [];
+                    catGroups[p.Category] = list;
+                    catOrder.Add(p.Category);
+                }
+                list.Add(i);
+            }
+        }
+
+        int totalShown = uncategorized.Count;
+        foreach (string c in catOrder) totalShown += catGroups[c].Count;
 
         if (ImGui.BeginChild("##pc_param_scroll", Vector2.Zero, false))
         {
-            int shown = 0;
-            for (int i = 0; i < parms.Count; i++)
+            if (totalShown == 0)
             {
-                LiveParamItem p = parms[i];
-                if (pf.Length > 0
-                    && !p.Label.Contains(pf, StringComparison.OrdinalIgnoreCase)
-                    && !p.VarName.Contains(pf, StringComparison.OrdinalIgnoreCase)
-                    && !p.Category.Contains(pf, StringComparison.OrdinalIgnoreCase))
-                    continue;
+                ImGui.TextDisabled("No parameters match search.");
+            }
+            else
+            {
+                // Lock all interactive parameter controls when ReShade Performance Mode is active
+                ImGui.BeginDisabled(composerIpc.PerformanceModeEnabled);
 
-                shown++;
-
-                if (!string.IsNullOrEmpty(p.Category)
-                    && !string.Equals(p.Category, lastCategory, StringComparison.OrdinalIgnoreCase))
+                for (int u = 0; u < uncategorized.Count; u++)
                 {
-                    if (shown > 1) ImGui.Spacing();
-                    ImGui.TextColored(StudioTheme.AccentComposer, p.Category);
-                    ImGui.Separator();
-                    lastCategory = p.Category;
+                    int idx = uncategorized[u];
+                    DrawSingleParameter(composerIpc, s.EffectFile, parms[idx], idx);
                 }
 
-                DrawSingleParameter(composerIpc, s.EffectFile, p, i);
-            }
+                for (int ci = 0; ci < catOrder.Count; ci++)
+                {
+                    string cat = catOrder[ci];
+                    List<int> indices = catGroups[cat];
+                    string collapseKey = $"{s.EffectFile}::{cat}";
+                    bool isCollapsed = pf.Length == 0 && _collapsedCategories.Contains(collapseKey);
 
-            if (shown == 0)
-                ImGui.TextDisabled("No parameters match search.");
+                    if (ci > 0 || uncategorized.Count > 0)
+                        ImGui.Spacing();
+
+                    // Option A: Obsidian Glass Pill Collapsible Category Header
+                    if (DrawOptionACategoryHeader($"##pc_cat_{ci}", cat, indices.Count, expanded: !isCollapsed))
+                    {
+                        if (isCollapsed)
+                            _collapsedCategories.Remove(collapseKey);
+                        else
+                            _collapsedCategories.Add(collapseKey);
+                        isCollapsed = !isCollapsed;
+                    }
+
+                    if (!isCollapsed)
+                    {
+                        ImGui.Indent(4f);
+                        for (int k = 0; k < indices.Count; k++)
+                        {
+                            int idx = indices[k];
+                            DrawSingleParameter(composerIpc, s.EffectFile, parms[idx], idx);
+                        }
+                        ImGui.Unindent(4f);
+                    }
+                }
+
+                ImGui.EndDisabled();
+            }
         }
         ImGui.EndChild();
+    }
+
+    // Option A — Obsidian Glass Pill Category Header (frosted strip + 2.5px left accent bar + chevron + count pill)
+    private static bool DrawOptionACategoryHeader(string id, string title, int count, bool expanded)
+    {
+        float availW = MathF.Max(100f, ImGui.GetContentRegionAvail().X);
+        const float h = 23f;
+        Vector2 p0 = ImGui.GetCursorScreenPos();
+        Vector2 p1 = p0 + new Vector2(availW, h);
+        var dl = ImGui.GetWindowDrawList();
+
+        bool clicked = ImGui.InvisibleButton(id, new Vector2(availW, h));
+        bool hov = ImGui.IsItemHovered();
+        bool held = ImGui.IsItemActive();
+
+        Vector4 accent = StudioTheme.AccentComposer;
+        StudioTheme.DrawGlassCardBackground(dl, p0, p1, accent, 5f, active: false, hovered: hov, held: held);
+
+        // 2.5px vertical accent bar on the left edge
+        float barAlpha = expanded ? 0.95f : (hov ? 0.72f : 0.42f);
+        dl.AddRectFilled(
+            new Vector2(p0.X + 0.5f, p0.Y + 2f),
+            new Vector2(p0.X + 3.0f, p1.Y - 2f),
+            ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, barAlpha)),
+            1.5f);
+
+        float cy = p0.Y + h * 0.5f;
+
+        // Vector chevron (down when expanded, right when collapsed)
+        Vector4 titleCol = expanded ? accent : (hov ? StudioTheme.UiTextPrimary : StudioTheme.UiTextSecondary);
+        uint uTitle = ImGui.ColorConvertFloat4ToU32(titleCol);
+        Vector2 chevCenter = new(p0.X + 12f, cy);
+        if (expanded)
+        {
+            dl.AddLine(chevCenter + new Vector2(-3.2f, -1.6f), chevCenter + new Vector2(0f, 2.0f), uTitle, 1.45f);
+            dl.AddLine(chevCenter + new Vector2(0f, 2.0f), chevCenter + new Vector2(3.2f, -1.6f), uTitle, 1.45f);
+        }
+        else
+        {
+            dl.AddLine(chevCenter + new Vector2(-1.6f, -3.2f), chevCenter + new Vector2(2.0f, 0f), uTitle, 1.45f);
+            dl.AddLine(chevCenter + new Vector2(2.0f, 0f), chevCenter + new Vector2(-1.6f, 3.2f), uTitle, 1.45f);
+        }
+
+        // Right-aligned count capsule pill
+        string countText = count.ToString();
+        Vector2 countTs = ImGui.CalcTextSize(countText);
+        float pillW = MathF.Max(20f, countTs.X + 10f);
+        const float pillH = 15f;
+        Vector2 pillMin = new(p1.X - 6f - pillW, cy - pillH * 0.5f);
+        Vector2 pillMax = pillMin + new Vector2(pillW, pillH);
+
+        uint pillBg = expanded
+            ? ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.16f))
+            : ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 1f, 1f, 0.06f));
+        uint pillBd = expanded
+            ? ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.38f))
+            : ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 1f, 1f, 0.14f));
+        uint pillFg = expanded
+            ? ImGui.ColorConvertFloat4ToU32(accent)
+            : ImGui.ColorConvertFloat4ToU32(StudioTheme.UiTextMuted);
+
+        dl.AddRectFilled(pillMin, pillMax, pillBg, 7.5f);
+        dl.AddRect(pillMin, pillMax, pillBd, 7.5f, ImDrawFlags.None, 1f);
+        float countFont = ImGui.GetFontSize() * 0.86f;
+        Vector2 scaledCountTs = countTs * 0.86f;
+        dl.AddText(ImGui.GetFont(), countFont,
+            pillMin + new Vector2((pillW - scaledCountTs.X) * 0.5f, (pillH - scaledCountTs.Y) * 0.5f),
+            pillFg, countText);
+
+        // Clipped category label between chevron and count pill
+        float textLeft = p0.X + 20f;
+        float textRight = pillMin.X - 6f;
+        if (textRight > textLeft)
+        {
+            dl.PushClipRect(new Vector2(textLeft, p0.Y), new Vector2(textRight, p1.Y), true);
+            Vector2 ts = ImGui.CalcTextSize(title);
+            dl.AddText(new Vector2(textLeft, cy - ts.Y * 0.5f), uTitle, title);
+            dl.PopClipRect();
+        }
+
+        return clicked;
+    }
+
+    private static string GetAdaptiveFloatFormat(LiveParamItem p)
+    {
+        if (p.HasStep && p.StepVal > 0f)
+        {
+            if (p.StepVal < 0.0001f) return "%.5f";
+            if (p.StepVal < 0.001f)  return "%.4f";
+            if (p.StepVal < 0.01f)   return "%.3f";
+            if (p.StepVal < 0.1f)    return "%.2f";
+            return "%.2f";
+        }
+        return "%.3f";
     }
 
     private void DrawSingleParameter(ReShadeComposerIpc composerIpc, string effectFile, LiveParamItem p, int index)
@@ -991,7 +1461,6 @@ public sealed class PresetComposerView
 
         float availW = MathF.Max(100f, ImGui.GetContentRegionAvail().X);
         const float rstW = 20f;
-        float ctrlW = MathF.Max(70f, availW - rstW - 4f);
 
         bool changed = false;
         ParamValSnap beforeSnap = CaptureParam(p);
@@ -1010,6 +1479,23 @@ public sealed class PresetComposerView
                 if (afterSnap != _activeDragBefore)
                     RecordParamEdit(effectFile, p, _activeDragBefore, afterSnap);
                 _activeDragKey = string.Empty;
+            }
+            else if (ImGui.IsItemDeactivated() && string.Equals(_activeDragKey, dragKey, StringComparison.Ordinal))
+            {
+                _activeDragKey = string.Empty;
+            }
+        }
+
+        void TrackColorEditUndo(bool editedNow)
+        {
+            if (editedNow && !string.Equals(_activeColorKey, dragKey, StringComparison.Ordinal))
+            {
+                // Flush any previous color param before starting a new one
+                FlushPendingColorEditUndo();
+                _activeColorKey = dragKey;
+                _activeColorEffect = effectFile;
+                _activeColorParam = p;
+                _activeColorBefore = beforeSnap;
             }
         }
 
@@ -1063,24 +1549,26 @@ public sealed class PresetComposerView
             else if (p.UiType == 3u && p.BaseType == 1u && p.Rows == 3) // RGB color
             {
                 var col = new Vector3(p.F0, p.F1, p.F2);
-                if (ImGui.ColorEdit3("##v", ref col))
+                bool ed = ImGui.ColorEdit3("##v", ref col);
+                TrackColorEditUndo(ed);
+                if (ed)
                 {
                     p.F0 = col.X; p.F1 = col.Y; p.F2 = col.Z;
                     composerIpc.RequestSetUniformFloat(effectFile, p.VarName, 3, col.X, col.Y, col.Z);
                     changed = true;
                 }
-                TrackDragUndo();
             }
             else if (p.UiType == 3u && p.BaseType == 1u && p.Rows == 4) // RGBA color
             {
                 var col = new Vector4(p.F0, p.F1, p.F2, p.F3);
-                if (ImGui.ColorEdit4("##v", ref col))
+                bool ed = ImGui.ColorEdit4("##v", ref col);
+                TrackColorEditUndo(ed);
+                if (ed)
                 {
                     p.F0 = col.X; p.F1 = col.Y; p.F2 = col.Z; p.F3 = col.W;
                     composerIpc.RequestSetUniformFloat(effectFile, p.VarName, 4, col.X, col.Y, col.Z, col.W);
                     changed = true;
                 }
-                TrackDragUndo();
             }
             else if (p.BaseType == 1u) // float / float2..4
             {
@@ -1088,25 +1576,61 @@ public sealed class PresetComposerView
                 float speed = p.HasStep && p.StepVal > 0f ? p.StepVal : MathF.Max(0.001f, MathF.Abs(p.MaxVal - p.MinVal) * 0.005f);
                 float dragMin = validRange ? p.MinVal : float.MinValue;
                 float dragMax = validRange ? p.MaxVal : float.MaxValue;
+                string fmt = GetAdaptiveFloatFormat(p);
+                bool isInput = (p.UiType == 5u);
+
                 if (p.Rows == 1)
                 {
                     float v = p.F0;
-                    bool edited = (validRange && p.UiType != 1u)
-                        ? StudioTheme.SliderFloatGlass("##v", ref v, p.MinVal, p.MaxVal, "%.3f", StudioTheme.AccentComposer)
-                        : ImGui.DragFloat("##v", ref v, speed, dragMin, dragMax, "%.3f");
+                    bool edited = isInput
+                        ? ImGui.InputFloat("##v", ref v, speed, speed * 10f, fmt)
+                        : ((validRange && p.UiType != 1u)
+                            ? StudioTheme.SliderFloatGlass("##v", ref v, p.MinVal, p.MaxVal, fmt, StudioTheme.AccentComposer)
+                            : ImGui.DragFloat("##v", ref v, speed, dragMin, dragMax, fmt));
                     if (edited)
                     {
+                        if (validRange) v = Math.Clamp(v, p.MinVal, p.MaxVal);
                         p.F0 = v;
                         composerIpc.RequestSetUniformFloat(effectFile, p.VarName, 1, v);
                         changed = true;
                     }
                     TrackDragUndo();
                 }
+                else if (isInput)
+                {
+                    int compCount = Math.Clamp(p.Rows, 2, 4);
+                    Span<float> vals = [p.F0, p.F1, p.F2, p.F3];
+                    const float compGap = 4f;
+                    float subW = MathF.Floor((availW - compGap * (compCount - 1)) / compCount);
+                    bool anyEdited = false;
+
+                    for (int c = 0; c < compCount; c++)
+                    {
+                        if (c > 0) ImGui.SameLine(0, compGap);
+                        ImGui.SetNextItemWidth(subW);
+                        float vc = vals[c];
+                        if (ImGui.InputFloat($"##v{c}", ref vc, 0f, 0f, fmt))
+                        {
+                            if (validRange) vc = Math.Clamp(vc, p.MinVal, p.MaxVal);
+                            vals[c] = vc;
+                            anyEdited = true;
+                        }
+                        TrackDragUndo();
+                    }
+
+                    if (anyEdited)
+                    {
+                        p.F0 = vals[0]; p.F1 = vals[1]; p.F2 = vals[2]; p.F3 = vals[3];
+                        composerIpc.RequestSetUniformFloat(effectFile, p.VarName, compCount, vals[0], vals[1], vals[2], vals[3]);
+                        changed = true;
+                    }
+                }
                 else if (p.Rows == 2)
                 {
                     var v = new Vector2(p.F0, p.F1);
-                    if (ImGui.DragFloat2("##v", ref v, speed, dragMin, dragMax, "%.3f"))
+                    if (ImGui.DragFloat2("##v", ref v, speed, dragMin, dragMax, fmt))
                     {
+                        if (validRange) { v.X = Math.Clamp(v.X, p.MinVal, p.MaxVal); v.Y = Math.Clamp(v.Y, p.MinVal, p.MaxVal); }
                         p.F0 = v.X; p.F1 = v.Y;
                         composerIpc.RequestSetUniformFloat(effectFile, p.VarName, 2, v.X, v.Y);
                         changed = true;
@@ -1116,8 +1640,9 @@ public sealed class PresetComposerView
                 else if (p.Rows == 3)
                 {
                     var v = new Vector3(p.F0, p.F1, p.F2);
-                    if (ImGui.DragFloat3("##v", ref v, speed, dragMin, dragMax, "%.3f"))
+                    if (ImGui.DragFloat3("##v", ref v, speed, dragMin, dragMax, fmt))
                     {
+                        if (validRange) { v.X = Math.Clamp(v.X, p.MinVal, p.MaxVal); v.Y = Math.Clamp(v.Y, p.MinVal, p.MaxVal); v.Z = Math.Clamp(v.Z, p.MinVal, p.MaxVal); }
                         p.F0 = v.X; p.F1 = v.Y; p.F2 = v.Z;
                         composerIpc.RequestSetUniformFloat(effectFile, p.VarName, 3, v.X, v.Y, v.Z);
                         changed = true;
@@ -1127,8 +1652,13 @@ public sealed class PresetComposerView
                 else
                 {
                     var v = new Vector4(p.F0, p.F1, p.F2, p.F3);
-                    if (ImGui.DragFloat4("##v", ref v, speed, dragMin, dragMax, "%.3f"))
+                    if (ImGui.DragFloat4("##v", ref v, speed, dragMin, dragMax, fmt))
                     {
+                        if (validRange)
+                        {
+                            v.X = Math.Clamp(v.X, p.MinVal, p.MaxVal); v.Y = Math.Clamp(v.Y, p.MinVal, p.MaxVal);
+                            v.Z = Math.Clamp(v.Z, p.MinVal, p.MaxVal); v.W = Math.Clamp(v.W, p.MinVal, p.MaxVal);
+                        }
                         p.F0 = v.X; p.F1 = v.Y; p.F2 = v.Z; p.F3 = v.W;
                         composerIpc.RequestSetUniformFloat(effectFile, p.VarName, 4, v.X, v.Y, v.Z, v.W);
                         changed = true;
@@ -1136,27 +1666,33 @@ public sealed class PresetComposerView
                     TrackDragUndo();
                 }
             }
-            else // int / uint
+            else // int / uint (1..4 components)
             {
                 bool isUint = p.BaseType == 3u;
                 int minI = p.HasMin ? (int)MathF.Round(Math.Clamp(p.MinVal, int.MinValue / 2, int.MaxValue / 2)) : (isUint ? 0 : int.MinValue / 2);
                 int maxI = p.HasMax ? (int)MathF.Round(Math.Clamp(p.MaxVal, int.MinValue / 2, int.MaxValue / 2)) : int.MaxValue / 2;
+                if (isUint && minI < 0) minI = 0;
                 bool validRangeI = p.HasMin && p.HasMax && maxI > minI;
                 if (!validRangeI)
                 {
                     minI = isUint ? 0 : int.MinValue / 2;
                     maxI = int.MaxValue / 2;
                 }
-                float speedI = p.HasStep && p.StepVal >= 1f ? p.StepVal : 1f;
+                int stepInt = p.HasStep && p.StepVal >= 1f ? (int)MathF.Round(p.StepVal) : 1;
+                float speedI = stepInt;
+                bool isInput = (p.UiType == 5u);
 
                 if (p.Rows == 1)
                 {
                     int v = p.I0;
-                    bool edited = (validRangeI && p.UiType != 1u)
-                        ? StudioTheme.SliderIntGlass("##v", ref v, minI, maxI, StudioTheme.AccentComposer)
-                        : ImGui.DragInt("##v", ref v, speedI, minI, maxI);
+                    bool edited = isInput
+                        ? ImGui.InputInt("##v", ref v, stepInt, stepInt * 10)
+                        : ((validRangeI && p.UiType != 1u)
+                            ? StudioTheme.SliderIntGlass("##v", ref v, minI, maxI, StudioTheme.AccentComposer)
+                            : ImGui.DragInt("##v", ref v, speedI, minI, maxI));
                     if (edited)
                     {
+                        if (validRangeI) v = Math.Clamp(v, minI, maxI);
                         if (isUint && v < 0) v = 0;
                         p.I0 = v;
                         composerIpc.RequestSetUniformInt(effectFile, p.VarName, 1, v, isUint: isUint);
@@ -1166,19 +1702,34 @@ public sealed class PresetComposerView
                 }
                 else
                 {
-                    int v0 = p.I0, v1 = p.I1;
-                    float subW = MathF.Floor((ctrlW - 4f) * 0.5f);
-                    ImGui.SetNextItemWidth(subW);
-                    bool e0 = ImGui.DragInt("##v0", ref v0, speedI, minI, maxI);
-                    TrackDragUndo();
-                    ImGui.SameLine(0, 4f);
-                    ImGui.SetNextItemWidth(subW);
-                    bool e1 = ImGui.DragInt("##v1", ref v1, speedI, minI, maxI);
-                    TrackDragUndo();
-                    if (e0 || e1)
+                    int compCount = Math.Clamp(p.Rows, 2, 4);
+                    Span<int> vals = [p.I0, p.I1, p.I2, p.I3];
+                    const float compGap = 4f;
+                    float subW = MathF.Floor((availW - compGap * (compCount - 1)) / compCount);
+                    bool anyEdited = false;
+
+                    for (int c = 0; c < compCount; c++)
                     {
-                        p.I0 = v0; p.I1 = v1;
-                        composerIpc.RequestSetUniformInt(effectFile, p.VarName, p.Rows, v0, v1, p.I2, p.I3, isUint);
+                        if (c > 0) ImGui.SameLine(0, compGap);
+                        ImGui.SetNextItemWidth(subW);
+                        int vc = vals[c];
+                        bool ec = isInput
+                            ? ImGui.InputInt($"##v{c}", ref vc, 0, 0)
+                            : ImGui.DragInt($"##v{c}", ref vc, speedI, minI, maxI);
+                        if (ec)
+                        {
+                            if (validRangeI) vc = Math.Clamp(vc, minI, maxI);
+                            if (isUint && vc < 0) vc = 0;
+                            vals[c] = vc;
+                            anyEdited = true;
+                        }
+                        TrackDragUndo();
+                    }
+
+                    if (anyEdited)
+                    {
+                        p.I0 = vals[0]; p.I1 = vals[1]; p.I2 = vals[2]; p.I3 = vals[3];
+                        composerIpc.RequestSetUniformInt(effectFile, p.VarName, compCount, vals[0], vals[1], vals[2], vals[3], isUint);
                         changed = true;
                     }
                 }
@@ -1195,7 +1746,7 @@ public sealed class PresetComposerView
 
     private static void ShowParamTooltip(LiveParamItem p)
     {
-        if (!ImGui.IsItemHovered())
+        if (!ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             return;
         if (!string.IsNullOrWhiteSpace(p.Tooltip))
             ImGui.SetTooltip($"{p.Tooltip}\n({p.VarName})");
@@ -1219,6 +1770,7 @@ public sealed class PresetComposerView
         bool comp = cfg.CompanionMode;
         if (ImGui.Checkbox("Companion Mode##pc_comp", ref comp))
         {
+            _lastSyncedCompanionMode = comp;
             _mixOpts.IncludeColorStudio = !comp;
             setCompanionMode(comp);
         }
@@ -1276,10 +1828,11 @@ public sealed class PresetComposerView
                     cfg.LastCompanionPresetPath = outPath;
                     saveConfig();
                 }
-                EnsurePresetListScanned(outPath, reshadeBasePath, force: true);
+                EnsurePresetListScannedAsync(outPath, reshadeBasePath, force: true);
                 if (composerIpc.IsConnected)
                 {
                     ResetOrderHistory();
+                    _hasUnsavedParamEdits = false;
                     composerIpc.RequestSetPreset(outPath);
                     SetToast($"Created & activated {Path.GetFileName(outPath)}!");
                 }
@@ -1518,7 +2071,6 @@ public sealed class PresetComposerView
                 break;
 
             case VectorIconKind.AutoSort:
-                // Up arrow left + Down arrow right
                 dl.AddLine(c + new Vector2(-s * 0.45f, s * 0.75f), c + new Vector2(-s * 0.45f, -s * 0.75f), col, 1.4f);
                 dl.AddLine(c + new Vector2(-s * 0.45f, -s * 0.75f), c + new Vector2(-s * 0.85f, -s * 0.25f), col, 1.4f);
                 dl.AddLine(c + new Vector2(-s * 0.45f, -s * 0.75f), c + new Vector2(-s * 0.05f, -s * 0.25f), col, 1.4f);
@@ -1583,18 +2135,40 @@ public sealed class PresetComposerView
         return 0;
     }
 
-    private void SelectPresetFromExplorer(ReShadeComposerIpc composerIpc, StudioConfig cfg, string fullPath, string fileName, Action saveConfig)
+    private void RequestSwitchPresetFromExplorer(ReShadeComposerIpc composerIpc, StudioConfig cfg, string fullPath, string fileName, Action saveConfig)
     {
+        if (_hasUnsavedParamEdits && composerIpc.IsConnected)
+        {
+            _pendingSwitchPath = fullPath;
+            _pendingSwitchName = fileName;
+            _openUnsavedModal = true;
+            return;
+        }
+
+        ExecutePresetSwitch(composerIpc, cfg, fullPath, fileName, saveConfig, saveCurrentFirst: false);
+    }
+
+    private void ExecutePresetSwitch(ReShadeComposerIpc composerIpc, StudioConfig cfg, string fullPath, string fileName, Action saveConfig, bool saveCurrentFirst)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath))
+            return;
+
         ResetOrderHistory();
         _hasUnsavedParamEdits = false;
         _lastRequestedInspectFx = string.Empty;
+        _pendingReinspectFx = string.Empty;
+        _pendingSwitchPath = string.Empty;
+        _pendingSwitchName = string.Empty;
+
         if (!fileName.Equals("LumiaStudio_Master.ini", StringComparison.OrdinalIgnoreCase))
         {
             cfg.LastCompanionPresetPath = fullPath;
             saveConfig();
         }
-        composerIpc.RequestSetPreset(fullPath);
-        SetToast($"Switching preset to {fileName}...");
+        composerIpc.RequestSetPreset(fullPath, saveCurrentFirst: saveCurrentFirst);
+        SetToast(saveCurrentFirst
+            ? $"Saved & switching preset to {fileName}..."
+            : $"Switching preset to {fileName}...");
     }
 
     private string FormatActivePresetDisplay(string activePresetPath)
@@ -1645,7 +2219,7 @@ public sealed class PresetComposerView
                     ImGui.PushStyleColor(ImGuiCol.Text, StudioTheme.AccentColor);
                 if (ImGui.Selectable($"  {file.FileName}##{file.FullPath}", isSelected))
                 {
-                    SelectPresetFromExplorer(composerIpc, cfg, file.FullPath, file.FileName, saveConfig);
+                    RequestSwitchPresetFromExplorer(composerIpc, cfg, file.FullPath, file.FileName, saveConfig);
                     ImGui.CloseCurrentPopup();
                 }
                 if (isSelected)
@@ -1666,26 +2240,69 @@ public sealed class PresetComposerView
         SafeShellHelper.TryOpenDirectory(dir, createIfMissing: false, out _);
     }
 
-    private void EnsurePresetListScanned(string activePresetPath, string reshadeBasePath, bool force)
+    // ========================================================================
+    //  ASYNC ZERO-STUTTER BACKGROUND PRESET SCANNER
+    // ========================================================================
+    private void EnsurePresetListScannedAsync(string activePresetPath, string reshadeBasePath, bool force)
     {
+        if (_disposed)
+            return;
+
         string activeDir = !string.IsNullOrWhiteSpace(activePresetPath)
             ? (Path.GetDirectoryName(activePresetPath) ?? string.Empty)
             : string.Empty;
 
         long now = Environment.TickCount64;
         if (!force
-            && _presetEntries.Count > 0
+            && _scanSnapshot.Entries.Count > 0
             && string.Equals(activeDir, _lastScannedDir, StringComparison.OrdinalIgnoreCase)
             && (now - _lastPresetScanMs) < 15000)
             return;
 
+        if (!force && Volatile.Read(ref _presetScanInFlight) != 0)
+            return;
+
         _lastScannedDir = activeDir;
         _lastPresetScanMs = now;
-        _presetRoots.Clear();
-        _presetEntries.Clear();
 
-        // Discover canonical root preset directories without duplicating nested subfolders
+        // Cancel any previous scan cleanly and start a new background Task.Run
+        try { _presetScanCts?.Cancel(); } catch { }
+        try { _presetScanCts?.Dispose(); } catch { }
+        var cts = new CancellationTokenSource();
+        _presetScanCts = cts;
+        CancellationToken ct = cts.Token;
+        int myGen = Interlocked.Increment(ref _presetScanGeneration);
+        Interlocked.Exchange(ref _presetScanInFlight, 1);
+
+        string baseCopy = reshadeBasePath;
+        string activeDirCopy = activeDir;
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                PresetScanSnapshot built = BuildPresetScanSnapshot(activeDirCopy, baseCopy, ct);
+                if (!ct.IsCancellationRequested && !_disposed && Volatile.Read(ref _presetScanGeneration) == myGen)
+                {
+                    _scanSnapshot = built;
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch { }
+            finally
+            {
+                if (Volatile.Read(ref _presetScanGeneration) == myGen)
+                    Interlocked.Exchange(ref _presetScanInFlight, 0);
+            }
+        }, ct);
+    }
+
+    private static PresetScanSnapshot BuildPresetScanSnapshot(string activeDir, string reshadeBasePath, CancellationToken ct)
+    {
+        var roots = new List<PresetTreeNode>();
+        var entries = new List<PresetFileEntry>();
         var candidateRoots = new List<string>();
+
         void AddRoot(string? p)
         {
             if (string.IsNullOrWhiteSpace(p) || !Directory.Exists(p))
@@ -1702,7 +2319,6 @@ public sealed class PresetComposerView
                 AddRoot(Path.Combine(reshadeBasePath, sub));
         }
 
-        // If active preset lives outside standard preset roots, include its parent folder (or root)
         if (!string.IsNullOrWhiteSpace(activeDir) && Directory.Exists(activeDir))
         {
             string fullActiveDir = Path.GetFullPath(activeDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
@@ -1713,12 +2329,12 @@ public sealed class PresetComposerView
                 AddRoot(fullActiveDir);
         }
 
-        // Also check top-level .ini presets directly in reshadeBasePath (non-recursive)
         var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        const int maxFiles = 1024;
+        const int maxFiles = 8192;
 
         foreach (string rootDir in candidateRoots)
         {
+            ct.ThrowIfCancellationRequested();
             var rootNode = new PresetTreeNode
             {
                 Name = Path.GetFileName(rootDir),
@@ -1729,7 +2345,8 @@ public sealed class PresetComposerView
             {
                 foreach (string file in Directory.EnumerateFiles(rootDir, "*.ini", SearchOption.AllDirectories))
                 {
-                    if (_presetEntries.Count >= maxFiles)
+                    ct.ThrowIfCancellationRequested();
+                    if (entries.Count >= maxFiles)
                         break;
 
                     string name = Path.GetFileName(file);
@@ -1749,25 +2366,28 @@ public sealed class PresetComposerView
                         : Path.Combine(rootNode.Name, relDir);
 
                     var entry = new PresetFileEntry(file, name, displayRel);
-                    _presetEntries.Add(entry);
+                    entries.Add(entry);
                     InsertIntoTree(rootNode, relDir, entry);
                 }
             }
+            catch (OperationCanceledException) { throw; }
             catch { }
 
             SortAndCountTree(rootNode);
             if (rootNode.TotalFileCount > 0)
-                _presetRoots.Add(rootNode);
+                roots.Add(rootNode);
         }
 
-        if (!string.IsNullOrWhiteSpace(reshadeBasePath) && Directory.Exists(reshadeBasePath) && _presetEntries.Count < maxFiles)
+        if (!string.IsNullOrWhiteSpace(reshadeBasePath) && Directory.Exists(reshadeBasePath) && entries.Count < maxFiles)
         {
+            ct.ThrowIfCancellationRequested();
             string baseFull = Path.GetFullPath(reshadeBasePath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             var baseNode = new PresetTreeNode { Name = "ReShade Root", FullDir = baseFull };
             try
             {
                 foreach (string file in Directory.EnumerateFiles(baseFull, "*.ini", SearchOption.TopDirectoryOnly))
                 {
+                    ct.ThrowIfCancellationRequested();
                     string name = Path.GetFileName(file);
                     if (name.Equals("ReShade.ini", StringComparison.OrdinalIgnoreCase)
                         || name.Equals("GShade.ini", StringComparison.OrdinalIgnoreCase))
@@ -1775,18 +2395,20 @@ public sealed class PresetComposerView
                     if (!seenFiles.Add(file))
                         continue;
                     var entry = new PresetFileEntry(file, name, "ReShade Root");
-                    _presetEntries.Add(entry);
+                    entries.Add(entry);
                     baseNode.Files.Add(entry);
                 }
             }
+            catch (OperationCanceledException) { throw; }
             catch { }
 
             SortAndCountTree(baseNode);
             if (baseNode.TotalFileCount > 0)
-                _presetRoots.Add(baseNode);
+                roots.Add(baseNode);
         }
 
-        _presetEntries.Sort((a, b) => string.Compare(a.FileName, b.FileName, StringComparison.OrdinalIgnoreCase));
+        entries.Sort((a, b) => string.Compare(a.FileName, b.FileName, StringComparison.OrdinalIgnoreCase));
+        return new PresetScanSnapshot(roots, entries);
     }
 
     private static void InsertIntoTree(PresetTreeNode root, string relDir, PresetFileEntry entry)
@@ -1837,5 +2459,14 @@ public sealed class PresetComposerView
     {
         _statusToast = message;
         _statusToastUntilMs = Environment.TickCount64 + 4500;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        try { _presetScanCts?.Cancel(); } catch { }
+        try { _presetScanCts?.Dispose(); } catch { }
+        _presetScanCts = null;
     }
 }

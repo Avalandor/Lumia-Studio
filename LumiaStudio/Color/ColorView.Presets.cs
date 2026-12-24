@@ -497,12 +497,14 @@ public sealed partial class ColorView
             }
         }
         ImGui.EndChild();
-        ImGui.TextDisabled("Double-click to load. Ctrl/Shift+Click to multi-select, right-click to Move / Delete, or right-click folder to color.");
+        ImGui.PushStyleColor(ImGuiCol.Text, StudioTheme.UiTextMuted);
+        ImGui.TextWrapped("Double-click to load · Ctrl/Shift+Click to multi-select · Right-click to Move / Delete or color a folder.");
+        ImGui.PopStyleColor();
 
         if (!string.IsNullOrEmpty(_statusToast))
         {
-            ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(0.45f, 0.85f, 1f, 1f));
-            ImGui.TextUnformatted(_statusToast);
+            ImGui.PushStyleColor(ImGuiCol.Text, StudioTheme.AdaptText(new Vector4(0.45f, 0.85f, 1f, 1f)));
+            ImGui.TextWrapped(_statusToast);
             ImGui.PopStyleColor();
         }
     }

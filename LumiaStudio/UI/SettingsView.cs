@@ -125,7 +125,7 @@ public sealed class SettingsView
         ImGui.Separator();
         ImGui.Spacing();
 
-        if (!ImGui.BeginChild("##StudioSettingsScroll", Vector2.Zero, false))
+        if (!StudioTheme.BeginScrollChild("##StudioSettingsScroll", Vector2.Zero))
         {
             ImGui.EndChild();
             return;
@@ -1031,8 +1031,9 @@ public sealed class SettingsView
         double now = ImGui.GetTime();
         if (now < _confirmResetUntil)
         {
-            ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.68f, 0.18f, 0.18f, 1f));
+            ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.70f, 0.18f, 0.18f, 1f));
             ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.82f, 0.24f, 0.24f, 1f));
+            ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1.00f, 1.00f, 1.00f, 1f));
             if (ImGui.Button("Confirm Reset Settings to Defaults?"))
             {
                 cfg.ResetToDefaults();
@@ -1042,7 +1043,7 @@ public sealed class SettingsView
                 _confirmResetUntil = 0;
                 _toast = "All Studio settings reset to factory defaults.";
             }
-            ImGui.PopStyleColor(2);
+            ImGui.PopStyleColor(3);
             ImGui.SameLine();
             if (ImGui.Button("Cancel")) _confirmResetUntil = 0;
         }

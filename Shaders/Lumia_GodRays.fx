@@ -1,6 +1,6 @@
 /*
-    Lumia_GodRays.fx (v1.3.1) - Screen-space God Ray / Light Shaft & Atmospheric Mist shader for ReShade / Lumia Studio
-    @version v1.1.1
+    Lumia_GodRays.fx (v1.3.3) - Screen-space God Ray / Light Shaft & Atmospheric Mist shader for ReShade / Lumia Studio
+    @version v1.3.3
     Dual-Mode Architecture:
       - HGR_Active == 0: 100% Standalone ReShade UI mode (all ReShade sliders work independently)
       - HGR_Active == 1: Driven live by Lumia Studio Plugin via Bridge Channel 5 (3D Light / World tracking)
@@ -15,6 +15,8 @@
 */
 
 #include "ReShade.fxh"
+
+#define HGR_ASPECT (float(BUFFER_WIDTH) * BUFFER_RCP_HEIGHT)
 
 // ---------------------------------------------------------------- Bridge Channel 5 Uniforms (Hidden)
 uniform int    HGR_Active   < hidden = true; > = 0; // 0 = Standalone ReShade UI, 1 = Bridge Active, 2 = Bridge Standby/OFF
@@ -249,12 +251,12 @@ float2 EffRayDirScreen()
 float2 EffRayDirUV()
 {
     float2 d = EffRayDirScreen();
-    return float2(d.x / BUFFER_ASPECT_RATIO, d.y);
+    return float2(d.x / HGR_ASPECT, d.y);
 }
 
 // ---------------------------------------------------------------- Textures & Samplers
-// Using R11G11B10F (32-bit HDR) instead of RGBA16F (64-bit) to cut VRAM and bandwidth usage by 50%
-texture GR_BrightTex { Width = BUFFER_WIDTH / 2; Height = BUFFER_HEIGHT / 2; Format = R11G11B10F; };
+// Using RGBA16F (64-bit HDR) for universal ReShade / GShade compatibility
+texture GR_BrightTex { Width = BUFFER_WIDTH / 2; Height = BUFFER_HEIGHT / 2; Format = RGBA16F; };
 sampler GR_Bright
 {
     Texture = GR_BrightTex;
@@ -262,7 +264,7 @@ sampler GR_Bright
     MagFilter = LINEAR; MinFilter = LINEAR; MipFilter = LINEAR;
 };
 
-texture GR_RaysTempTex { Width = BUFFER_WIDTH / 2; Height = BUFFER_HEIGHT / 2; Format = R11G11B10F; };
+texture GR_RaysTempTex { Width = BUFFER_WIDTH / 2; Height = BUFFER_HEIGHT / 2; Format = RGBA16F; };
 sampler GR_RaysTemp
 {
     Texture = GR_RaysTempTex;
@@ -270,7 +272,7 @@ sampler GR_RaysTemp
     MagFilter = LINEAR; MinFilter = LINEAR; MipFilter = LINEAR;
 };
 
-texture GR_RaysTex { Width = BUFFER_WIDTH / 2; Height = BUFFER_HEIGHT / 2; Format = R11G11B10F; };
+texture GR_RaysTex { Width = BUFFER_WIDTH / 2; Height = BUFFER_HEIGHT / 2; Format = RGBA16F; };
 sampler GR_Rays
 {
     Texture = GR_RaysTex;
@@ -294,9 +296,9 @@ float3 ToSRGB(float3 c)
 float3 SanitizeColor(float3 c)
 {
     return float3(
-        (c.r > 0.0 && c.r < 64.0) ? c.r : 0.0,
-        (c.g > 0.0 && c.g < 64.0) ? c.g : 0.0,
-        (c.b > 0.0 && c.b < 64.0) ? c.b : 0.0
+        (c.r > 0.0 && c.r < 1e20) ? min(c.r, 64.0) : 0.0,
+        (c.g > 0.0 && c.g < 1e20) ? min(c.g, 64.0) : 0.0,
+        (c.b > 0.0 && c.b < 1e20) ? min(c.b, 64.0) : 0.0
     );
 }
 
@@ -304,8 +306,16 @@ float3 SanitizeColor(float3 c)
 float2 GetAspectCorrectedDelta(float2 uvA, float2 uvB)
 {
     float2 diff = uvA - uvB;
-    diff.x *= BUFFER_ASPECT_RATIO;
+    diff.x *= HGR_ASPECT;
     return diff;
+}
+
+// Aspect-corrected normalized [0..1] directional projection aligned with EffRayDirScreen()
+float GetDirectionalEdgeProj(float2 uv, float2 dir)
+{
+    float2 p = GetAspectCorrectedDelta(uv, float2(0.5, 0.5));
+    float  halfSpan = abs(dir.x) * (0.5 * HGR_ASPECT) + abs(dir.y) * 0.5;
+    return dot(p, dir) / max(2.0 * halfSpan, 1e-4) + 0.5;
 }
 
 // Interleaved Gradient Noise (Jorge Jimenez) for high-frequency spatial dithering
@@ -350,6 +360,7 @@ float3 SampleBrightTap(float2 tapUV, float threshold, float softness, bool useDe
     float luma = dot(srgb, float3(0.2126, 0.7152, 0.0722));
     float mask = smoothstep(threshold, threshold + softness, luma);
 
+    [branch]
     if (useDepth)
     {
         float depth = ReShade::GetLinearizedDepth(tapUV);
@@ -363,8 +374,11 @@ float3 SampleBrightTap(float2 tapUV, float threshold, float softness, bool useDe
 // ---------------------------------------------------------------- Passes
 float4 PS_BrightPass(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 {
-    if (HGR_Active == 2 || (HGR_Active == 1 && EffIntensity() <= 1e-4 && EffDebugView() == 0))
-        return float4(0.0, 0.0, 0.0, 1.0);
+    [branch]
+    if (HGR_Active == 2 || (EffIntensity() <= 1e-4 && EffDebugView() == 0))
+    {
+        discard;
+    }
 
     float threshold = EffThreshold();
     float softness = EffSoftness();
@@ -385,12 +399,13 @@ float4 PS_BrightPass(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     ) * 0.25;
 
     float radialMask = 1.0;
+    [branch]
     if (EffDirectionalMode())
     {
         if (sourceRadius < 1.85)
         {
             float2 dir = EffRayDirScreen();
-            float edgeProj = dot(uv - 0.5, dir) + 0.5; // 1.0 at incoming edge, 0.0 at opposite edge
+            float edgeProj = GetDirectionalEdgeProj(uv, dir); // 1.0 at incoming edge, 0.0 at opposite edge
             float cutoff = 1.0 - saturate(sourceRadius * 0.55);
             radialMask = smoothstep(cutoff - 0.15, cutoff + 0.25, edgeProj);
         }
@@ -408,8 +423,11 @@ float4 PS_BrightPass(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 // Pass 1 of 2-Pass Geometric Radial / Hierarchical Directional Blur (fine micro-steps)
 float4 PS_RadialBlur1(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 {
-    if (HGR_Active == 2 || (HGR_Active == 1 && EffIntensity() <= 1e-4 && EffDebugView() == 0))
-        return float4(0.0, 0.0, 0.0, 1.0);
+    [branch]
+    if (HGR_Active == 2 || (EffIntensity() <= 1e-4 && EffDebugView() == 0))
+    {
+        discard;
+    }
 
     int samples = EffSamples();
     int N1 = max(8, samples / 2);
@@ -419,6 +437,7 @@ float4 PS_RadialBlur1(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Targe
     float illum = 1.0;
     float3 sum = 0.0;
 
+    [branch]
     if (EffDirectionalMode())
     {
         float totalReach = EffDensity() * 0.55;
@@ -439,8 +458,8 @@ float4 PS_RadialBlur1(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Targe
         return float4(SanitizeColor(sum / (float)N1), 1.0);
     }
 
-    float totalScale = exp(-EffDensity() * 2.5);
-    float stepScale1 = pow(totalScale, 1.0 / totalEff);
+    float densityStep1 = -EffDensity() * 2.5 / totalEff;
+    float stepScale1   = exp(densityStep1);
 
     float2 lightPos = EffLightPos();
     float2 vec = uv - lightPos;
@@ -448,7 +467,7 @@ float4 PS_RadialBlur1(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Targe
     if (EffUseJitter())
     {
         float jitter = GetInterleavedGradientNoise(pos.xy);
-        curScale = pow(stepScale1, jitter);
+        curScale = exp(densityStep1 * jitter);
     }
 
     [loop]
@@ -473,18 +492,21 @@ float4 PS_RadialBlur1(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Targe
 // Pass 2 of 2-Pass Geometric Radial / Hierarchical Directional Blur (coarse macro-steps)
 float4 PS_RadialBlur2(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 {
-    if (HGR_Active == 2 || (HGR_Active == 1 && EffIntensity() <= 1e-4 && EffDebugView() == 0))
-        return float4(0.0, 0.0, 0.0, 1.0);
+    [branch]
+    if (HGR_Active == 2 || (EffIntensity() <= 1e-4 && EffDebugView() == 0))
+    {
+        discard;
+    }
 
     int samples = EffSamples();
     int N1 = max(8, samples / 2);
     int N2 = max(8, samples - N1);
     float totalEff = (float)(N1 * N2);
-    float stepDecay1 = pow(max(0.0001, EffDecay()), 64.0 / totalEff);
-    float stepDecay2 = pow(stepDecay1, (float)N1);
+    float stepDecay2 = pow(max(0.0001, EffDecay()), 64.0 / (float)N2);
     float illum = 1.0;
     float3 sum = 0.0;
 
+    [branch]
     if (EffDirectionalMode())
     {
         float totalReach = EffDensity() * 0.55;
@@ -508,8 +530,7 @@ float4 PS_RadialBlur2(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Targe
         return float4(SanitizeColor(sum * atten), 1.0);
     }
 
-    float totalScale = exp(-EffDensity() * 2.5);
-    float stepScale2 = pow(totalScale, (float)N1 / totalEff);
+    float stepScale2 = exp(-EffDensity() * 2.5 * (float)N1 / totalEff);
 
     float2 lightPos = EffLightPos();
     float2 vec = uv - lightPos;
@@ -564,6 +585,7 @@ float3 SampleRaysUpsampled(float2 uv, float centerDepth, bool useDepthEdge, floa
     float f01 = (1.0 - fracUV.x) * fracUV.y;
     float f11 = fracUV.x         * fracUV.y;
 
+    [branch]
     if (useDepthEdge && bilateralSharpness > 0.0)
     {
         float invD = rcp(centerDepth + 0.001);
@@ -597,6 +619,7 @@ float4 PS_Combine(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 {
     float3 baseColor = tex2Dlod(ReShade::BackBuffer, float4(uv, 0.0, 0.0)).rgb;
 
+    [branch]
     if (HGR_Active == 2)
         return float4(baseColor, 1.0);
 
@@ -606,10 +629,12 @@ float4 PS_Combine(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     float effIntensity = EffIntensity();
     float mistDensity = EffMistDensity();
 
+    [branch]
     if (debugView == 0 && !showLightPos && effIntensity <= 1e-4 && mistDensity <= 1e-4)
         return float4(baseColor, 1.0);
 
     // Debug View 1: Bright Pass Mask + Light Position Crosshair
+    [branch]
     if (debugView == 1)
     {
         float3 brightMask = SanitizeColor(tex2Dlod(GR_Bright, float4(uv, 0.0, 0.0)).rgb);
@@ -627,13 +652,14 @@ float4 PS_Combine(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 
     // Color gradient: neutral near light core/incoming edge, RayTint further along shafts
     float dist = EffDirectionalMode()
-        ? saturate(1.0 - (dot(uv - 0.5, EffRayDirScreen()) + 0.5))
+        ? saturate(1.0 - GetDirectionalEdgeProj(uv, EffRayDirScreen()))
         : length(GetAspectCorrectedDelta(uv, EffLightPos()));
     float3 rawTint = EffRayTint();
     float3 tint = linearWorkflow ? ToLinear(rawTint) : rawTint;
     float3 gradTint = lerp(float3(1.0, 1.0, 1.0), tint, lerp(1.0, saturate(dist * 1.5), EffCoreGradient()));
 
     float3 rays = float3(0.0, 0.0, 0.0);
+    [branch]
     if (effIntensity > 1e-4 || debugView == 2)
     {
         rays = SanitizeColor(SampleRaysUpsampled(uv, centerDepth, useDepthUp, EffBilateralSharpness()) * gradTint * effIntensity);
@@ -659,6 +685,7 @@ float4 PS_Combine(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     }
 
     // Debug View 2: Rays Only
+    [branch]
     if (debugView == 2)
     {
         float3 dbgRays = linearWorkflow ? ToSRGB(rays) : rays;
@@ -670,13 +697,14 @@ float4 PS_Combine(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     // Depth-Aware Atmospheric Mist / Haze (Perceptual sRGB Beer-Lambert aerial perspective + Mie Sun Scatter)
     // Blended in perceptual sRGB before linear GodRays so low densities stay smooth & natural in dark night scenes.
     float3 mistedBase = baseColor;
+    [branch]
     if (mistDensity > 1e-4)
     {
         float distM      = centerDepth * 120.0; // Matches OpticsDOF & ColorStudio far-plane meter scale
         float startM     = EffMistStartMeters();
         float rangeM     = EffMistRangeMeters();
         float tDepth     = saturate((distM - startM) / max(rangeM, 0.5));
-        float expFog     = 1.0 - exp(-pow(tDepth, 1.25) * pow(mistDensity, 1.35) * 2.4);
+        float expFog     = (tDepth > 1e-6) ? (1.0 - exp(-pow(tDepth, 1.25) * pow(max(mistDensity, 1e-6), 1.35) * 2.4)) : 0.0;
 
         // Vertical height fade: denser near lower frame/ground, softer toward upper sky
         float heightFade = EffMistHeightFade();
@@ -690,7 +718,7 @@ float4 PS_Combine(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 
         // Mie forward-scattering warms mist toward RayTint near the incoming light direction
         float sunScatter = EffMistSunScatter();
-        float sunAlign   = pow(saturate(1.0 - dist * 0.85), 2.2);
+        float sunAlign   = pow(max(saturate(1.0 - dist * 0.85), 1e-6), 2.2);
         float3 mistCol   = lerp(EffMistTint(), rawTint, saturate(sunAlign * sunScatter * 0.85));
 
         mistedBase = lerp(mistedBase, mistCol, mistFactor);
@@ -699,6 +727,7 @@ float4 PS_Combine(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     float3 workColor = linearWorkflow ? ToLinear(mistedBase) : mistedBase;
 
     float3 result;
+    [branch]
     if (EffScreenBlend())
     {
         // Exponential highlight roll-off preserves RayTint saturation instead of hard-clipping at 1.0
@@ -713,6 +742,7 @@ float4 PS_Combine(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     if (linearWorkflow)
         result = ToSRGB(result);
 
+    [branch]
     if (showLightPos)
         result = DrawCrosshair(result, uv);
 
@@ -722,7 +752,7 @@ float4 PS_Combine(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 // ---------------------------------------------------------------- Technique
 technique Lumia_GodRays
 <
-    ui_label = "Lumia God Rays & Mist v1.1.1";
+    ui_label = "Lumia God Rays & Mist v1.3.3";
     ui_tooltip = "Upgraded 2-pass geometric screen-space God Ray / Light Shaft & Depth-Aware Atmospheric Mist effect (Standalone + Lumia Studio Bridge).";
 >
 {

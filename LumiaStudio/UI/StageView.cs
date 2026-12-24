@@ -164,7 +164,10 @@ public sealed class StageView
                         shortLabel += "..";
                     }
                     Vector2 tsz = ImGui.CalcTextSize(shortLabel);
-                    uint tCol = ImGui.ColorConvertFloat4ToU32(selected ? new Vector4(1f, 1f, 1f, 1f) : new Vector4(0.84f, 0.86f, 0.92f, 0.92f));
+                    Vector4 labelCol = StudioTheme.IsLightTheme
+                        ? (selected ? StudioTheme.ResolveAccent(accent) : StudioTheme.UiTextPrimary)
+                        : (selected ? new Vector4(1f, 1f, 1f, 1f) : new Vector4(0.84f, 0.86f, 0.92f, 0.92f));
+                    uint tCol = ImGui.ColorConvertFloat4ToU32(labelCol);
                     dl.AddText(new Vector2(p0.X + (cardW - tsz.X) * 0.5f, imgMax.Y + 3f), tCol, shortLabel);
 
                     if (hovered)
@@ -242,7 +245,7 @@ public sealed class StageView
             vertPrevStatus, enableVertPrevShader,
             cfg, saveConfig, inGpose, drawPopoutTool, drawCompareTool);
 
-        if (ImGui.BeginChild("##StageWorkspaceScroll", Vector2.Zero, false))
+        if (StudioTheme.BeginScrollChild("##StageWorkspaceScroll", Vector2.Zero))
         {
             Action recordUndo = () => _history.PushSnapshot(stageState, particlesState, cfg);
             switch (_activeSubTab)
@@ -549,29 +552,29 @@ public sealed class StageView
         // Live Shader / Texture Status Banner
         if (status == ShaderConnectionStatus.BridgeNotInstalled)
         {
-            ImGui.TextColored(new Vector4(1.00f, 0.65f, 0.25f, 1f), "Bridge Channel 7 not connected. Restart FFXIV once to load LumiaStudioBridge.addon64.");
+            ImGui.TextColored(StudioTheme.StatusAmber, "Bridge Channel 7 not connected. Restart FFXIV once to load LumiaStudioBridge.addon64.");
         }
         else if (status == ShaderConnectionStatus.ShaderNotInstalled)
         {
-            ImGui.TextColored(new Vector4(1.00f, 0.55f, 0.35f, 1f), "Lumia_StageDepth.fx not installed yet.");
+            ImGui.TextColored(StudioTheme.StatusRed, "Lumia_StageDepth.fx not installed yet.");
             ImGui.SameLine(0, 8);
             if (ImGui.SmallButton("Open Shader Installer##sd_inst"))
                 openSettings();
         }
         else if (status == ShaderConnectionStatus.ShaderDisabled)
         {
-            ImGui.TextColored(new Vector4(1.00f, 0.78f, 0.30f, 1f), "Lumia_StageDepth.fx is disabled in ReShade.");
+            ImGui.TextColored(StudioTheme.StatusAmber, "Lumia_StageDepth.fx is disabled in ReShade.");
             ImGui.SameLine(0, 8);
             if (ImGui.SmallButton("1-Click Enable##sd_ena"))
                 enableShader();
         }
         else if (s.Enabled && s.GposeOnly && !inGpose)
         {
-            ImGui.TextColored(new Vector4(0.95f, 0.78f, 0.34f, 1f), "Standby: enter /gpose to activate Stage Depth.");
+            ImGui.TextColored(StudioTheme.StatusAmber, "Standby: enter /gpose to activate Stage Depth.");
         }
         else if (s.Enabled && s.BackdropMode == 0 && ipc != null && ipc.TexWidth > 0)
         {
-            ImGui.TextColored(new Vector4(0.36f, 0.92f, 0.58f, 1f), $"Live GPU Backdrop: {Path.GetFileName(s.SelectedImagePath)} ({ipc.TexWidth}x{ipc.TexHeight})");
+            ImGui.TextColored(StudioTheme.StatusGreen, $"Live GPU Backdrop: {Path.GetFileName(s.SelectedImagePath)} ({ipc.TexWidth}x{ipc.TexHeight})");
         }
 
         ImGui.Spacing();
@@ -598,7 +601,9 @@ public sealed class StageView
                 if (ImGui.SmallButton("Open StageBackdrops Folder##sd_dir"))
                     SafeShellHelper.TryOpenDirectory(s.BackdropDirectory, createIfMissing: true, out _);
 
-                ImGui.TextDisabled("Drop any .png / .jpg / .bmp into StageBackdrops — instant GPU swap, hover for preview!");
+                ImGui.PushStyleColor(ImGuiCol.Text, StudioTheme.UiTextMuted);
+                ImGui.TextWrapped("Drop any .png / .jpg / .bmp into StageBackdrops — instant GPU swap, hover for preview!");
+                ImGui.PopStyleColor();
 
                 DrawThumbnailGrid(
                     s.AvailableImages,
@@ -724,15 +729,12 @@ public sealed class StageView
                 }
             }
 
-            var dl = ImGui.GetWindowDrawList();
             for (int i = 0; i < presetNames.Length; i++)
             {
                 if (i > 0) ImGui.SameLine(0f, gap);
                 bool isActive = (activePreset == i);
-                Vector2 p0 = ImGui.GetCursorScreenPos();
-                Vector2 sz = new(pillW, 24f);
-
-                if (ImGui.InvisibleButton($"##sd_bw_p_{i}", sz))
+                Vector4 pillAccent = i >= 2 ? new Vector4(0.96f, 0.72f, 0.34f, 1f) : hdrViolet;
+                if (StudioTheme.DrawOptionPill($"##sd_bw_p_{i}", presetNames[i], new Vector2(pillW, 24f), isActive, pillAccent, presetTips[i]))
                 {
                     var pv = presetVals[i];
                     s.BlurRadius = pv.blur;
@@ -742,27 +744,6 @@ public sealed class StageView
                     if (i == 0)
                         s.ShowLightWrapPreview = false;
                 }
-
-                bool hov = ImGui.IsItemHovered();
-                Vector4 pillAccent = i >= 2 ? new Vector4(0.96f, 0.72f, 0.34f, 1f) : hdrViolet;
-                Vector4 bg = isActive
-                    ? new Vector4(pillAccent.X, pillAccent.Y, pillAccent.Z, 0.22f)
-                    : (hov ? new Vector4(0.18f, 0.20f, 0.27f, 0.96f) : new Vector4(0.12f, 0.14f, 0.19f, 0.92f));
-                Vector4 brd = isActive
-                    ? new Vector4(pillAccent.X, pillAccent.Y, pillAccent.Z, 0.82f)
-                    : new Vector4(0.28f, 0.31f, 0.40f, hov ? 0.72f : 0.50f);
-                Vector4 txt = isActive
-                    ? pillAccent
-                    : (hov ? new Vector4(0.95f, 0.97f, 1f, 1f) : new Vector4(0.72f, 0.76f, 0.85f, 0.94f));
-
-                dl.AddRectFilled(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(bg), 4.5f);
-                dl.AddRect(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(brd), 4.5f);
-                Vector2 ts = ImGui.CalcTextSize(presetNames[i]);
-                dl.AddText(new Vector2(p0.X + (sz.X - ts.X) * 0.5f, p0.Y + (sz.Y - ts.Y) * 0.5f),
-                    ImGui.ColorConvertFloat4ToU32(txt), presetNames[i]);
-
-                if (hov)
-                    ImGui.SetTooltip(presetTips[i]);
             }
 
             ImGui.Spacing();
@@ -885,25 +866,25 @@ public sealed class StageView
         // Status banner
         if (status == ShaderConnectionStatus.BridgeNotInstalled)
         {
-            ImGui.TextColored(new Vector4(1.00f, 0.65f, 0.25f, 1f), "Bridge Channel 9 not connected. Restart FFXIV once to load LumiaStudioBridge.addon64.");
+            ImGui.TextColored(StudioTheme.StatusAmber, "Bridge Channel 9 not connected. Restart FFXIV once to load LumiaStudioBridge.addon64.");
         }
         else if (status == ShaderConnectionStatus.ShaderNotInstalled)
         {
-            ImGui.TextColored(new Vector4(1.00f, 0.55f, 0.35f, 1f), "Lumia_Particles.fx not installed yet.");
+            ImGui.TextColored(StudioTheme.StatusRed, "Lumia_Particles.fx not installed yet.");
             ImGui.SameLine(0, 8);
             if (ImGui.SmallButton("Open Shader Installer##pt_inst"))
                 openSettings();
         }
         else if (status == ShaderConnectionStatus.ShaderDisabled)
         {
-            ImGui.TextColored(new Vector4(1.00f, 0.78f, 0.30f, 1f), "Lumia_Particles.fx is disabled in ReShade.");
+            ImGui.TextColored(StudioTheme.StatusAmber, "Lumia_Particles.fx is disabled in ReShade.");
             ImGui.SameLine(0, 8);
             if (ImGui.SmallButton("1-Click Enable##pt_ena"))
                 enableShader();
         }
         else if (p.Enabled && p.GposeOnly && !inGpose)
         {
-            ImGui.TextColored(new Vector4(0.95f, 0.78f, 0.34f, 1f), "Standby: enter /gpose to activate 3D Particles.");
+            ImGui.TextColored(StudioTheme.StatusAmber, "Standby: enter /gpose to activate 3D Particles.");
         }
 
         ImGui.Spacing();
@@ -931,7 +912,9 @@ public sealed class StageView
                 if (ImGui.SmallButton("Open ParticleSprites Folder##pt_dir"))
                     SafeShellHelper.TryOpenDirectory(p.SpriteDirectory, createIfMissing: true, out _);
 
-                ImGui.TextDisabled("Drop any transparent .png into ParticleSprites — instant GPU swap, hover for preview!");
+                ImGui.PushStyleColor(ImGuiCol.Text, StudioTheme.UiTextMuted);
+                ImGui.TextWrapped("Drop any transparent .png into ParticleSprites — instant GPU swap, hover for preview!");
+                ImGui.PopStyleColor();
 
                 DrawThumbnailGrid(
                     p.AvailableSprites,
