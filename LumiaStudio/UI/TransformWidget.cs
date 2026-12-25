@@ -82,11 +82,22 @@ public sealed class TransformWidget
         Vector2 boxMin = ImGui.GetCursorScreenPos();
         Vector2 boxMax = new(boxMin.X + availW, boxMin.Y + boxH);
 
-        dl.AddRectFilled(boxMin, boxMax, U32(0.14f, 0.15f, 0.17f, 0.96f), 6f);
-        dl.AddRect(boxMin, boxMax, U32(0.28f, 0.30f, 0.35f, 0.55f), 6f, ImDrawFlags.None, 1.0f);
+        bool isLight = StudioTheme.IsLightTheme;
+        var pal = StudioTheme.ActivePalette;
+
+        dl.AddRectFilled(boxMin, boxMax,
+            isLight
+                ? ImGui.ColorConvertFloat4ToU32(new Vector4(pal.ChildBg, 0.98f))
+                : U32(0.14f, 0.15f, 0.17f, 0.96f), 6f);
+        dl.AddRect(boxMin, boxMax,
+            isLight
+                ? U32(0.118f, 0.176f, 0.290f, 0.24f)
+                : U32(0.28f, 0.30f, 0.35f, 0.55f), 6f, ImDrawFlags.None, 1.0f);
 
         if (!string.IsNullOrEmpty(headerBadge))
-            dl.AddText(boxMin + new Vector2(8f, 6f), U32(0.68f, 0.72f, 0.80f, 0.85f), headerBadge);
+            dl.AddText(boxMin + new Vector2(8f, 6f),
+                isLight ? ImGui.ColorConvertFloat4ToU32(StudioTheme.UiTextSecondary) : U32(0.68f, 0.72f, 0.80f, 0.85f),
+                headerBadge);
 
         Vector2 center = new(boxMin.X + availW * 0.5f, boxMin.Y + boxH * 0.5f + 3f);
         float sphereR = 44f;
@@ -97,8 +108,14 @@ public sealed class TransformWidget
         float px = boxMax.X - 6f;
         string[] lockLabels = ["Z", "Y", "X", "Free"];
         int[] lockValues    = [2, 1, 0, -1];
-        Vector4[] lockCols  =
-        [
+        Vector4[] lockCols  = isLight
+        ? [
+            new(0.14f, 0.38f, 0.86f, 1f),
+            new(0.04f, 0.54f, 0.30f, 1f),
+            new(0.78f, 0.16f, 0.18f, 1f),
+            new(0.18f, 0.24f, 0.35f, 1f),
+        ]
+        : [
             new(0.26f, 0.54f, 1.00f, 1f),
             new(0.20f, 0.90f, 0.30f, 1f),
             new(0.95f, 0.28f, 0.24f, 1f),
@@ -120,10 +137,23 @@ public sealed class TransformWidget
             Vector4 ac = lockCols[p];
             Vector2 pMin = new(px, pillY);
             Vector2 pMax = new(px + pw, pillY + pillH);
-            dl.AddRectFilled(pMin, pMax, U32(activePill ? ac.X * 0.32f : 0.10f, activePill ? ac.Y * 0.32f : 0.11f, activePill ? ac.Z * 0.32f : 0.14f, 0.95f), 3.5f);
-            dl.AddRect(pMin, pMax, U32(ac.X, ac.Y, ac.Z, activePill ? 0.95f : (hovP ? 0.75f : 0.32f)), 3.5f, ImDrawFlags.None, activePill ? 1.3f : 1.0f);
-            var ts = ImGui.CalcTextSize(lockLabels[p]);
-            dl.AddText(pMin + (new Vector2(pw, pillH) - ts) * 0.5f, U32(activePill ? 1f : ac.X, activePill ? 1f : ac.Y, activePill ? 1f : ac.Z, activePill ? 1f : 0.88f), lockLabels[p]);
+            if (isLight)
+            {
+                uint pBg = activePill
+                    ? U32(pal.CardTop.X * 0.82f + ac.X * 0.18f, pal.CardTop.Y * 0.82f + ac.Y * 0.18f, pal.CardTop.Z * 0.82f + ac.Z * 0.18f, 1.0f)
+                    : (hovP ? U32(pal.ButtonBg.X * 0.94f, pal.ButtonBg.Y * 0.94f, pal.ButtonBg.Z * 0.94f, 1.0f) : U32(pal.ButtonBg.X, pal.ButtonBg.Y, pal.ButtonBg.Z, 0.96f));
+                dl.AddRectFilled(pMin, pMax, pBg, 3.5f);
+                dl.AddRect(pMin, pMax, U32(ac.X, ac.Y, ac.Z, activePill ? 0.88f : (hovP ? 0.65f : 0.34f)), 3.5f, ImDrawFlags.None, activePill ? 1.3f : 1.0f);
+                var ts = ImGui.CalcTextSize(lockLabels[p]);
+                dl.AddText(pMin + (new Vector2(pw, pillH) - ts) * 0.5f, U32(ac.X, ac.Y, ac.Z, 1.0f), lockLabels[p]);
+            }
+            else
+            {
+                dl.AddRectFilled(pMin, pMax, U32(activePill ? ac.X * 0.32f : 0.10f, activePill ? ac.Y * 0.32f : 0.11f, activePill ? ac.Z * 0.32f : 0.14f, 0.95f), 3.5f);
+                dl.AddRect(pMin, pMax, U32(ac.X, ac.Y, ac.Z, activePill ? 0.95f : (hovP ? 0.75f : 0.32f)), 3.5f, ImDrawFlags.None, activePill ? 1.3f : 1.0f);
+                var ts = ImGui.CalcTextSize(lockLabels[p]);
+                dl.AddText(pMin + (new Vector2(pw, pillH) - ts) * 0.5f, U32(activePill ? 1f : ac.X, activePill ? 1f : ac.Y, activePill ? 1f : ac.Z, activePill ? 1f : 0.88f), lockLabels[p]);
+            }
             px -= 3f;
         }
 
@@ -265,14 +295,22 @@ public sealed class TransformWidget
 
         int highlightAxis = _sphereDragging ? _dragAxis : (sphereHov ? hoveredAxis : _lockedAxis);
 
-        // Draw dark shaded sphere body
-        dl.AddCircleFilled(center, sphereR, U32(0.09f, 0.10f, 0.12f, 0.98f), 48);
-        dl.AddCircleFilled(center - new Vector2(sphereR * 0.14f, sphereR * 0.14f), sphereR * 0.72f, U32(0.18f, 0.19f, 0.22f, 0.35f), 36);
+        // Draw shaded sphere body (ceramic light sphere on Daylight Paper, dark obsidian sphere on Dark Themes)
+        if (isLight)
+        {
+            dl.AddCircleFilled(center, sphereR, U32(0.875f, 0.898f, 0.933f, 0.98f), 48);
+            dl.AddCircleFilled(center - new Vector2(sphereR * 0.16f, sphereR * 0.16f), sphereR * 0.72f, U32(1.00f, 1.00f, 1.00f, 0.62f), 36);
+        }
+        else
+        {
+            dl.AddCircleFilled(center, sphereR, U32(0.09f, 0.10f, 0.12f, 0.98f), 48);
+            dl.AddCircleFilled(center - new Vector2(sphereR * 0.14f, sphereR * 0.14f), sphereR * 0.72f, U32(0.18f, 0.19f, 0.22f, 0.35f), 36);
+        }
 
         // Draw X (Red), Y (Green), Z (Blue) 3D great-circle rings matched 1:1 to Viewport ImGuizmo!
-        DrawAxisRing(dl, center, sphereR, cR, cU, cF, hasCamera, 0, new Vector3(0.95f, 0.22f, 0.22f), highlightAxis);
-        DrawAxisRing(dl, center, sphereR, cR, cU, cF, hasCamera, 1, new Vector3(0.16f, 0.90f, 0.28f), highlightAxis);
-        DrawAxisRing(dl, center, sphereR, cR, cU, cF, hasCamera, 2, new Vector3(0.24f, 0.50f, 1.00f), highlightAxis);
+        DrawAxisRing(dl, center, sphereR, cR, cU, cF, hasCamera, 0, isLight ? new Vector3(0.84f, 0.16f, 0.18f) : new Vector3(0.95f, 0.22f, 0.22f), highlightAxis);
+        DrawAxisRing(dl, center, sphereR, cR, cU, cF, hasCamera, 1, isLight ? new Vector3(0.04f, 0.60f, 0.28f) : new Vector3(0.16f, 0.90f, 0.28f), highlightAxis);
+        DrawAxisRing(dl, center, sphereR, cR, cU, cF, hasCamera, 2, isLight ? new Vector3(0.14f, 0.40f, 0.88f) : new Vector3(0.24f, 0.50f, 1.00f), highlightAxis);
 
         // Live light aim-direction needle (matches viewport light direction arrow!)
         if (aimDirWorld.HasValue && aimDirWorld.Value.LengthSquared() > 1e-6f)
@@ -283,14 +321,19 @@ public sealed class TransformWidget
             Vector3 pAim = WorldToCameraSpace(aimWorld, cR, cU, cF, hasCamera);
             Vector2 tip = center + new Vector2(pAim.X, -pAim.Y) * (sphereR * 0.80f);
             bool front = pAim.Z >= 0f;
-            dl.AddLine(center, tip, U32(1.00f, 0.84f, 0.38f, front ? 0.92f : 0.42f), front ? 2.2f : 1.4f);
-            dl.AddCircleFilled(tip, front ? 3.4f : 2.5f, U32(1.00f, 0.90f, 0.52f, front ? 1.00f : 0.50f), 14);
-            dl.AddCircleFilled(center, 2.4f, U32(1.00f, 0.84f, 0.38f, 0.95f), 12);
+            Vector3 needleCol = isLight ? new Vector3(0.76f, 0.45f, 0.00f) : new Vector3(1.00f, 0.84f, 0.38f);
+            Vector3 tipCol    = isLight ? new Vector3(0.86f, 0.52f, 0.00f) : new Vector3(1.00f, 0.90f, 0.52f);
+            dl.AddLine(center, tip, U32(needleCol.X, needleCol.Y, needleCol.Z, front ? 0.95f : 0.45f), front ? 2.2f : 1.4f);
+            dl.AddCircleFilled(tip, front ? 3.4f : 2.5f, U32(tipCol.X, tipCol.Y, tipCol.Z, front ? 1.00f : 0.52f), 14);
+            dl.AddCircleFilled(center, 2.4f, U32(needleCol.X, needleCol.Y, needleCol.Z, 0.95f), 12);
         }
 
-        // Crisp white outer trackball ring
+        // Crisp outer trackball ring
         bool rimHi = highlightAxis == 3;
-        dl.AddCircle(center, sphereR, U32(0.96f, 0.97f, 1.00f, rimHi ? 1.00f : (sphereHov || _sphereDragging ? 0.92f : 0.78f)), 48, rimHi ? 3.2f : 2.0f);
+        uint rimCol = isLight
+            ? U32(0.22f, 0.29f, 0.41f, rimHi ? 1.00f : (sphereHov || _sphereDragging ? 0.88f : 0.65f))
+            : U32(0.96f, 0.97f, 1.00f, rimHi ? 1.00f : (sphereHov || _sphereDragging ? 0.92f : 0.78f));
+        dl.AddCircle(center, sphereR, rimCol, 48, rimHi ? 3.2f : 2.0f);
 
         // Bottom-left live axis indicator badge
         string axisBadge = highlightAxis switch
@@ -305,11 +348,11 @@ public sealed class TransformWidget
             axisBadge += " • 45°";
         Vector4 axisBadgeCol = highlightAxis switch
         {
-            0 => new(1.00f, 0.36f, 0.32f, 1f),
-            1 => new(0.28f, 0.96f, 0.42f, 1f),
-            2 => new(0.36f, 0.62f, 1.00f, 1f),
-            3 => new(1.00f, 1.00f, 1.00f, 1f),
-            _ => new(0.62f, 0.66f, 0.74f, 0.85f),
+            0 => isLight ? new(0.78f, 0.16f, 0.18f, 1f) : new(1.00f, 0.36f, 0.32f, 1f),
+            1 => isLight ? new(0.04f, 0.54f, 0.30f, 1f) : new(0.28f, 0.96f, 0.42f, 1f),
+            2 => isLight ? new(0.14f, 0.38f, 0.86f, 1f) : new(0.36f, 0.62f, 1.00f, 1f),
+            3 => StudioTheme.UiTextPrimary,
+            _ => isLight ? StudioTheme.UiTextSecondary : new(0.62f, 0.66f, 0.74f, 0.85f),
         };
         dl.AddText(new Vector2(boxMin.X + 8f, boxMax.Y - 19f), ImGui.ColorConvertFloat4ToU32(axisBadgeCol), axisBadge);
 
@@ -568,12 +611,13 @@ public sealed class TransformWidget
         string id, ref float val, float speed, float min, float max, string fmt, float width,
         Vector4 borderCol, string tooltip, ref bool beginUndo, ref bool numDragActive, ref bool rightClicked)
     {
+        bool isLight = StudioTheme.IsLightTheme;
         ImGui.PushStyleVar(ImGuiStyleVar.FrameBorderSize, 1.35f);
         ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 4.0f);
         ImGui.PushStyleColor(ImGuiCol.Border, borderCol);
-        ImGui.PushStyleColor(ImGuiCol.FrameBg, new Vector4(0.13f, 0.14f, 0.17f, 0.96f));
-        ImGui.PushStyleColor(ImGuiCol.FrameBgHovered, new Vector4(0.19f, 0.20f, 0.25f, 1.00f));
-        ImGui.PushStyleColor(ImGuiCol.FrameBgActive, new Vector4(0.22f, 0.24f, 0.30f, 1.00f));
+        ImGui.PushStyleColor(ImGuiCol.FrameBg, isLight ? new Vector4(0.99f, 0.99f, 1.00f, 1.00f) : new Vector4(0.13f, 0.14f, 0.17f, 0.96f));
+        ImGui.PushStyleColor(ImGuiCol.FrameBgHovered, isLight ? new Vector4(0.93f, 0.95f, 0.98f, 1.00f) : new Vector4(0.19f, 0.20f, 0.25f, 1.00f));
+        ImGui.PushStyleColor(ImGuiCol.FrameBgActive, isLight ? new Vector4(0.88f, 0.92f, 0.98f, 1.00f) : new Vector4(0.22f, 0.24f, 0.30f, 1.00f));
 
         ImGui.SetNextItemWidth(width);
         bool changed = ImGui.DragFloat(id, ref val, speed, min, max, fmt);

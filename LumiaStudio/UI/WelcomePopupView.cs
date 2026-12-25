@@ -42,12 +42,14 @@ public sealed class WelcomePopupView
         {
             if (visible)
             {
-                Vector4 colAccent = new(0.72f, 0.78f, 0.96f, 1.00f);
-                Vector4 colCyan   = new(0.38f, 0.86f, 1.00f, 1.00f);
-                Vector4 colMint   = new(0.32f, 0.94f, 0.62f, 1.00f);
-                Vector4 colGreen  = new(0.25f, 0.95f, 0.55f, 1.00f);
-                Vector4 colAmber  = new(1.00f, 0.78f, 0.22f, 1.00f);
-                Vector4 colRed    = new(1.00f, 0.42f, 0.35f, 1.00f);
+                bool light = StudioTheme.IsLightTheme;
+                Vector4 colAccent = light ? StudioTheme.ActiveAccent : new Vector4(0.72f, 0.78f, 0.96f, 1.00f);
+                Vector4 colCyan   = StudioTheme.AdaptText(new Vector4(0.38f, 0.86f, 1.00f, 1.00f));
+                Vector4 colMint   = StudioTheme.AdaptText(new Vector4(0.32f, 0.94f, 0.62f, 1.00f));
+                Vector4 colGreen  = StudioTheme.StatusGreen;
+                Vector4 colAmber  = StudioTheme.StatusAmber;
+                Vector4 colRed    = StudioTheme.StatusRed;
+                Vector4 colSlate  = light ? new Vector4(0.26f, 0.33f, 0.44f, 1.00f) : new Vector4(0.80f, 0.84f, 0.90f, 1.00f);
 
                 string pluginVer = typeof(Plugin).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
 
@@ -59,11 +61,11 @@ public sealed class WelcomePopupView
                 ImGui.Separator();
                 ImGui.Spacing();
 
-                // Reserve bottom footer height so action buttons always stay visible
-                float footerH = 66f;
+                // Reserve bottom footer height so action buttons + tip line always stay unclipped
+                float footerH = 82f;
                 float scrollH = MathF.Max(180f, ImGui.GetContentRegionAvail().Y - footerH);
 
-                if (ImGui.BeginChild("##LumiaWelcomeBody", new Vector2(0f, scrollH), false))
+                if (StudioTheme.BeginScrollChild("##LumiaWelcomeBody", new Vector2(0f, scrollH)))
                 {
                     // --- 0. Privacy Principle (Top Priority) ---
                     ImGui.TextColored(colGreen, "Your Privacy Comes First");
@@ -143,7 +145,7 @@ public sealed class WelcomePopupView
                         "Pick from 68 built-in Starter Looks & iconic camera styles, create creamy background blur (Optical DoF) with automatic face/eye focus, and fine-tune tone, glow, and color.");
                     DrawWorkspaceSummary(colMint, "Stage & Framing",
                         "Swap the backdrop behind your character (Stage Backdrops), add floating 3D Particles (sakura petals, snow, feathers, butterflies, fireflies), layer custom PNG Stickers & frames, preview upright portraits (Vertical Previewer + Auto-Crop), and use live Camera & Social Overlays.");
-                    DrawWorkspaceSummary(new Vector4(0.80f, 0.84f, 0.90f, 1.00f), "Settings",
+                    DrawWorkspaceSummary(colSlate, "Settings",
                         "One-click effect installer, GPose auto-open options, clean menu mode, and quick diagnostic tools.");
                 }
                 ImGui.EndChild();

@@ -263,14 +263,14 @@ public static class PresetGroupUi
                     : (held
                         ? new Vector4(p.ButtonBg.X * 0.90f, p.ButtonBg.Y * 0.90f, p.ButtonBg.Z * 0.90f, 1.00f)
                         : (hov
-                            ? new Vector4(p.ButtonBg.X * 0.94f, p.ButtonBg.Y * 0.94f, p.ButtonBg.Z * 0.94f, 1.00f)
-                            : new Vector4(0.906f, 0.925f, 0.957f, 1.00f)));
+                            ? new Vector4(p.ButtonBg.X * 0.95f, p.ButtonBg.Y * 0.95f, p.ButtonBg.Z * 0.95f, 1.00f)
+                            : new Vector4(p.ButtonBg.X, p.ButtonBg.Y, p.ButtonBg.Z, 1.00f)));
                 border = hov && enabled
-                    ? new Vector4(StudioTheme.ActiveAccent.X, StudioTheme.ActiveAccent.Y, StudioTheme.ActiveAccent.Z, 0.68f)
-                    : new Vector4(0.118f, 0.176f, 0.290f, enabled ? 0.25f : 0.14f);
+                    ? new Vector4(StudioTheme.ActiveAccent.X, StudioTheme.ActiveAccent.Y, StudioTheme.ActiveAccent.Z, 0.72f)
+                    : new Vector4(p.Border.X, p.Border.Y, p.Border.Z, enabled ? MathF.Max(0.32f, p.Border.W * 1.45f) : 0.16f);
                 fg = enabled
-                    ? (hov ? StudioTheme.UiTextPrimary : new Vector4(0.141f, 0.196f, 0.290f, 0.96f))
-                    : new Vector4(0.42f, 0.47f, 0.56f, 0.55f);
+                    ? (hov ? StudioTheme.UiTextPrimary : Vector4.Lerp(p.Text, p.TextDisabled, 0.18f))
+                    : new Vector4(p.TextDisabled.X, p.TextDisabled.Y, p.TextDisabled.Z, 0.58f);
             }
         }
         else if (accentTint.HasValue && enabled)
@@ -282,14 +282,19 @@ public static class PresetGroupUi
         }
         else
         {
-            bg = held ? new Vector4(0.20f, 0.22f, 0.29f, 0.96f)
-                : (hov && enabled ? new Vector4(0.18f, 0.20f, 0.27f, 0.96f) : new Vector4(0.12f, 0.13f, 0.18f, 0.92f));
+            bg = !enabled
+                ? new Vector4(p.FrameBg.X, p.FrameBg.Y, p.FrameBg.Z, 0.65f)
+                : (held
+                    ? new Vector4(MathF.Min(1f, p.ButtonBg.X * 1.25f), MathF.Min(1f, p.ButtonBg.Y * 1.25f), MathF.Min(1f, p.ButtonBg.Z * 1.25f), 0.96f)
+                    : (hov
+                        ? new Vector4(MathF.Min(1f, p.ButtonBg.X * 1.15f), MathF.Min(1f, p.ButtonBg.Y * 1.15f), MathF.Min(1f, p.ButtonBg.Z * 1.15f), 0.96f)
+                        : new Vector4(p.ButtonBg.X, p.ButtonBg.Y, p.ButtonBg.Z, 0.92f)));
             border = hov && enabled
-                ? new Vector4(0.68f, 0.75f, 0.94f, 0.72f)
-                : new Vector4(0.28f, 0.31f, 0.40f, enabled ? 0.62f : 0.30f);
+                ? new Vector4(StudioTheme.ActiveAccent.X, StudioTheme.ActiveAccent.Y, StudioTheme.ActiveAccent.Z, 0.72f)
+                : new Vector4(p.Border.X, p.Border.Y, p.Border.Z, enabled ? MathF.Max(0.36f, p.Border.W * 1.50f) : 0.20f);
             fg = enabled
-                ? (hov ? new Vector4(0.95f, 0.97f, 1.00f, 1f) : new Vector4(0.78f, 0.82f, 0.92f, 0.95f))
-                : new Vector4(0.45f, 0.48f, 0.56f, 0.52f);
+                ? (hov ? p.Text : Vector4.Lerp(p.Text, p.TextDisabled, 0.24f))
+                : new Vector4(p.TextDisabled.X, p.TextDisabled.Y, p.TextDisabled.Z, 0.52f);
         }
 
         dl.AddRectFilled(origin, maxPos, ImGui.ColorConvertFloat4ToU32(bg), 5f);

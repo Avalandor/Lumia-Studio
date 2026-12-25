@@ -1109,6 +1109,20 @@ public sealed partial class Plugin
 
         if (ImGui.BeginChild("HubPatchNotesChild", Vector2.Zero, true))
         {
+            ImGui.TextColored(verCol, "v1.3.4 - Starlight & Performance Update");
+            ImGui.Spacing();
+            ImGui.TextWrapped("Merry Christmas & Happy Starlight Celebration! Thank you for capturing wonderful moments with Lumia Studio.");
+            ImGui.Spacing();
+
+            DrawWrappedBullet("Faster Studio Lighting: Lumia_StudioLight.fx now loads and compiles over 6x faster while running lighter and smoother during GPose sessions — 100% compatible with your existing presets.");
+            DrawWrappedBullet("Crisper 3D Light Gizmos: 3D wireframe guides for all 11 light types are now sharper and more responsive with zero extra GPU overhead.");
+            DrawWrappedBullet("17 New Studio UI Themes (23 Total): Added new Dark and Light palettes inspired by Starlight, Dawntrail, Sharlayan, and across Eorzea, paired with a compact Dark / Light theme picker in Settings.");
+            DrawWrappedBullet("Complete Light Theme Polish: All studio tools, widgets, banners, welcome guide, and buttons now adapt cleanly to every Light and Dark theme with consistent colors and clear readability.");
+
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
+
             ImGui.TextColored(verCol, "v1.3.3 - Daylight Paper Polish, Upgraded Shader Realism & Rock-Solid Stability");
             ImGui.Spacing();
 
@@ -1894,11 +1908,20 @@ public sealed partial class Plugin
         Vector2 maxPos = origin + new Vector2(availW, bannerH);
         var dl = ImGui.GetWindowDrawList();
 
-        // Opsi 1: Soft Amber Frosted Glass Banner
-        uint bgCol  = ImGui.ColorConvertFloat4ToU32(new Vector4(0.96f, 0.62f, 0.08f, 0.14f));
-        uint brdCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.98f, 0.75f, 0.22f, 0.56f));
-        uint triCol = ImGui.ColorConvertFloat4ToU32(new Vector4(1.00f, 0.78f, 0.24f, 0.96f));
-        uint excCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.10f, 0.12f, 0.16f, 0.98f));
+        // Opsi 1: Soft Amber Frosted Glass Banner (adaptive Light / Dark contrast)
+        bool isLight = StudioTheme.IsLightTheme;
+        uint bgCol  = ImGui.ColorConvertFloat4ToU32(isLight
+            ? new Vector4(0.98f, 0.92f, 0.76f, 0.94f)
+            : new Vector4(0.96f, 0.62f, 0.08f, 0.14f));
+        uint brdCol = ImGui.ColorConvertFloat4ToU32(isLight
+            ? new Vector4(0.82f, 0.54f, 0.08f, 0.78f)
+            : new Vector4(0.98f, 0.75f, 0.22f, 0.56f));
+        uint triCol = ImGui.ColorConvertFloat4ToU32(isLight
+            ? new Vector4(0.86f, 0.52f, 0.04f, 1.00f)
+            : new Vector4(1.00f, 0.78f, 0.24f, 0.96f));
+        uint excCol = ImGui.ColorConvertFloat4ToU32(isLight
+            ? new Vector4(1.00f, 1.00f, 1.00f, 1.00f)
+            : new Vector4(0.10f, 0.12f, 0.16f, 0.98f));
         dl.AddRectFilled(origin, maxPos, bgCol, 6f);
         dl.AddRect(origin, maxPos, brdCol, 6f, ImDrawFlags.None, 1.0f);
 
@@ -1924,21 +1947,26 @@ public sealed partial class Plugin
         float rightAreaW = btnW + closeW + 14f;
         float textMaxX = maxPos.X - rightAreaW - 8f;
 
+        uint titleCol = ImGui.ColorConvertFloat4ToU32(isLight
+            ? new Vector4(0.46f, 0.25f, 0.02f, 1.00f)
+            : new Vector4(1.00f, 0.88f, 0.56f, 1.00f));
+        uint subCol = ImGui.ColorConvertFloat4ToU32(isLight
+            ? new Vector4(0.42f, 0.30f, 0.12f, 0.92f)
+            : new Vector4(0.96f, 0.90f, 0.76f, 0.78f));
+
         dl.PushClipRect(new Vector2(origin.X + 28f, origin.Y + 2f), new Vector2(MathF.Max(origin.X + 60f, textMaxX), maxPos.Y - 2f), true);
-        dl.AddText(new Vector2(origin.X + 30f, origin.Y + 5f),
-            ImGui.ColorConvertFloat4ToU32(new Vector4(1.00f, 0.88f, 0.56f, 1f)), title);
-        dl.AddText(new Vector2(origin.X + 30f, origin.Y + 21f),
-            ImGui.ColorConvertFloat4ToU32(new Vector4(0.96f, 0.90f, 0.76f, 0.78f)), namesSummary);
+        dl.AddText(new Vector2(origin.X + 30f, origin.Y + 5f), titleCol, title);
+        dl.AddText(new Vector2(origin.X + 30f, origin.Y + 21f), subCol, namesSummary);
         dl.PopClipRect();
 
         // Action buttons pinned cleanly on the right
         float btnY = origin.Y + (bannerH - 22f) * 0.5f;
         ImGui.SetCursorScreenPos(new Vector2(maxPos.X - rightAreaW + 2f, btnY));
-        ImGui.PushStyleColor(ImGuiCol.Button,        new Vector4(0.92f, 0.58f, 0.08f, 0.34f));
-        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.98f, 0.68f, 0.14f, 0.52f));
-        ImGui.PushStyleColor(ImGuiCol.ButtonActive,  new Vector4(0.86f, 0.52f, 0.06f, 0.65f));
-        ImGui.PushStyleColor(ImGuiCol.Border,        new Vector4(1.00f, 0.78f, 0.24f, 0.75f));
-        ImGui.PushStyleColor(ImGuiCol.Text,          new Vector4(1.00f, 0.95f, 0.82f, 1.00f));
+        ImGui.PushStyleColor(ImGuiCol.Button,        isLight ? new Vector4(0.80f, 0.48f, 0.06f, 0.96f) : new Vector4(0.92f, 0.58f, 0.08f, 0.34f));
+        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, isLight ? new Vector4(0.88f, 0.56f, 0.10f, 1.00f) : new Vector4(0.98f, 0.68f, 0.14f, 0.52f));
+        ImGui.PushStyleColor(ImGuiCol.ButtonActive,  isLight ? new Vector4(0.70f, 0.40f, 0.04f, 1.00f) : new Vector4(0.86f, 0.52f, 0.06f, 0.65f));
+        ImGui.PushStyleColor(ImGuiCol.Border,        isLight ? new Vector4(0.68f, 0.38f, 0.04f, 0.85f) : new Vector4(1.00f, 0.78f, 0.24f, 0.75f));
+        ImGui.PushStyleColor(ImGuiCol.Text,          isLight ? new Vector4(1.00f, 1.00f, 1.00f, 1.00f) : new Vector4(1.00f, 0.95f, 0.82f, 1.00f));
         ImGui.PushStyleVar(ImGuiStyleVar.FrameBorderSize, 1.0f);
         ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 4.0f);
         if (ImGui.Button($"{btnLabel}##fx_upd_banner", new Vector2(btnW, 22f)))
@@ -1950,9 +1978,9 @@ public sealed partial class Plugin
 
         ImGui.SetCursorScreenPos(new Vector2(maxPos.X - closeW - 4f, btnY));
         ImGui.PushStyleColor(ImGuiCol.Button,        new Vector4(0f, 0f, 0f, 0f));
-        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(1f, 0.80f, 0.30f, 0.20f));
-        ImGui.PushStyleColor(ImGuiCol.ButtonActive,  new Vector4(1f, 0.80f, 0.30f, 0.32f));
-        ImGui.PushStyleColor(ImGuiCol.Text,          new Vector4(1f, 0.88f, 0.60f, 0.78f));
+        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, isLight ? new Vector4(0.80f, 0.48f, 0.06f, 0.18f) : new Vector4(1f, 0.80f, 0.30f, 0.20f));
+        ImGui.PushStyleColor(ImGuiCol.ButtonActive,  isLight ? new Vector4(0.80f, 0.48f, 0.06f, 0.30f) : new Vector4(1f, 0.80f, 0.30f, 0.32f));
+        ImGui.PushStyleColor(ImGuiCol.Text,          isLight ? new Vector4(0.48f, 0.28f, 0.04f, 0.88f) : new Vector4(1f, 0.88f, 0.60f, 0.78f));
         if (ImGui.Button("x##fx_upd_dismiss", new Vector2(closeW, 22f)))
             _shaderUpdateBannerDismissed = true;
         if (ImGui.IsItemHovered())

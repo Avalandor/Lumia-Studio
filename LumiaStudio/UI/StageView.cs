@@ -140,7 +140,8 @@ public sealed class StageView
 
                     Vector2 imgMin = new(p0.X + 3f, p0.Y + 3f);
                     Vector2 imgMax = new(p1.X - 3f, p0.Y + 3f + imgH);
-                    dl.AddRectFilled(imgMin, imgMax, ImGui.ColorConvertFloat4ToU32(new Vector4(0.06f, 0.07f, 0.10f, 0.90f)), 4f);
+                    dl.AddRectFilled(imgMin, imgMax, ImGui.ColorConvertFloat4ToU32(
+                        StudioTheme.IsLightTheme ? new Vector4(0.38f, 0.43f, 0.51f, 0.94f) : new Vector4(0.06f, 0.07f, 0.10f, 0.90f)), 4f);
 
                     var wrap = GetOrLoadThumb(file)?.GetWrapOrDefault();
                     if (wrap != null)

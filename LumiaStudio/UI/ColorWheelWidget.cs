@@ -59,9 +59,10 @@ public static class ColorWheelWidget
 
         // Render wheel using ImGui DrawList
         var dl = ImGui.GetWindowDrawList();
+        bool isLight = StudioTheme.IsLightTheme;
 
-        // Subtle dark circular backdrop
-        uint bgCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.11f, 0.11f, 0.13f, 1f));
+        // Circular backdrop (soft neutral porcelain on Daylight Paper, subtle dark on Dark Themes)
+        uint bgCol = ImGui.ColorConvertFloat4ToU32(isLight ? new Vector4(0.91f, 0.93f, 0.96f, 1f) : new Vector4(0.11f, 0.11f, 0.13f, 1f));
         dl.AddCircleFilled(center, radius, bgCol, 48);
 
         // Hue pie segments (36 slices) with tinted radial gradient ring
@@ -73,10 +74,12 @@ public static class ColorWheelWidget
             float a0 = (i / (float)slices) * MathF.PI * 2f;
             float a1 = ((i + 1) / (float)slices) * MathF.PI * 2f;
             float midHue = (i + 0.5f) / slices;
-            Vector3 rimRgb = HsvToRgb(midHue, 0.85f, 0.75f);
+            Vector3 rimRgb = HsvToRgb(midHue, isLight ? 0.78f : 0.85f, isLight ? 0.82f : 0.75f);
 
-            uint colOuter = ImGui.ColorConvertFloat4ToU32(new Vector4(rimRgb.X, rimRgb.Y, rimRgb.Z, 0.55f));
-            uint colMid   = ImGui.ColorConvertFloat4ToU32(new Vector4(rimRgb.X * 0.5f + 0.15f, rimRgb.Y * 0.5f + 0.15f, rimRgb.Z * 0.5f + 0.15f, 0.22f));
+            uint colOuter = ImGui.ColorConvertFloat4ToU32(new Vector4(rimRgb.X, rimRgb.Y, rimRgb.Z, isLight ? 0.68f : 0.55f));
+            uint colMid   = isLight
+                ? ImGui.ColorConvertFloat4ToU32(new Vector4(rimRgb.X * 0.32f + 0.62f, rimRgb.Y * 0.32f + 0.62f, rimRgb.Z * 0.32f + 0.62f, 0.42f))
+                : ImGui.ColorConvertFloat4ToU32(new Vector4(rimRgb.X * 0.5f + 0.15f, rimRgb.Y * 0.5f + 0.15f, rimRgb.Z * 0.5f + 0.15f, 0.22f));
 
             Vector2 p0 = center + new Vector2(MathF.Cos(a0), MathF.Sin(a0)) * outerR;
             Vector2 p1 = center + new Vector2(MathF.Cos(a1), MathF.Sin(a1)) * outerR;
@@ -89,11 +92,13 @@ public static class ColorWheelWidget
         }
 
         // Crosshairs & inner neutral ring
-        uint gridCol = ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 1f, 1f, 0.16f));
+        uint gridCol = ImGui.ColorConvertFloat4ToU32(isLight ? new Vector4(0.14f, 0.20f, 0.32f, 0.22f) : new Vector4(1f, 1f, 1f, 0.16f));
         dl.AddLine(center - new Vector2(outerR, 0), center + new Vector2(outerR, 0), gridCol, 1f);
         dl.AddLine(center - new Vector2(0, outerR), center + new Vector2(0, outerR), gridCol, 1f);
         dl.AddCircle(center, innerR, gridCol, 24, 1f);
-        dl.AddCircle(center, radius - 1f, ImGui.ColorConvertFloat4ToU32(new Vector4(0.45f, 0.45f, 0.50f, 0.65f)), 48, 1.2f);
+        dl.AddCircle(center, radius - 1f,
+            ImGui.ColorConvertFloat4ToU32(isLight ? new Vector4(0.14f, 0.20f, 0.32f, 0.36f) : new Vector4(0.45f, 0.45f, 0.50f, 0.65f)),
+            48, 1.2f);
 
         // Project current RGB offset back onto 2D wheel puck position
         Vector2 puckOffset = ColorToWheelOffset(color) * (radius - 4f);
@@ -103,11 +108,13 @@ public static class ColorWheelWidget
 
         // Line from center to puck
         if (puckOffset.Length() > 2f)
-            dl.AddLine(center, puckPos, ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 1f, 1f, 0.55f)), 1.2f);
+            dl.AddLine(center, puckPos,
+                ImGui.ColorConvertFloat4ToU32(isLight ? new Vector4(0.14f, 0.20f, 0.32f, 0.60f) : new Vector4(1f, 1f, 1f, 0.55f)),
+                1.2f);
 
         // Puck preview circle
         Vector3 previewRgb = Vector3.Clamp(color * 1.35f, Vector3.Zero, Vector3.One);
-        dl.AddCircleFilled(puckPos, 6.5f, ImGui.ColorConvertFloat4ToU32(new Vector4(0f, 0f, 0f, 0.90f)), 18);
+        dl.AddCircleFilled(puckPos, 6.5f, ImGui.ColorConvertFloat4ToU32(isLight ? new Vector4(0.14f, 0.20f, 0.32f, 0.55f) : new Vector4(0f, 0f, 0f, 0.90f)), 18);
         dl.AddCircleFilled(puckPos, 5.0f, ImGui.ColorConvertFloat4ToU32(new Vector4(previewRgb.X, previewRgb.Y, previewRgb.Z, 1f)), 18);
         dl.AddCircle(puckPos, 5.5f, ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 1f, 1f, 0.95f)), 18, 1.3f);
 

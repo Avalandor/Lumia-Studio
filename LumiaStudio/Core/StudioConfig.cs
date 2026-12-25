@@ -23,7 +23,7 @@ public sealed class StudioConfig : IPluginConfiguration
 
     // --- 2. Interface & 3D Gizmo ---
     public float WindowBgAlpha { get; set; } = 0.94f;
-    public int UiThemeId { get; set; } = 0; // 0=Obsidian Glass, 1=Sakura Dusk, 2=Nordic Frost, 3=Leica Carbon, 4=Matcha Velvet, 5=Daylight Paper
+    public int UiThemeId { get; set; } = 0; // 0=Obsidian Glass, 1=Sakura Dusk, 2=Nordic Frost, 3=Leica Carbon, 4=Matcha Velvet, 5=Daylight Paper, 6=Eorzean Starlight, 7=Starlight Snow, 8=Everkeep Midnight, 9=Royal Sphene Pearl, 10=Living Memory Dusk, 11=Alexandrian Gold, 12=Sharlayan Aurora, 13=Labyrinthos Astral, 14=Sharlayan Marble, 15=Tuliyollal Sunlit, 16=Tuliyollal Sunset, 17=Solution Nine, 18=Elpis Blossom, 19=Gridania Meadow, 20=Ishgard Frost, 21=Kugane Silk, 22=Il Mheg Pastel
     public bool UiUseCustomAccent { get; set; } = false;
     public float UiCustomAccentR { get; set; } = 1.00f;
     public float UiCustomAccentG { get; set; } = 0.52f;

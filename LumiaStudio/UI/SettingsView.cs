@@ -33,6 +33,7 @@ public sealed class SettingsView
     private bool   _forceOverwriteModified = false;
     private string _lastReloadNoteShown = string.Empty;
     private bool   _prevNeedsSetupAttention = false;
+    private bool?  _themeFilterLight = null;
 
     public void OpenSetupTab() => _activeSubTab = 0;
     private int    _activeSubTab = 0; // 0=Setup & Shaders, 1=General & UI, 2=Engine v2.0, 3=Diagnostics & System
@@ -146,9 +147,9 @@ public sealed class SettingsView
         {
             ImGui.Indent(6f);
 
-            Vector4 colG = new(0.25f, 0.95f, 0.55f, 1f);
-            Vector4 colA = new(1.00f, 0.78f, 0.22f, 1f);
-            Vector4 colR = new(1.00f, 0.42f, 0.35f, 1f);
+            Vector4 colG = StudioTheme.StatusGreen;
+            Vector4 colA = StudioTheme.StatusAmber;
+            Vector4 colR = StudioTheme.StatusRed;
 
             ImGui.TextColored(hdrCyan, "Embedded Bridge Auto-Loader:");
             (string bLabel, Vector4 bCol) = bridgeLoader.State switch
@@ -206,8 +207,8 @@ public sealed class SettingsView
                     shaderInstaller.RefreshStatuses(_shaderTargetDir);
 
                 ImGui.Spacing();
-                Vector4 colVer = new(0.62f, 0.78f, 0.90f, 1f);
-                Vector4 colDim = new(0.62f, 0.66f, 0.74f, 1f);
+                Vector4 colVer = StudioTheme.IsLightTheme ? StudioTheme.AccentSettings : new Vector4(0.62f, 0.78f, 0.90f, 1f);
+                Vector4 colDim = StudioTheme.UiTextMuted;
                 foreach (var st in shaderInstaller.Statuses)
                 {
                     (string tag, Vector4 tc) = st.State switch
@@ -338,11 +339,10 @@ public sealed class SettingsView
 
                     _toast = "Re-scanned ReShade shader & preset folders.";
                 }
-                ImGui.SameLine(0, 6);
-                if (ImGui.Button("Open Target"))
+                if (ImGui.Button("Open Target Folder"))
                     OpenFolder(_shaderTargetDir, createIfMissing: false);
                 ImGui.SameLine(0, 6);
-                if (ImGui.Button("Open Bundled"))
+                if (ImGui.Button("Open Bundled Shaders"))
                     OpenFolder(shaderInstaller.BundledDir, createIfMissing: false);
             }
 
@@ -487,53 +487,120 @@ public sealed class SettingsView
         {
             ImGui.Indent(6f);
 
-            // --- Studio UI Color Theme (Option 2: 6 Curated Palettes + Accent Mode) ---
-            ImGui.TextColored(StudioTheme.AccentSettings, "Studio UI Theme");
-            ImGui.Spacing();
-
+            // --- Studio UI Color Theme (Categorized Dark / Light Filter Tabs + 3-Col Compact Grid) ---
             float themeAvailW = MathF.Max(220f, ImGui.GetContentRegionAvail().X - 4f);
-            const float swGap = 6f;
-            float swW = MathF.Floor((themeAvailW - swGap) * 0.5f);
-            const float swH = 28f;
-            var dl = ImGui.GetWindowDrawList();
             var palettes = StudioTheme.Palettes;
-
+            int darkCount = 0;
+            int lightCount = 0;
             for (int i = 0; i < palettes.Length; i++)
             {
-                if (i % 2 == 1) ImGui.SameLine(0, swGap);
-                var pal = palettes[i];
-                bool selected = cfg.UiThemeId == i;
-                Vector2 p0 = ImGui.GetCursorScreenPos();
-                Vector2 p1 = p0 + new Vector2(swW, swH);
+                if (palettes[i].IsLight) lightCount++;
+                else darkCount++;
+            }
 
-                bool clicked = ImGui.InvisibleButton($"##ui_theme_{i}", new Vector2(swW, swH));
-                bool hov = ImGui.IsItemHovered();
-                bool held = ImGui.IsItemActive();
+            _themeFilterLight ??= StudioTheme.ActivePalette.IsLight;
+            bool showLight = _themeFilterLight.Value;
 
-                StudioTheme.DrawGlassCardBackground(dl, p0, p1, pal.AccentHub, 6f, selected, hov, held, respectUnifiedAccent: false);
+            // Header row: "Studio UI Theme" on left, [Dark (N)] [Light (M)] filter pills on right
+            float hdrRowY = ImGui.GetCursorPosY();
+            float hdrStartX = ImGui.GetCursorPosX();
+            ImGui.SetCursorPosY(hdrRowY + 2f);
+            ImGui.TextColored(StudioTheme.AccentSettings, "Studio UI Theme");
 
-                // Mini split swatch preview (surface + theme primary accent corner)
-                Vector2 s0 = p0 + new Vector2(6f, 5f);
-                Vector2 s1 = s0 + new Vector2(18f, 18f);
-                dl.AddRectFilled(s0, s1, ImGui.ColorConvertFloat4ToU32(new Vector4(pal.WinBg.X, pal.WinBg.Y, pal.WinBg.Z, 1f)), 4f);
-                dl.AddRectFilled(s0 + new Vector2(9f, 9f), s1, ImGui.ColorConvertFloat4ToU32(pal.AccentHub), 3f);
-                dl.AddRect(s0, s1, ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 1f, 1f, pal.IsLight ? 0.45f : 0.28f)), 4f);
+            string darkLbl = $"Dark ({darkCount})";
+            string lightLbl = $"Light ({lightCount})";
+            float darkPillW = MathF.Max(66f, ImGui.CalcTextSize(darkLbl).X + 18f);
+            float lightPillW = MathF.Max(66f, ImGui.CalcTextSize(lightLbl).X + 18f);
+            const float fGap = 4f;
+            float rightTabsX = hdrStartX + themeAvailW - (darkPillW + lightPillW + fGap);
+            if (rightTabsX > hdrStartX + 110f)
+            {
+                ImGui.SetCursorPos(new Vector2(rightTabsX, hdrRowY));
+            }
+            else
+            {
+                ImGui.SameLine(0, 8f);
+                ImGui.SetCursorPosY(hdrRowY);
+            }
 
-                Vector4 lblCol = selected ? StudioTheme.ActiveAccent : StudioTheme.ActivePalette.Text;
-                Vector2 ts = ImGui.CalcTextSize(pal.Name);
-                dl.AddText(new Vector2(s1.X + 8f, p0.Y + (swH - ts.Y) * 0.5f), ImGui.ColorConvertFloat4ToU32(lblCol), pal.Name);
+            if (StudioTheme.DrawOptionPill("##theme_flt_dark", darkLbl, new Vector2(darkPillW, 21f), !showLight, StudioTheme.AccentSettings, "Show Dark Themes"))
+            {
+                _themeFilterLight = false;
+                showLight = false;
+            }
+            ImGui.SameLine(0, fGap);
+            if (StudioTheme.DrawOptionPill("##theme_flt_light", lightLbl, new Vector2(lightPillW, 21f), showLight, StudioTheme.StatusAmber, "Show Light Themes"))
+            {
+                _themeFilterLight = true;
+                showLight = true;
+            }
 
-                if (clicked && !selected)
+            ImGui.SetCursorPos(new Vector2(hdrStartX, hdrRowY + 26f));
+
+            const float swGap = 5f;
+            const int cols = 3;
+            const float swH = 26f;
+            int filteredCount = showLight ? lightCount : darkCount;
+            bool needsScroll = filteredCount > 9;
+            float gridAvailW = needsScroll ? (themeAvailW - 14f) : themeAvailW;
+            float swW = MathF.Max(72f, MathF.Floor((gridAvailW - swGap * (cols - 1)) / cols));
+
+            bool gridOpen = !needsScroll || ImGui.BeginChild("##ui_theme_scroll", new Vector2(themeAvailW, swH * 3f + swGap * 2f + 8f), true);
+            if (gridOpen)
+            {
+                var gridDl = ImGui.GetWindowDrawList();
+                int shownIdx = 0;
+                for (int i = 0; i < palettes.Length; i++)
                 {
-                    cfg.UiThemeId = i;
-                    StudioTheme.ApplyConfig(cfg);
-                    dirty = true;
+                    var pal = palettes[i];
+                    if (pal.IsLight != showLight) continue;
+
+                    if (shownIdx % cols != 0) ImGui.SameLine(0, swGap);
+                    shownIdx++;
+
+                    bool selected = cfg.UiThemeId == i;
+                    Vector2 p0 = ImGui.GetCursorScreenPos();
+                    Vector2 p1 = p0 + new Vector2(swW, swH);
+
+                    bool clicked = ImGui.InvisibleButton($"##ui_theme_{i}", new Vector2(swW, swH));
+                    bool hov = ImGui.IsItemHovered();
+                    bool held = ImGui.IsItemActive();
+
+                    StudioTheme.DrawGlassCardBackground(gridDl, p0, p1, pal.AccentHub, 5.5f, selected, hov, held, respectUnifiedAccent: false);
+
+                    // Mini split swatch preview (surface + theme primary accent corner)
+                    Vector2 s0 = p0 + new Vector2(5f, 6f);
+                    Vector2 s1 = s0 + new Vector2(14f, 14f);
+                    gridDl.AddRectFilled(s0, s1, ImGui.ColorConvertFloat4ToU32(new Vector4(pal.WinBg.X, pal.WinBg.Y, pal.WinBg.Z, 1f)), 3.5f);
+                    gridDl.AddRectFilled(s0 + new Vector2(7f, 7f), s1, ImGui.ColorConvertFloat4ToU32(pal.AccentHub), 2.5f);
+                    gridDl.AddRect(s0, s1, ImGui.ColorConvertFloat4ToU32(pal.IsLight
+                        ? new Vector4(0.12f, 0.18f, 0.29f, 0.30f)
+                        : new Vector4(1f, 1f, 1f, 0.28f)), 3.5f);
+
+                    Vector4 lblCol = selected ? StudioTheme.ActiveAccent : StudioTheme.ActivePalette.Text;
+                    Vector2 ts = ImGui.CalcTextSize(pal.Name);
+                    float txtX = s1.X + 6f;
+                    gridDl.PushClipRect(new Vector2(txtX, p0.Y), new Vector2(p1.X - 4f, p1.Y), true);
+                    gridDl.AddText(new Vector2(txtX, p0.Y + (swH - ts.Y) * 0.5f), ImGui.ColorConvertFloat4ToU32(lblCol), pal.Name);
+                    gridDl.PopClipRect();
+
+                    if (hov)
+                        ImGui.SetTooltip($"{pal.Name} ({(pal.IsLight ? "Light" : "Dark")})");
+
+                    if (clicked && !selected)
+                    {
+                        cfg.UiThemeId = i;
+                        StudioTheme.ApplyConfig(cfg);
+                        dirty = true;
+                    }
                 }
             }
+            if (needsScroll) ImGui.EndChild();
 
             ImGui.Spacing();
 
             // Accent Mode Segmented Toggle: Per-Workspace vs Single Custom Accent
+            var dl = ImGui.GetWindowDrawList();
             float segW = MathF.Floor((themeAvailW - swGap) * 0.5f);
             const float segH = 24f;
             for (int m = 0; m < 2; m++)
@@ -1057,7 +1124,7 @@ public sealed class SettingsView
         if (!string.IsNullOrEmpty(_toast))
         {
             ImGui.Spacing();
-            ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(0.45f, 0.88f, 1f, 1f));
+            ImGui.PushStyleColor(ImGuiCol.Text, StudioTheme.AdaptText(new Vector4(0.45f, 0.88f, 1f, 1f)));
             ImGui.TextWrapped(_toast);
             ImGui.PopStyleColor();
         }

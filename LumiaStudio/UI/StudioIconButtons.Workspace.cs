@@ -87,9 +87,10 @@ public static partial class StudioIconButtons
         // Glowing indicator dot in top-right when Slot B holds a snapshot
         if (hasSnapshotB)
         {
+            Vector4 dotCol = StudioTheme.ResolveAccent(accent);
             Vector2 dot = new(c.X + hw + 2.2f, c.Y - hh - 1.5f);
-            dl.AddCircleFilled(dot, 3.2f, U32(0.28f, 0.92f, 0.65f, 0.30f), 12);
-            dl.AddCircleFilled(dot, 2.0f, U32(0.28f, 0.95f, 0.68f, 1.00f), 12);
+            dl.AddCircleFilled(dot, 3.2f, U32(dotCol.X, dotCol.Y, dotCol.Z, 0.28f), 12);
+            dl.AddCircleFilled(dot, 2.0f, U32(dotCol.X, dotCol.Y, dotCol.Z, 1.00f), 12);
         }
 
         return clicked;
@@ -386,7 +387,7 @@ public static partial class StudioIconButtons
 
         // 0: Hub (Icon-only Home button)
         if (DrawSwitcherHomeButton("##ws_hub", new Vector2(hubW, h), activeMode == 0,
-            new Vector4(0.72f, 0.78f, 0.96f, 1f), dl, hasUnreadPatchNotes))
+            StudioTheme.AccentHub, dl, hasUnreadPatchNotes))
             activeMode = 0;
 
         ImGui.SameLine(0, gap);
@@ -653,8 +654,8 @@ public static partial class StudioIconButtons
         if (liveDot)
         {
             Vector2 dot = new(startX + iconW + iconGap + textSize.X + 5.5f, cy);
-            dl.AddCircleFilled(dot, 3.4f, U32(0.25f, 0.95f, 0.55f, 0.28f), 12);
-            dl.AddCircleFilled(dot, 2.1f, U32(0.25f, 0.95f, 0.55f, 1.00f), 12);
+            dl.AddCircleFilled(dot, 3.4f, U32(accent.X, accent.Y, accent.Z, 0.26f), 12);
+            dl.AddCircleFilled(dot, 2.1f, U32(accent.X, accent.Y, accent.Z, 1.00f), 12);
         }
 
         dl.PopClipRect();
@@ -695,12 +696,12 @@ public static partial class StudioIconButtons
             new Vector2(maxPos.X - 12f, origin.Y + 3.2f),
             ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, hov ? 1.0f : (anyLive ? 0.82f : 0.52f))), 2f);
 
-        // Top-right LIVE badge dot
+        // Top-right LIVE badge dot (follows active theme accent)
         if (anyLive)
         {
             Vector2 dPos = new(maxPos.X - 14f, origin.Y + 14f);
-            dl.AddCircleFilled(dPos, 5.5f, U32(0.25f, 0.95f, 0.55f, 0.24f), 16);
-            dl.AddCircleFilled(dPos, 3.0f, U32(0.25f, 0.95f, 0.55f, 1.00f), 16);
+            dl.AddCircleFilled(dPos, 5.5f, U32(accent.X, accent.Y, accent.Z, 0.24f), 16);
+            dl.AddCircleFilled(dPos, 3.0f, U32(accent.X, accent.Y, accent.Z, 1.00f), 16);
         }
 
         // Hero Vector Emblem centered in upper portion with soft radial glass halo

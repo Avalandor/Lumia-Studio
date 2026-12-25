@@ -1027,12 +1027,16 @@ public sealed partial class ColorView
             Vector2 diagPos = ImGui.GetCursorScreenPos();
             Vector2 diagSize = new(116f, 36f);
             ImGui.Dummy(diagSize);
-            dl.AddRectFilled(diagPos, diagPos + diagSize, ImGui.ColorConvertFloat4ToU32(new Vector4(0.06f, 0.08f, 0.12f, 0.94f)), 4f);
-            dl.AddRect(diagPos, diagPos + diagSize, ImGui.ColorConvertFloat4ToU32(new Vector4(0.28f, 0.31f, 0.42f, 0.55f)), 4f);
+            bool isLightDiag = StudioTheme.IsLightTheme;
+            dl.AddRectFilled(diagPos, diagPos + diagSize,
+                ImGui.ColorConvertFloat4ToU32(isLightDiag ? new Vector4(0.94f, 0.96f, 0.98f, 0.98f) : new Vector4(0.06f, 0.08f, 0.12f, 0.94f)), 4f);
+            dl.AddRect(diagPos, diagPos + diagSize,
+                ImGui.ColorConvertFloat4ToU32(isLightDiag ? new Vector4(0.14f, 0.20f, 0.32f, 0.28f) : new Vector4(0.28f, 0.31f, 0.42f, 0.55f)), 4f);
 
             Vector2 dCtr = diagPos + diagSize * 0.5f;
             float safeR = 4.0f + Math.Clamp(opt.SwirlSafeZone, 0f, 1f) * 9.0f;
-            dl.AddCircle(dCtr, safeR, ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 1f, 1f, 0.22f)), 20, 1.0f);
+            dl.AddCircle(dCtr, safeR,
+                ImGui.ColorConvertFloat4ToU32(isLightDiag ? new Vector4(0.14f, 0.20f, 0.32f, 0.30f) : new Vector4(1f, 1f, 1f, 0.22f)), 20, 1.0f);
 
             ReadOnlySpan<(float dx, float dy)> previewPts =
             [
@@ -1041,8 +1045,12 @@ public sealed partial class ColorView
                 (-42f,  10f), (-26f,  11f), (26f,  11f), (42f,  10f),
             ];
             float effRing = Math.Clamp(opt.EdgeBright + opt.SwirlStrength * 0.28f, 0f, 1f);
-            uint fillCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.96f, 0.78f, 0.42f, Math.Clamp(0.50f - effRing * 0.36f, 0.10f, 0.50f)));
-            uint rimCol  = ImGui.ColorConvertFloat4ToU32(new Vector4(1.00f, 0.88f, 0.62f, 0.38f + effRing * 0.58f));
+            uint fillCol = ImGui.ColorConvertFloat4ToU32(isLightDiag
+                ? new Vector4(0.84f, 0.52f, 0.02f, Math.Clamp(0.42f - effRing * 0.28f, 0.10f, 0.42f))
+                : new Vector4(0.96f, 0.78f, 0.42f, Math.Clamp(0.50f - effRing * 0.36f, 0.10f, 0.50f)));
+            uint rimCol  = ImGui.ColorConvertFloat4ToU32(isLightDiag
+                ? new Vector4(0.74f, 0.43f, 0.00f, 0.55f + effRing * 0.45f)
+                : new Vector4(1.00f, 0.88f, 0.62f, 0.38f + effRing * 0.58f));
             Span<Vector2> poly = stackalloc Vector2[10];
             foreach (var (dx, dy) in previewPts)
             {

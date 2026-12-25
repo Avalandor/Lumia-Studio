@@ -112,6 +112,227 @@ public static class StudioTheme
             AccentColor = new(0.039f, 0.529f, 0.329f, 1f), AccentSettings = new(0.043f, 0.490f, 0.659f, 1f),
             AccentStage = new(0.427f, 0.231f, 0.839f, 1f), AccentComposer = new(0.760f, 0.340f, 0.080f, 1f),
         },
+        // 6: Eorzean Starlight (Crimson Velvet & Starlight Gold — Dark Festive)
+        new StudioPalette
+        {
+            Name = "Eorzean Starlight", IsLight = false,
+            WinBg = new(0.086f, 0.055f, 0.071f), ChildBg = new(0.125f, 0.078f, 0.102f), PopupBg = new(0.102f, 0.064f, 0.084f),
+            TitleBg = new(0.071f, 0.039f, 0.055f), FrameBg = new(0.161f, 0.102f, 0.133f), ButtonBg = new(0.180f, 0.118f, 0.149f),
+            CardTop = new(0.149f, 0.094f, 0.125f), CardBot = new(0.106f, 0.067f, 0.086f),
+            Text = new(0.984f, 0.957f, 0.941f, 1.00f), TextDisabled = new(0.650f, 0.530f, 0.560f, 0.94f),
+            Border = new(0.965f, 0.776f, 0.361f, 0.24f),
+            AccentHub = new(0.910f, 0.282f, 0.333f, 1f), AccentLighting = new(0.965f, 0.776f, 0.361f, 1f),
+            AccentColor = new(0.247f, 0.816f, 0.545f, 1f), AccentSettings = new(0.965f, 0.776f, 0.361f, 1f),
+            AccentStage = new(0.941f, 0.443f, 0.471f, 1f), AccentComposer = new(0.950f, 0.620f, 0.300f, 1f),
+        },
+        // 7: Starlight Snow (Frosted Snow & Holly Berry — Light Festive)
+        new StudioPalette
+        {
+            Name = "Starlight Snow", IsLight = true,
+            WinBg = new(0.937f, 0.949f, 0.965f), ChildBg = new(0.976f, 0.980f, 0.988f), PopupBg = new(0.988f, 0.990f, 0.995f),
+            TitleBg = new(0.894f, 0.914f, 0.945f), FrameBg = new(0.894f, 0.914f, 0.945f), ButtonBg = new(0.910f, 0.929f, 0.957f),
+            CardTop = new(1.000f, 1.000f, 1.000f), CardBot = new(0.949f, 0.961f, 0.980f),
+            Text = new(0.110f, 0.102f, 0.141f, 1.00f), TextDisabled = new(0.420f, 0.415f, 0.485f, 0.96f),
+            Border = new(0.541f, 0.110f, 0.173f, 0.20f),
+            AccentHub = new(0.722f, 0.114f, 0.196f, 1f), AccentLighting = new(0.722f, 0.463f, 0.024f, 1f),
+            AccentColor = new(0.055f, 0.420f, 0.278f, 1f), AccentSettings = new(0.620f, 0.140f, 0.240f, 1f),
+            AccentStage = new(0.612f, 0.145f, 0.259f, 1f), AccentComposer = new(0.740f, 0.360f, 0.060f, 1f),
+        },
+        // 8: Everkeep Midnight (Queen Sphene — Dark Cyber-Regal Indigo + Electrope Cyan & Crown Gold)
+        new StudioPalette
+        {
+            Name = "Everkeep Midnight", IsLight = false,
+            WinBg = new(0.051f, 0.071f, 0.129f), ChildBg = new(0.075f, 0.102f, 0.180f), PopupBg = new(0.062f, 0.086f, 0.152f),
+            TitleBg = new(0.039f, 0.055f, 0.106f), FrameBg = new(0.102f, 0.141f, 0.239f), ButtonBg = new(0.118f, 0.165f, 0.275f),
+            CardTop = new(0.094f, 0.133f, 0.227f), CardBot = new(0.063f, 0.090f, 0.161f),
+            Text = new(0.949f, 0.965f, 0.988f, 1.00f), TextDisabled = new(0.482f, 0.557f, 0.678f, 0.94f),
+            Border = new(0.173f, 0.902f, 0.847f, 0.24f),
+            AccentHub = new(0.173f, 0.902f, 0.847f, 1f), AccentLighting = new(0.922f, 0.788f, 0.459f, 1f),
+            AccentColor = new(0.306f, 0.910f, 0.722f, 1f), AccentSettings = new(0.173f, 0.902f, 0.847f, 1f),
+            AccentStage = new(0.647f, 0.549f, 1.000f, 1f), AccentComposer = new(0.922f, 0.788f, 0.459f, 1f),
+        },
+        // 9: Royal Sphene Pearl (Queen Sphene — Light Regal Porcelain + Alexandrian Turquoise & Gold)
+        new StudioPalette
+        {
+            Name = "Royal Sphene Pearl", IsLight = true,
+            WinBg = new(0.937f, 0.953f, 0.973f), ChildBg = new(0.976f, 0.984f, 0.996f), PopupBg = new(0.988f, 0.992f, 0.998f),
+            TitleBg = new(0.890f, 0.918f, 0.953f), FrameBg = new(0.894f, 0.925f, 0.957f), ButtonBg = new(0.906f, 0.937f, 0.969f),
+            CardTop = new(1.000f, 1.000f, 1.000f), CardBot = new(0.945f, 0.965f, 0.980f),
+            Text = new(0.086f, 0.125f, 0.188f, 1.00f), TextDisabled = new(0.390f, 0.460f, 0.555f, 0.96f),
+            Border = new(0.035f, 0.529f, 0.588f, 0.22f),
+            AccentHub = new(0.035f, 0.529f, 0.588f, 1f), AccentLighting = new(0.678f, 0.482f, 0.078f, 1f),
+            AccentColor = new(0.055f, 0.498f, 0.384f, 1f), AccentSettings = new(0.035f, 0.529f, 0.588f, 1f),
+            AccentStage = new(0.431f, 0.294f, 0.769f, 1f), AccentComposer = new(0.678f, 0.482f, 0.078f, 1f),
+        },
+        // 10: Living Memory Dusk (Queen Sphene — Dark Twilight Violet-Indigo + Champagne Crown Gold)
+        new StudioPalette
+        {
+            Name = "Living Memory Dusk", IsLight = false,
+            WinBg = new(0.071f, 0.059f, 0.129f), ChildBg = new(0.102f, 0.086f, 0.188f), PopupBg = new(0.086f, 0.071f, 0.157f),
+            TitleBg = new(0.055f, 0.043f, 0.102f), FrameBg = new(0.137f, 0.118f, 0.251f), ButtonBg = new(0.157f, 0.133f, 0.282f),
+            CardTop = new(0.129f, 0.110f, 0.235f), CardBot = new(0.086f, 0.071f, 0.161f),
+            Text = new(0.973f, 0.961f, 0.988f, 1.00f), TextDisabled = new(0.561f, 0.518f, 0.682f, 0.94f),
+            Border = new(0.925f, 0.784f, 0.447f, 0.24f),
+            AccentHub = new(0.925f, 0.784f, 0.447f, 1f), AccentLighting = new(0.953f, 0.824f, 0.494f, 1f),
+            AccentColor = new(0.212f, 0.886f, 0.835f, 1f), AccentSettings = new(0.925f, 0.784f, 0.447f, 1f),
+            AccentStage = new(0.710f, 0.573f, 1.000f, 1f), AccentComposer = new(0.925f, 0.784f, 0.447f, 1f),
+        },
+        // 11: Alexandrian Gold (Radiant Golden Glow — Obsidian-Bronze & Molten Champagne Gold)
+        new StudioPalette
+        {
+            Name = "Alexandrian Gold", IsLight = false,
+            WinBg = new(0.082f, 0.067f, 0.039f), ChildBg = new(0.122f, 0.098f, 0.059f), PopupBg = new(0.102f, 0.082f, 0.047f),
+            TitleBg = new(0.063f, 0.051f, 0.027f), FrameBg = new(0.169f, 0.133f, 0.078f), ButtonBg = new(0.196f, 0.157f, 0.090f),
+            CardTop = new(0.157f, 0.125f, 0.071f), CardBot = new(0.106f, 0.082f, 0.043f),
+            Text = new(0.992f, 0.969f, 0.918f, 1.00f), TextDisabled = new(0.655f, 0.580f, 0.439f, 0.94f),
+            Border = new(0.965f, 0.784f, 0.318f, 0.28f),
+            AccentHub = new(0.965f, 0.784f, 0.318f, 1f), AccentLighting = new(1.000f, 0.878f, 0.478f, 1f),
+            AccentColor = new(0.243f, 0.859f, 0.788f, 1f), AccentSettings = new(0.965f, 0.784f, 0.318f, 1f),
+            AccentStage = new(0.941f, 0.659f, 0.294f, 1f), AccentComposer = new(0.965f, 0.784f, 0.318f, 1f),
+        },
+        // 12: Sharlayan Aurora (Dark — Northern Night Navy, Aurora Emerald-Mint & Noumenon Gold)
+        new StudioPalette
+        {
+            Name = "Sharlayan Aurora", IsLight = false,
+            WinBg = new(0.035f, 0.067f, 0.106f), ChildBg = new(0.059f, 0.106f, 0.161f), PopupBg = new(0.047f, 0.086f, 0.133f),
+            TitleBg = new(0.024f, 0.047f, 0.078f), FrameBg = new(0.086f, 0.149f, 0.220f), ButtonBg = new(0.106f, 0.176f, 0.255f),
+            CardTop = new(0.082f, 0.145f, 0.212f), CardBot = new(0.047f, 0.086f, 0.133f),
+            Text = new(0.929f, 0.957f, 0.973f, 1.00f), TextDisabled = new(0.557f, 0.643f, 0.722f, 0.94f),
+            Border = new(0.329f, 0.855f, 0.769f, 0.24f),
+            AccentHub = new(0.227f, 0.898f, 0.722f, 1f), AccentLighting = new(0.922f, 0.796f, 0.478f, 1f),
+            AccentColor = new(0.659f, 0.533f, 1.000f, 1f), AccentSettings = new(0.227f, 0.898f, 0.722f, 1f),
+            AccentStage = new(0.306f, 0.847f, 0.965f, 1f), AccentComposer = new(0.404f, 0.941f, 0.831f, 1f),
+        },
+        // 13: Labyrinthos Astral (Dark — Deep Astral Indigo, Borealis Violet & Aurora Emerald)
+        new StudioPalette
+        {
+            Name = "Labyrinthos Astral", IsLight = false,
+            WinBg = new(0.051f, 0.059f, 0.118f), ChildBg = new(0.082f, 0.094f, 0.176f), PopupBg = new(0.067f, 0.075f, 0.145f),
+            TitleBg = new(0.039f, 0.043f, 0.090f), FrameBg = new(0.118f, 0.137f, 0.251f), ButtonBg = new(0.141f, 0.161f, 0.286f),
+            CardTop = new(0.110f, 0.125f, 0.231f), CardBot = new(0.067f, 0.078f, 0.149f),
+            Text = new(0.941f, 0.933f, 0.980f, 1.00f), TextDisabled = new(0.600f, 0.588f, 0.722f, 0.94f),
+            Border = new(0.690f, 0.549f, 1.000f, 0.26f),
+            AccentHub = new(0.690f, 0.549f, 1.000f, 1f), AccentLighting = new(0.949f, 0.816f, 0.471f, 1f),
+            AccentColor = new(0.235f, 0.902f, 0.745f, 1f), AccentSettings = new(0.690f, 0.549f, 1.000f, 1f),
+            AccentStage = new(0.455f, 0.725f, 1.000f, 1f), AccentComposer = new(0.361f, 0.882f, 0.902f, 1f),
+        },
+        // 14: Sharlayan Marble (Light — Warm Classical Limestone Ivory, Scholar Aurora Teal & Brass)
+        new StudioPalette
+        {
+            Name = "Sharlayan Marble", IsLight = true,
+            WinBg = new(0.957f, 0.949f, 0.925f), ChildBg = new(0.980f, 0.973f, 0.957f), PopupBg = new(0.992f, 0.988f, 0.976f),
+            TitleBg = new(0.914f, 0.902f, 0.867f), FrameBg = new(0.918f, 0.898f, 0.855f), ButtonBg = new(0.933f, 0.918f, 0.882f),
+            CardTop = new(1.000f, 0.996f, 0.988f), CardBot = new(0.953f, 0.941f, 0.914f),
+            Text = new(0.114f, 0.153f, 0.200f, 1.00f), TextDisabled = new(0.361f, 0.412f, 0.471f, 0.96f),
+            Border = new(0.059f, 0.494f, 0.455f, 0.26f),
+            AccentHub = new(0.059f, 0.494f, 0.455f, 1f), AccentLighting = new(0.678f, 0.482f, 0.078f, 1f),
+            AccentColor = new(0.424f, 0.306f, 0.769f, 1f), AccentSettings = new(0.059f, 0.494f, 0.455f, 1f),
+            AccentStage = new(0.114f, 0.424f, 0.659f, 1f), AccentComposer = new(0.114f, 0.490f, 0.361f, 1f),
+        },
+        // 15: Tuliyollal Sunlit (Light — Warm Tural Sandstone Cream, Lagoon Teal & Fiesta Coral)
+        new StudioPalette
+        {
+            Name = "Tuliyollal Sunlit", IsLight = true,
+            WinBg = new(0.973f, 0.949f, 0.906f), ChildBg = new(0.992f, 0.976f, 0.949f), PopupBg = new(0.996f, 0.988f, 0.969f),
+            TitleBg = new(0.937f, 0.902f, 0.839f), FrameBg = new(0.937f, 0.898f, 0.831f), ButtonBg = new(0.953f, 0.918f, 0.859f),
+            CardTop = new(1.000f, 0.992f, 0.976f), CardBot = new(0.965f, 0.937f, 0.886f),
+            Text = new(0.169f, 0.125f, 0.094f, 1.00f), TextDisabled = new(0.431f, 0.353f, 0.294f, 0.96f),
+            Border = new(0.051f, 0.541f, 0.518f, 0.26f),
+            AccentHub = new(0.051f, 0.541f, 0.518f, 1f), AccentLighting = new(0.788f, 0.482f, 0.047f, 1f),
+            AccentColor = new(0.800f, 0.267f, 0.200f, 1f), AccentSettings = new(0.051f, 0.541f, 0.518f, 1f),
+            AccentStage = new(0.098f, 0.529f, 0.369f, 1f), AccentComposer = new(0.788f, 0.482f, 0.047f, 1f),
+        },
+        // 16: Tuliyollal Sunset (Dark — Tropical Terracotta Dusk, Sunburst Gold & Lagoon Teal)
+        new StudioPalette
+        {
+            Name = "Tuliyollal Sunset", IsLight = false,
+            WinBg = new(0.086f, 0.063f, 0.055f), ChildBg = new(0.129f, 0.094f, 0.082f), PopupBg = new(0.106f, 0.078f, 0.067f),
+            TitleBg = new(0.067f, 0.047f, 0.039f), FrameBg = new(0.184f, 0.133f, 0.114f), ButtonBg = new(0.212f, 0.153f, 0.129f),
+            CardTop = new(0.169f, 0.122f, 0.102f), CardBot = new(0.106f, 0.078f, 0.067f),
+            Text = new(0.980f, 0.949f, 0.910f, 1.00f), TextDisabled = new(0.702f, 0.608f, 0.545f, 0.94f),
+            Border = new(0.969f, 0.702f, 0.243f, 0.26f),
+            AccentHub = new(0.969f, 0.702f, 0.243f, 1f), AccentLighting = new(1.000f, 0.471f, 0.353f, 1f),
+            AccentColor = new(0.173f, 0.878f, 0.831f, 1f), AccentSettings = new(0.969f, 0.702f, 0.243f, 1f),
+            AccentStage = new(0.298f, 0.878f, 0.608f, 1f), AccentComposer = new(0.969f, 0.702f, 0.243f, 1f),
+        },
+        // 17: Solution Nine (Dark — Pitch Electrope Carbon, Arcadion Neon Magenta & High-Voltage Cyan)
+        new StudioPalette
+        {
+            Name = "Solution Nine", IsLight = false,
+            WinBg = new(0.031f, 0.035f, 0.063f), ChildBg = new(0.063f, 0.071f, 0.118f), PopupBg = new(0.047f, 0.055f, 0.094f),
+            TitleBg = new(0.024f, 0.027f, 0.047f), FrameBg = new(0.094f, 0.106f, 0.180f), ButtonBg = new(0.114f, 0.129f, 0.216f),
+            CardTop = new(0.090f, 0.102f, 0.173f), CardBot = new(0.051f, 0.059f, 0.102f),
+            Text = new(0.949f, 0.957f, 0.988f, 1.00f), TextDisabled = new(0.545f, 0.573f, 0.698f, 0.94f),
+            Border = new(0.949f, 0.282f, 0.659f, 0.28f),
+            AccentHub = new(0.949f, 0.282f, 0.659f, 1f), AccentLighting = new(0.961f, 0.878f, 0.259f, 1f),
+            AccentColor = new(0.118f, 0.910f, 1.000f, 1f), AccentSettings = new(0.949f, 0.282f, 0.659f, 1f),
+            AccentStage = new(0.631f, 0.400f, 1.000f, 1f), AccentComposer = new(0.118f, 0.910f, 1.000f, 1f),
+        },
+        // 18: Elpis Blossom (Light — Soft Petal Ivory, Elpis Rose & Laurel Gold)
+        new StudioPalette
+        {
+            Name = "Elpis Blossom", IsLight = true,
+            WinBg = new(0.980f, 0.949f, 0.961f), ChildBg = new(1.000f, 0.976f, 0.984f), PopupBg = new(1.000f, 0.988f, 0.992f),
+            TitleBg = new(0.949f, 0.898f, 0.918f), FrameBg = new(0.949f, 0.894f, 0.914f), ButtonBg = new(0.965f, 0.918f, 0.933f),
+            CardTop = new(1.000f, 0.992f, 0.996f), CardBot = new(0.973f, 0.937f, 0.953f),
+            Text = new(0.169f, 0.106f, 0.141f, 1.00f), TextDisabled = new(0.431f, 0.322f, 0.376f, 0.96f),
+            Border = new(0.761f, 0.231f, 0.431f, 0.24f),
+            AccentHub = new(0.761f, 0.231f, 0.431f, 1f), AccentLighting = new(0.710f, 0.490f, 0.078f, 1f),
+            AccentColor = new(0.137f, 0.435f, 0.722f, 1f), AccentSettings = new(0.761f, 0.231f, 0.431f, 1f),
+            AccentStage = new(0.122f, 0.518f, 0.365f, 1f), AccentComposer = new(0.710f, 0.490f, 0.078f, 1f),
+        },
+        // 19: Gridania Meadow (Light — Dew Botanical Parchment, Shroud Emerald & Sunbeam Honey)
+        new StudioPalette
+        {
+            Name = "Gridania Meadow", IsLight = true,
+            WinBg = new(0.945f, 0.965f, 0.945f), ChildBg = new(0.976f, 0.988f, 0.976f), PopupBg = new(0.988f, 0.996f, 0.988f),
+            TitleBg = new(0.894f, 0.929f, 0.898f), FrameBg = new(0.890f, 0.925f, 0.894f), ButtonBg = new(0.914f, 0.945f, 0.918f),
+            CardTop = new(0.992f, 1.000f, 0.992f), CardBot = new(0.937f, 0.961f, 0.941f),
+            Text = new(0.106f, 0.161f, 0.129f, 1.00f), TextDisabled = new(0.318f, 0.412f, 0.357f, 0.96f),
+            Border = new(0.114f, 0.490f, 0.306f, 0.25f),
+            AccentHub = new(0.114f, 0.490f, 0.306f, 1f), AccentLighting = new(0.722f, 0.482f, 0.055f, 1f),
+            AccentColor = new(0.424f, 0.322f, 0.741f, 1f), AccentSettings = new(0.114f, 0.490f, 0.306f, 1f),
+            AccentStage = new(0.102f, 0.463f, 0.522f, 1f), AccentComposer = new(0.722f, 0.482f, 0.055f, 1f),
+        },
+        // 20: Ishgard Frost (Light — Crisp Alabaster Ice, Holy See Sapphire & Cathedral Amethyst)
+        new StudioPalette
+        {
+            Name = "Ishgard Frost", IsLight = true,
+            WinBg = new(0.937f, 0.957f, 0.980f), ChildBg = new(0.973f, 0.984f, 1.000f), PopupBg = new(0.988f, 0.992f, 1.000f),
+            TitleBg = new(0.886f, 0.918f, 0.961f), FrameBg = new(0.882f, 0.918f, 0.961f), ButtonBg = new(0.906f, 0.937f, 0.973f),
+            CardTop = new(0.996f, 0.998f, 1.000f), CardBot = new(0.933f, 0.953f, 0.980f),
+            Text = new(0.098f, 0.133f, 0.200f, 1.00f), TextDisabled = new(0.325f, 0.384f, 0.486f, 0.96f),
+            Border = new(0.137f, 0.333f, 0.722f, 0.24f),
+            AccentHub = new(0.137f, 0.333f, 0.722f, 1f), AccentLighting = new(0.710f, 0.420f, 0.078f, 1f),
+            AccentColor = new(0.416f, 0.282f, 0.722f, 1f), AccentSettings = new(0.137f, 0.333f, 0.722f, 1f),
+            AccentStage = new(0.141f, 0.482f, 0.627f, 1f), AccentComposer = new(0.416f, 0.282f, 0.722f, 1f),
+        },
+        // 21: Kugane Silk (Light — Warm Washi Paper, Torii Vermilion & Kimono Indigo)
+        new StudioPalette
+        {
+            Name = "Kugane Silk", IsLight = true,
+            WinBg = new(0.969f, 0.949f, 0.914f), ChildBg = new(0.992f, 0.984f, 0.965f), PopupBg = new(0.996f, 0.992f, 0.980f),
+            TitleBg = new(0.929f, 0.898f, 0.843f), FrameBg = new(0.925f, 0.890f, 0.827f), ButtonBg = new(0.945f, 0.914f, 0.863f),
+            CardTop = new(1.000f, 0.996f, 0.984f), CardBot = new(0.961f, 0.937f, 0.894f),
+            Text = new(0.161f, 0.129f, 0.106f, 1.00f), TextDisabled = new(0.427f, 0.369f, 0.322f, 0.96f),
+            Border = new(0.769f, 0.204f, 0.176f, 0.24f),
+            AccentHub = new(0.769f, 0.204f, 0.176f, 1f), AccentLighting = new(0.710f, 0.490f, 0.071f, 1f),
+            AccentColor = new(0.157f, 0.322f, 0.620f, 1f), AccentSettings = new(0.769f, 0.204f, 0.176f, 1f),
+            AccentStage = new(0.165f, 0.490f, 0.337f, 1f), AccentComposer = new(0.710f, 0.490f, 0.071f, 1f),
+        },
+        // 22: Il Mheg Pastel (Light — Whisper Lilac Pearl, Pixie Iris & Titania Rose)
+        new StudioPalette
+        {
+            Name = "Il Mheg Pastel", IsLight = true,
+            WinBg = new(0.961f, 0.945f, 0.980f), ChildBg = new(0.984f, 0.976f, 1.000f), PopupBg = new(0.992f, 0.988f, 1.000f),
+            TitleBg = new(0.922f, 0.894f, 0.961f), FrameBg = new(0.918f, 0.886f, 0.961f), ButtonBg = new(0.937f, 0.914f, 0.973f),
+            CardTop = new(0.996f, 0.992f, 1.000f), CardBot = new(0.953f, 0.933f, 0.980f),
+            Text = new(0.133f, 0.106f, 0.200f, 1.00f), TextDisabled = new(0.373f, 0.329f, 0.471f, 0.96f),
+            Border = new(0.420f, 0.259f, 0.769f, 0.24f),
+            AccentHub = new(0.420f, 0.259f, 0.769f, 1f), AccentLighting = new(0.722f, 0.471f, 0.071f, 1f),
+            AccentColor = new(0.749f, 0.227f, 0.471f, 1f), AccentSettings = new(0.420f, 0.259f, 0.769f, 1f),
+            AccentStage = new(0.094f, 0.522f, 0.420f, 1f), AccentComposer = new(0.749f, 0.227f, 0.471f, 1f),
+        },
     ];
 
     public static readonly (string Name, Vector3 Rgb)[] QuickAccents =
@@ -135,20 +356,18 @@ public static class StudioTheme
     // Semantic theme-aware foreground & surface helpers for custom ImDrawList widgets
     public static Vector4 UiTextPrimary   => ActivePalette.Text;
     public static Vector4 UiTextSecondary => IsLightTheme
-        ? new(0.278f, 0.333f, 0.412f, 0.96f)
-        : new(0.76f, 0.80f, 0.88f, 0.94f);
+        ? Vector4.Lerp(ActivePalette.Text, ActivePalette.TextDisabled, 0.52f)
+        : Vector4.Lerp(ActivePalette.Text, ActivePalette.TextDisabled, 0.42f);
     public static Vector4 UiTextMuted     => ActivePalette.TextDisabled;
     public static Vector4 UiIconOff       => IsLightTheme
-        ? new(0.306f, 0.365f, 0.459f, 0.92f)
-        : new(0.66f, 0.69f, 0.76f, 0.86f);
-    public static Vector4 UiIconOffHover  => IsLightTheme
-        ? new(0.141f, 0.196f, 0.290f, 1.00f)
-        : new(0.88f, 0.90f, 0.95f, 1.00f);
+        ? Vector4.Lerp(ActivePalette.Text, ActivePalette.TextDisabled, 0.45f)
+        : Vector4.Lerp(ActivePalette.Text, ActivePalette.TextDisabled, 0.50f);
+    public static Vector4 UiIconOffHover  => ActivePalette.Text;
     public static Vector4 UiIconSurface   => IsLightTheme
-        ? new(1.00f, 1.00f, 1.00f, 0.96f)
-        : new(0.11f, 0.11f, 0.16f, 0.92f);
+        ? new(ActivePalette.CardTop.X, ActivePalette.CardTop.Y, ActivePalette.CardTop.Z, 0.96f)
+        : new(ActivePalette.ChildBg.X, ActivePalette.ChildBg.Y, ActivePalette.ChildBg.Z, 0.92f);
     public static Vector4 UiTrackBg       => IsLightTheme
-        ? new(0.886f, 0.906f, 0.941f, 0.96f)
+        ? new(ActivePalette.FrameBg.X, ActivePalette.FrameBg.Y, ActivePalette.FrameBg.Z, 0.96f)
         : new(ActivePalette.WinBg.X * 0.95f, ActivePalette.WinBg.Y * 0.95f, ActivePalette.WinBg.Z * 0.95f, 0.92f);
 
     /// <summary>

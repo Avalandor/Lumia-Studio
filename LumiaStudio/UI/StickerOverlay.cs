@@ -549,7 +549,8 @@ public sealed class StickerOverlay
 
                     Vector2 imgMin = new(p0.X + 4f, p0.Y + 4f);
                     Vector2 imgMax = new(p1.X - 4f, p0.Y + 4f + imgH);
-                    dl.AddRectFilled(imgMin, imgMax, ImGui.ColorConvertFloat4ToU32(new Vector4(0.08f, 0.09f, 0.13f, 0.94f)), 4f);
+                    dl.AddRectFilled(imgMin, imgMax, ImGui.ColorConvertFloat4ToU32(
+                        StudioTheme.IsLightTheme ? new Vector4(0.38f, 0.43f, 0.51f, 0.94f) : new Vector4(0.08f, 0.09f, 0.13f, 0.94f)), 4f);
 
                     var wrap = GetOrLoadTexture(fullPath)?.GetWrapOrDefault();
                     if (wrap != null && wrap.Width > 0 && wrap.Height > 0)

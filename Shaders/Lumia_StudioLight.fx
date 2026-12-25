@@ -1,6 +1,6 @@
 // ============================================================================
-//  Lumia_StudioLight.fx  (v1.3.3)
-//  @version 1.3.3
+//  Lumia_StudioLight.fx  (v1.3.4)
+//  @version 1.3.4
 //  Pure Plugin-Driven 20-Light Studio Lighting, Contact-Hardening Shadows,
 //  and V-Ray Style Tube / Ring / 3D Curved Spline / Spiral / Sphere Lights
 //  + Visible 3D Neon & Volumetric Beams for FFXIV GPose
@@ -111,18 +111,18 @@ namespace LumiaStudioLight
     sampler sNormalV     { Texture = TexNormalV;   AddressU = CLAMP; AddressV = CLAMP; };
 
     // A = Lights 0..3 (RGBA), B = Lights 4..7 (RGBA)
-    texture TexShadowRawA     { Width = HSL_SHAD_W; Height = HSL_SHAD_H; Format = RGBA16F; };
-    texture TexShadowRawB     { Width = HSL_SHAD_W; Height = HSL_SHAD_H; Format = RGBA16F; };
+    // TexShadowRawA/B and TexShadowHA/B use RGBA8 (50% less VRAM bandwidth); TexShadowRawA/B are reused as ShadowBlurV output.
+    // TexShadowAccumA/B and TexShadowHistA/B remain RGBA16F to preserve 32-frame progressive convergence precision.
+    texture TexShadowRawA     { Width = HSL_SHAD_W; Height = HSL_SHAD_H; Format = RGBA8; };
+    texture TexShadowRawB     { Width = HSL_SHAD_W; Height = HSL_SHAD_H; Format = RGBA8; };
     texture TexShadowAccumA   { Width = HSL_SHAD_W; Height = HSL_SHAD_H; Format = RGBA16F; };
     texture TexShadowAccumB   { Width = HSL_SHAD_W; Height = HSL_SHAD_H; Format = RGBA16F; };
     texture TexShadowHistA    { Width = HSL_SHAD_W; Height = HSL_SHAD_H; Format = RGBA16F; };
     texture TexShadowHistB    { Width = HSL_SHAD_W; Height = HSL_SHAD_H; Format = RGBA16F; };
     texture TexShadowMetaCur  { Width = HSL_SHAD_W; Height = HSL_SHAD_H; Format = RGBA32F; };
     texture TexShadowMetaHist { Width = HSL_SHAD_W; Height = HSL_SHAD_H; Format = RGBA32F; };
-    texture TexShadowHA       { Width = HSL_SHAD_W; Height = HSL_SHAD_H; Format = RGBA16F; };
-    texture TexShadowHB       { Width = HSL_SHAD_W; Height = HSL_SHAD_H; Format = RGBA16F; };
-    texture TexShadowVA       { Width = HSL_SHAD_W; Height = HSL_SHAD_H; Format = RGBA16F; };
-    texture TexShadowVB       { Width = HSL_SHAD_W; Height = HSL_SHAD_H; Format = RGBA16F; };
+    texture TexShadowHA       { Width = HSL_SHAD_W; Height = HSL_SHAD_H; Format = RGBA8; };
+    texture TexShadowHB       { Width = HSL_SHAD_W; Height = HSL_SHAD_H; Format = RGBA8; };
 
     sampler sShadowRawA     { Texture = TexShadowRawA;     AddressU = CLAMP; AddressV = CLAMP; MagFilter = POINT; MinFilter = POINT; MipFilter = POINT; };
     sampler sShadowRawB     { Texture = TexShadowRawB;     AddressU = CLAMP; AddressV = CLAMP; MagFilter = POINT; MinFilter = POINT; MipFilter = POINT; };
@@ -134,8 +134,12 @@ namespace LumiaStudioLight
     sampler sShadowMetaHist { Texture = TexShadowMetaHist; AddressU = CLAMP; AddressV = CLAMP; MagFilter = POINT; MinFilter = POINT; MipFilter = POINT; };
     sampler sShadowHA       { Texture = TexShadowHA;       AddressU = CLAMP; AddressV = CLAMP; MagFilter = POINT; MinFilter = POINT; MipFilter = POINT; };
     sampler sShadowHB       { Texture = TexShadowHB;       AddressU = CLAMP; AddressV = CLAMP; MagFilter = POINT; MinFilter = POINT; MipFilter = POINT; };
-    sampler sShadowVA       { Texture = TexShadowVA;       AddressU = CLAMP; AddressV = CLAMP; MagFilter = POINT; MinFilter = POINT; MipFilter = POINT; };
-    sampler sShadowVB       { Texture = TexShadowVB;       AddressU = CLAMP; AddressV = CLAMP; MagFilter = POINT; MinFilter = POINT; MipFilter = POINT; };
+
+    // Half-resolution Volumetric Fog Beam buffer (RGB = linear volumetric energy, A = clean linear depth for joint-bilateral upsample)
+    #define HSL_VOL_W (BUFFER_WIDTH / 2)
+    #define HSL_VOL_H (BUFFER_HEIGHT / 2)
+    texture TexVolumetricHalf { Width = HSL_VOL_W; Height = HSL_VOL_H; Format = RGBA16F; };
+    sampler sVolumetricHalf   { Texture = TexVolumetricHalf; AddressU = CLAMP; AddressV = CLAMP; MagFilter = POINT; MinFilter = POINT; MipFilter = POINT; };
 
     // ========================================================================
     //  UNPACKED BRIDGE PARAMETER ACCESSORS
@@ -1249,11 +1253,28 @@ namespace LumiaStudioLight
 
             float3 diff = emitterPos - viewPos;
             float dist  = length(diff);
+            // Early-out 1: Range culling (skip raymarch outside finite light range)
+            if (dist >= Lgt.range)
+                return 1.0;
+
+            // Early-out 2: Spotlight cone culling (with 2 deg penumbra safety margin)
+            if (Lgt.type == 1)
+            {
+                float3 spotDir = normalize(Lgt.viewTarget - Lgt.viewPos + 1e-5);
+                float3 lightToPixel = normalize(viewPos - Lgt.viewPos + 1e-5);
+                float padOuterCos = cos(radians(min(clamp(Lgt.spotAngle, 3.0, 88.0) + 2.0, 89.5)));
+                if (dot(lightToPixel, spotDir) < padOuterCos)
+                    return 1.0;
+            }
+
             toLight = diff / max(dist, 1e-4);
             maxDist = min(maxDist, dist);
         }
 
-        if (dot(normal, toLight) < -0.82)
+        // Early-out 3: Wrap-aware backfacing culling (skips hidden back-side shadow rays without cutting wrap diffuse)
+        float effWrap = max(GetWrapDiffuse(), Lgt.wrapSoftness * 0.65);
+        float backCull = -lerp(0.28, 0.55, saturate(effWrap));
+        if (dot(normal, toLight) < backCull)
             return 1.0;
 
         float NdotL_ray    = saturate(dot(normal, toLight));
@@ -2435,371 +2456,8 @@ namespace LumiaStudioLight
         BilateralShadowBlurDual(sShadowHA, sShadowHB, uv, float2(0.0, 1.0), oA, oB);
     }
 
-    // ========================================================================
-    //  3D VIEWPORT LIGHT WIREFRAME GIZMO OVERLAY
-    // ========================================================================
-    float3 GetGizmoPaletteColor(int idx)
-    {
-        int k = idx - (idx / 12) * 12;
-        if (k == 0)  return float3(1.00, 0.78, 0.15); // Gold
-        if (k == 1)  return float3(0.15, 0.85, 1.00); // Cyan
-        if (k == 2)  return float3(1.00, 0.25, 0.85); // Magenta
-        if (k == 3)  return float3(0.35, 1.00, 0.40); // Lime
-        if (k == 4)  return float3(1.00, 0.48, 0.15); // Orange
-        if (k == 5)  return float3(0.62, 0.40, 1.00); // Violet
-        if (k == 6)  return float3(0.20, 1.00, 0.80); // Mint
-        if (k == 7)  return float3(1.00, 0.35, 0.45); // Coral
-        if (k == 8)  return float3(0.95, 0.92, 0.35); // Lemon
-        if (k == 9)  return float3(0.45, 0.72, 1.00); // Sky
-        if (k == 10) return float3(1.00, 0.60, 0.80); // Rose
-        return float3(0.65, 1.00, 0.55);              // Pistachio
-    }
-
-    float DistToSegmentAspect(float2 uv, float2 uvA, float2 uvB, out float h)
-    {
-        float2 aspect = float2(HSL_ASPECT, 1.0);
-        float2 p  = uv  * aspect;
-        float2 a  = uvA * aspect;
-        float2 b  = uvB * aspect;
-        float2 pa = p - a;
-        float2 ba = b - a;
-        h = saturate(dot(pa, ba) / max(dot(ba, ba), 1e-6));
-        return length(pa - ba * h);
-    }
-
-    float Segment3DMask(float2 uv, float3 posA, float3 posB, float thickness, float sceneZ)
-    {
-        float zNear = 0.12;
-        if (posA.z <= zNear && posB.z <= zNear)
-            return 0.0;
-
-        if (posA.z < zNear)
-        {
-            float t = (zNear - posA.z) / max(posB.z - posA.z, 1e-4);
-            posA = lerp(posA, posB, t);
-        }
-        else if (posB.z < zNear)
-        {
-            float t = (zNear - posB.z) / max(posA.z - posB.z, 1e-4);
-            posB = lerp(posB, posA, t);
-        }
-
-        float2 uvA = ViewPosToUV(posA);
-        float2 uvB = ViewPosToUV(posB);
-        float h;
-        float d = DistToSegmentAspect(uv, uvA, uvB, h);
-        float lineMask = 1.0 - smoothstep(thickness * 0.5, thickness * 1.4, d);
-        if (lineMask <= 0.001)
-            return 0.0;
-
-        // Perspective-correct 3D depth occlusion (100% occluded behind characters/walls)
-        float segZ = rcp(max(lerp(rcp(posA.z), rcp(posB.z), h), 1e-5));
-        float vis  = smoothstep(0.0, 0.015, (sceneZ - segZ) + 0.012);
-        return lineMask * vis;
-    }
-
-    float3 DrawLightGizmo(float3 color, float2 uv, float sceneZ, ResolvedLight Lgt, float3 ringIDColor, bool isSelected)
-    {
-        if (!Lgt.enabled)
-            return color;
-
-        float3 lightPos  = Lgt.viewPos;
-        float3 markerCol = SRGBToLinear(KelvinToRGB(Lgt.kelvin) * Lgt.colorTint);
-        float3 ringCol   = SRGBToLinear(ringIDColor);
-        float  alphaMult = isSelected ? 1.0 : 0.42;
-        float  lineThick = max(ReShade::PixelSize.y * (isSelected ? 1.9 : 1.4), 0.0012);
-
-        float wireMask = 0.0;
-        float axisMask = 0.0;
-
-        if (Lgt.type == 1)
-        {
-            float3 targetPos = Lgt.viewTarget;
-            float3 diff      = targetPos - lightPos;
-            float  distT     = length(diff);
-            float3 spotDir   = diff / max(distT, 1e-4);
-
-            float3 upRef = (abs(spotDir.y) > 0.95) ? float3(1.0, 0.0, 0.0) : float3(0.0, 1.0, 0.0);
-            float3 right = normalize(cross(upRef, spotDir));
-            float3 up    = cross(spotDir, right);
-
-            axisMask = max(axisMask, Segment3DMask(uv, lightPos, targetPos, lineThick * 1.05, sceneZ));
-
-            float coneLen  = clamp(distT * 0.55, 0.25, 2.2);
-            float coneRad  = coneLen * tan(radians(clamp(Lgt.spotAngle, 5.0, 78.0)));
-            float3 coneCtr = lightPos + spotDir * coneLen;
-
-            float3 rim[8];
-            static const float c45 = 0.70710678;
-            rim[0] = coneCtr + right * coneRad;
-            rim[1] = coneCtr + ( right * c45 + up * c45) * coneRad;
-            rim[2] = coneCtr + up * coneRad;
-            rim[3] = coneCtr + (-right * c45 + up * c45) * coneRad;
-            rim[4] = coneCtr - right * coneRad;
-            rim[5] = coneCtr + (-right * c45 - up * c45) * coneRad;
-            rim[6] = coneCtr - up * coneRad;
-            rim[7] = coneCtr + ( right * c45 - up * c45) * coneRad;
-
-            wireMask = max(wireMask, Segment3DMask(uv, lightPos, rim[0], lineThick, sceneZ));
-            wireMask = max(wireMask, Segment3DMask(uv, lightPos, rim[2], lineThick, sceneZ));
-            wireMask = max(wireMask, Segment3DMask(uv, lightPos, rim[4], lineThick, sceneZ));
-            wireMask = max(wireMask, Segment3DMask(uv, lightPos, rim[6], lineThick, sceneZ));
-
-            [unroll]
-            for (int i = 0; i < 8; ++i)
-            {
-                int j = (i + 1) % 8;
-                wireMask = max(wireMask, Segment3DMask(uv, rim[i], rim[j], lineThick, sceneZ));
-            }
-
-            if (targetPos.z > 0.12 && targetPos.z <= sceneZ + 0.015)
-            {
-                float2 tUV = ViewPosToUV(targetPos);
-                if (all(tUV > -0.05) && all(tUV < 1.05))
-                {
-                    float2 tDiff = (uv - tUV) * float2(HSL_ASPECT, 1.0);
-                    float crossH = (1.0 - smoothstep(lineThick * 0.5, lineThick * 1.4, abs(tDiff.y))) * step(abs(tDiff.x), 0.014);
-                    float crossV = (1.0 - smoothstep(lineThick * 0.5, lineThick * 1.4, abs(tDiff.x))) * step(abs(tDiff.y), 0.014);
-                    axisMask = max(axisMask, max(crossH, crossV));
-                }
-            }
-        }
-        else if (Lgt.type == 3)
-        {
-            float3 travelDir = normalize(-Lgt.viewTarget + 1e-5);
-            float  arrowLen  = 0.85;
-            float3 tipPos    = lightPos + travelDir * arrowLen;
-
-            float3 upRef = (abs(travelDir.y) > 0.95) ? float3(1.0, 0.0, 0.0) : float3(0.0, 1.0, 0.0);
-            float3 right = normalize(cross(upRef, travelDir));
-            float3 up    = cross(travelDir, right);
-
-            float  headLen  = arrowLen * 0.25;
-            float3 headBase = tipPos - travelDir * headLen;
-
-            axisMask = max(axisMask, Segment3DMask(uv, lightPos, tipPos, lineThick * 1.15, sceneZ));
-            wireMask = max(wireMask, Segment3DMask(uv, tipPos, headBase + right * (headLen * 0.55), lineThick, sceneZ));
-            wireMask = max(wireMask, Segment3DMask(uv, tipPos, headBase - right * (headLen * 0.55), lineThick, sceneZ));
-            wireMask = max(wireMask, Segment3DMask(uv, tipPos, headBase + up    * (headLen * 0.55), lineThick, sceneZ));
-            wireMask = max(wireMask, Segment3DMask(uv, tipPos, headBase - up    * (headLen * 0.55), lineThick, sceneZ));
-        }
-        else if (Lgt.type == 4)
-        {
-            // Tube Light wireframe: bright segment A -> B + endpoint B marker
-            axisMask = max(axisMask, Segment3DMask(uv, Lgt.viewPos, Lgt.viewTarget, lineThick * 1.45, sceneZ));
-            if (Lgt.viewTarget.z > 0.10 && Lgt.viewTarget.z <= sceneZ + 0.015)
-            {
-                float2 bUV = ViewPosToUV(Lgt.viewTarget);
-                if (all(bUV > -0.05) && all(bUV < 1.05))
-                {
-                    float dB = length((uv - bUV) * float2(HSL_ASPECT, 1.0));
-                    axisMask = max(axisMask, 1.0 - smoothstep(0.005, 0.0085, dB));
-                }
-            }
-        }
-        else if (Lgt.type == 5)
-        {
-            // Ring Light wireframe: 12-segment 3D circle + short aim vector
-            float3 ringN = normalize(Lgt.viewTarget - Lgt.viewPos + 1e-5);
-            float  ringR = clamp(Lgt.size, 0.12, 3.00);
-            float3 uR, vR;
-            BuildChordBasis(ringN, uR, vR);
-
-            float3 prevP = Lgt.viewPos + uR * ringR;
-            [loop]
-            for (int ri = 1; ri <= 12; ++ri)
-            {
-                float ang = (float(ri) / 12.0) * (2.0 * HSL_PI);
-                float3 curP = Lgt.viewPos + (uR * cos(ang) + vR * sin(ang)) * ringR;
-                axisMask = max(axisMask, Segment3DMask(uv, prevP, curP, lineThick * 1.25, sceneZ));
-                prevP = curP;
-            }
-            wireMask = max(wireMask, Segment3DMask(uv, Lgt.viewPos, Lgt.viewPos + ringN * min(ringR * 0.75, 0.65), lineThick, sceneZ));
-        }
-        else if (Lgt.type == 6)
-        {
-            // 3D Curved Spline wireframe: 8-segment curve + P0-P1-P2 control cage + P1/P2 markers
-            float3 p0 = Lgt.viewPos;
-            float3 p2 = Lgt.viewTarget;
-            float3 p1 = ReconstructSplineMid(Lgt);
-
-            float3 prevP = EvalSplinePoint(p0, p1, p2, Lgt.gobo, 0.0);
-            [loop]
-            for (int si = 1; si <= 8; ++si)
-            {
-                float3 curP = EvalSplinePoint(p0, p1, p2, Lgt.gobo, float(si) / 8.0);
-                axisMask = max(axisMask, Segment3DMask(uv, prevP, curP, lineThick * 1.45, sceneZ));
-                prevP = curP;
-            }
-            // Control hull guide lines (subtle)
-            wireMask = max(wireMask, Segment3DMask(uv, p0, p1, lineThick * 0.85, sceneZ));
-            wireMask = max(wireMask, Segment3DMask(uv, p1, p2, lineThick * 0.85, sceneZ));
-
-            // Diamond marker at P1 (Mid Bend control)
-            if (p1.z > 0.10 && p1.z <= sceneZ + 0.015)
-            {
-                float2 mUV = ViewPosToUV(p1);
-                if (all(mUV > -0.05) && all(mUV < 1.05))
-                {
-                    float2 md = abs((uv - mUV) * float2(HSL_ASPECT, 1.0));
-                    float diamond = md.x + md.y;
-                    axisMask = max(axisMask, 1.0 - smoothstep(0.007, 0.011, diamond));
-                }
-            }
-            // Dot marker at P2 (End)
-            if (p2.z > 0.10 && p2.z <= sceneZ + 0.015)
-            {
-                float2 eUV = ViewPosToUV(p2);
-                if (all(eUV > -0.05) && all(eUV < 1.05))
-                {
-                    float dE = length((uv - eUV) * float2(HSL_ASPECT, 1.0));
-                    axisMask = max(axisMask, 1.0 - smoothstep(0.005, 0.0085, dE));
-                }
-            }
-        }
-        else if (Lgt.type == 7)
-        {
-            // Plane Light wireframe: 3D oriented rectangle + diagonal cross + front aim arrow
-            float3 planeN = normalize(Lgt.viewTarget - Lgt.viewPos + 1e-5);
-            float  halfW  = clamp(Lgt.size * 0.5, 0.06, 4.00);
-            float  halfH  = clamp((Lgt.extraParam > 0.02 ? Lgt.extraParam : Lgt.size) * 0.5, 0.06, 4.00);
-            float3 uP, vP;
-            BuildPlaneBasis(planeN, Lgt.spotAngle, uP, vP);
-
-            float3 c0 = Lgt.viewPos - uP * halfW - vP * halfH;
-            float3 c1 = Lgt.viewPos + uP * halfW - vP * halfH;
-            float3 c2 = Lgt.viewPos + uP * halfW + vP * halfH;
-            float3 c3 = Lgt.viewPos - uP * halfW + vP * halfH;
-
-            axisMask = max(axisMask, Segment3DMask(uv, c0, c1, lineThick * 1.35, sceneZ));
-            axisMask = max(axisMask, Segment3DMask(uv, c1, c2, lineThick * 1.35, sceneZ));
-            axisMask = max(axisMask, Segment3DMask(uv, c2, c3, lineThick * 1.35, sceneZ));
-            axisMask = max(axisMask, Segment3DMask(uv, c3, c0, lineThick * 1.35, sceneZ));
-            wireMask = max(wireMask, Segment3DMask(uv, c0, c2, lineThick * 0.75, sceneZ));
-            wireMask = max(wireMask, Segment3DMask(uv, c1, c3, lineThick * 0.75, sceneZ));
-            axisMask = max(axisMask, Segment3DMask(uv, Lgt.viewPos, Lgt.viewPos + planeN * min(max(halfW, halfH) * 0.75, 0.85), lineThick * 1.15, sceneZ));
-        }
-        else if (Lgt.type == 8)
-        {
-            // IES Photometric Light wireframe: aim axis + photometric emitter diamond & target crosshair
-            float3 targetPos = Lgt.viewTarget;
-            float3 diff = targetPos - Lgt.viewPos;
-            float  distT = length(diff);
-            float3 aimDir = diff / max(distT, 1e-4);
-            float3 uI, vI;
-            BuildChordBasis(aimDir, uI, vI);
-
-            axisMask = max(axisMask, Segment3DMask(uv, Lgt.viewPos, targetPos, lineThick * 1.05, sceneZ));
-            float coneLen = clamp(distT * 0.45, 0.25, 1.4);
-            float coneRad = coneLen * 0.48;
-            float3 cCtr = Lgt.viewPos + aimDir * coneLen;
-            float3 r0 = cCtr + uI * coneRad;
-            float3 r1 = cCtr + vI * coneRad;
-            float3 r2 = cCtr - uI * coneRad;
-            float3 r3 = cCtr - vI * coneRad;
-            wireMask = max(wireMask, Segment3DMask(uv, Lgt.viewPos, r0, lineThick, sceneZ));
-            wireMask = max(wireMask, Segment3DMask(uv, Lgt.viewPos, r1, lineThick, sceneZ));
-            wireMask = max(wireMask, Segment3DMask(uv, Lgt.viewPos, r2, lineThick, sceneZ));
-            wireMask = max(wireMask, Segment3DMask(uv, Lgt.viewPos, r3, lineThick, sceneZ));
-            wireMask = max(wireMask, Segment3DMask(uv, r0, r1, lineThick, sceneZ));
-            wireMask = max(wireMask, Segment3DMask(uv, r1, r2, lineThick, sceneZ));
-            wireMask = max(wireMask, Segment3DMask(uv, r2, r3, lineThick, sceneZ));
-            wireMask = max(wireMask, Segment3DMask(uv, r3, r0, lineThick, sceneZ));
-        }
-        else if (Lgt.type == 9)
-        {
-            // Type 9: 3D Spiral / Helix wireframe (center axis + smooth 28-segment spiral guide)
-            float3 p0 = Lgt.viewPos;
-            float3 p1 = Lgt.viewTarget;
-            float3 av = p1 - p0;
-            float  H  = max(length(av), 0.10);
-            float3 ax = av / H;
-            float3 uH, vH;
-            BuildChordBasis(ax, uH, vH);
-
-            float R0    = clamp(Lgt.size, 0.08, 3.5);
-            float turns = clamp(Lgt.spotAngle, 0.5, 8.0);
-            float taper = clamp(Lgt.spotSoftness, 0.05, 2.5);
-            float omega = 2.0 * HSL_PI * turns;
-            float unusedTubeR, worldPhase;
-            UnpackSpiralExtra(Lgt.extraParam, unusedTubeR, worldPhase);
-
-            wireMask = max(wireMask, Segment3DMask(uv, p0, p1, lineThick * 0.85, sceneZ));
-            int strands = (Lgt.gobo == 1) ? 2 : 1;
-            [loop]
-            for (int st = 0; st < strands; ++st)
-            {
-                float ph = worldPhase + ((st == 1) ? HSL_PI : 0.0);
-                float3 prevP = EvalHelixPoint(p0, ax, H, uH, vH, R0, taper, omega, ph, Lgt.gobo, 0.0);
-                [loop]
-                for (int hi = 1; hi <= 48; ++hi)
-                {
-                    float3 curP = EvalHelixPoint(p0, ax, H, uH, vH, R0, taper, omega, ph, Lgt.gobo, float(hi) / 48.0);
-                    axisMask = max(axisMask, Segment3DMask(uv, prevP, curP, lineThick * 1.25, sceneZ));
-                    prevP = curP;
-                }
-            }
-            if (p1.z > 0.10 && p1.z <= sceneZ + 0.015)
-            {
-                float2 eUV = ViewPosToUV(p1);
-                if (all(eUV > -0.05) && all(eUV < 1.05))
-                {
-                    float dE = length((uv - eUV) * float2(HSL_ASPECT, 1.0));
-                    axisMask = max(axisMask, 1.0 - smoothstep(0.005, 0.0085, dE));
-                }
-            }
-        }
-        else if (Lgt.type == 10)
-        {
-            // Type 10: 3D Sphere / Neon Orb wireframe (3 orthogonal great circles matching Sphere Radius)
-            float sphereR = clamp(Lgt.size, 0.03, 2.50);
-            float3 axesA[3] = { float3(1.0, 0.0, 0.0), float3(1.0, 0.0, 0.0), float3(0.0, 1.0, 0.0) };
-            float3 axesB[3] = { float3(0.0, 1.0, 0.0), float3(0.0, 0.0, 1.0), float3(0.0, 0.0, 1.0) };
-            [loop]
-            for (int rIdx = 0; rIdx < 3; ++rIdx)
-            {
-                float3 aU = axesA[rIdx];
-                float3 aV = axesB[rIdx];
-                float3 prevS = lightPos + aU * sphereR;
-                [loop]
-                for (int si = 1; si <= 24; ++si)
-                {
-                    float ang = (float(si) / 24.0) * (2.0 * HSL_PI);
-                    float3 curS = lightPos + (aU * cos(ang) + aV * sin(ang)) * sphereR;
-                    wireMask = max(wireMask, Segment3DMask(uv, prevS, curS, lineThick * 0.95, sceneZ));
-                    prevS = curS;
-                }
-            }
-        }
-        else if (Lgt.type == 0)
-        {
-            float3 aimPt   = Lgt.viewTarget;
-            float3 toSubj  = normalize(aimPt - lightPos + 1e-5);
-            float3 tickEnd = lightPos + toSubj * min(length(aimPt - lightPos) * 0.35, 0.9);
-            wireMask = max(wireMask, Segment3DMask(uv, lightPos, tickEnd, lineThick, sceneZ));
-        }
-
-        color = lerp(color, ringCol, wireMask * 0.65 * alphaMult);
-        color = lerp(color, lerp(ringCol, float3(1.0, 1.0, 1.0), 0.35), axisMask * 0.85 * alphaMult);
-
-        if (lightPos.z > 0.05 && lightPos.z <= sceneZ + 0.015)
-        {
-            float2 lUV = ViewPosToUV(lightPos);
-            if (all(lUV > -0.05) && all(lUV < 1.05))
-            {
-                float2 aspectDiff = (uv - lUV) * float2(HSL_ASPECT, 1.0);
-                float d = length(aspectDiff);
-
-                float dotMask  = 1.0 - smoothstep(0.006, 0.009, d);
-                float ringMask = smoothstep(0.012, 0.014, d) * (1.0 - smoothstep(0.017, 0.020, d));
-
-                color = lerp(color, markerCol * 0.95 + 0.05, dotMask * 0.92 * alphaMult);
-                color = lerp(color, ringCol, ringMask * 0.95 * alphaMult);
-            }
-        }
-
-        return color;
-    }
+    // Light wireframe gizmos are rendered natively on CPU via Dalamud ImGui.GetBackgroundDrawList()
+    // (0% GPU cost, sharper vectors at 4K/8K, and significantly faster FXC shader compilation).
 
     // ========================================================================
     //  VISIBLE 3D DEPTH-OCCLUDED NEON EMITTER (TUBE / RING / SPLINE)
@@ -3351,8 +3009,8 @@ namespace LumiaStudioLight
     void SampleUpsampledShadowsDual(float2 uv, float fullDepth, out float4 outA, out float4 outB)
     {
 #if LUMIA_STUDIO_SHADOW_SCALE == 0
-        outA = tex2Dlod(sShadowVA, float4(uv, 0, 0));
-        outB = tex2Dlod(sShadowVB, float4(uv, 0, 0));
+        outA = tex2Dlod(sShadowRawA, float4(uv, 0, 0));
+        outB = tex2Dlod(sShadowRawB, float4(uv, 0, 0));
 #else
         float2 lowRes  = float2(HSL_SHAD_W, HSL_SHAD_H);
         float2 invLow  = rcp(lowRes);
@@ -3365,15 +3023,15 @@ namespace LumiaStudioLight
         float2 uv01 = (baseIdx + float2(0.5, 1.5)) * invLow;
         float2 uv11 = (baseIdx + float2(1.5, 1.5)) * invLow;
 
-        float4 a00 = tex2Dlod(sShadowVA, float4(uv00, 0, 0));
-        float4 a10 = tex2Dlod(sShadowVA, float4(uv10, 0, 0));
-        float4 a01 = tex2Dlod(sShadowVA, float4(uv01, 0, 0));
-        float4 a11 = tex2Dlod(sShadowVA, float4(uv11, 0, 0));
+        float4 a00 = tex2Dlod(sShadowRawA, float4(uv00, 0, 0));
+        float4 a10 = tex2Dlod(sShadowRawA, float4(uv10, 0, 0));
+        float4 a01 = tex2Dlod(sShadowRawA, float4(uv01, 0, 0));
+        float4 a11 = tex2Dlod(sShadowRawA, float4(uv11, 0, 0));
 
-        float4 b00v = tex2Dlod(sShadowVB, float4(uv00, 0, 0));
-        float4 b10v = tex2Dlod(sShadowVB, float4(uv10, 0, 0));
-        float4 b01v = tex2Dlod(sShadowVB, float4(uv01, 0, 0));
-        float4 b11v = tex2Dlod(sShadowVB, float4(uv11, 0, 0));
+        float4 b00v = tex2Dlod(sShadowRawB, float4(uv00, 0, 0));
+        float4 b10v = tex2Dlod(sShadowRawB, float4(uv10, 0, 0));
+        float4 b01v = tex2Dlod(sShadowRawB, float4(uv01, 0, 0));
+        float4 b11v = tex2Dlod(sShadowRawB, float4(uv11, 0, 0));
 
         float invD = rcp(fullDepth + 0.0015);
         float d00 = abs(tex2Dlod(sShadowMetaCur, float4(uv00, 0, 0)).r - fullDepth) * invD;
@@ -3473,14 +3131,8 @@ namespace LumiaStudioLight
         float  effBgStart  = HSB_BackdropStart;
         float  effBgRange  = HSB_BackdropRange;
         float  effExpEV    = HSB_MasterExposureEV;
-        bool   showGizmos  = (HSB_ShowGizmos > 0.5);
 
         float3 combined;
-        // Protect 1px hair strands (rawDepth) while sealing alpha-dither holes (centerDepth) BEFORE skyCutoff!
-        float  neonDepth  = min(rawDepth, centerDepth);
-        float  neonSceneZ = (neonDepth >= skyCutoff)
-            ? 1e5
-            : max(neonDepth * RESHADE_DEPTH_LINEARIZATION_FAR_PLANE * GetDepthScale(), 0.01);
 
         if (centerDepth >= skyCutoff)
         {
@@ -3650,14 +3302,6 @@ namespace LumiaStudioLight
             combined = origLinear * ambientMult + studioLight * bgLightMult;
         }
 
-        // Single unified Visible 3D Neon + True 3D Volumetric Fog Beam pass (gated by Bridge HSB_FeatureMask)
-        [branch]
-        if ((HSB_FeatureMask & 2) != 0)
-            combined += EvaluateVisibleNeon(uv, neonSceneZ);
-        [branch]
-        if ((HSB_FeatureMask & 4) != 0)
-            combined += EvaluateVolumetricBeams3D(uv, pos.xy, neonSceneZ) * exp2(effExpEV);
-
         float finalRolloff = GetHighlightRolloff();
         if (finalRolloff > 0.001)
         {
@@ -3667,19 +3311,142 @@ namespace LumiaStudioLight
             combined *= compressed / max(cLum, 1e-5);
         }
 
+        return float4(LinearToSRGB(saturate(combined)), 1.0);
+    }
+
+    // ========================================================================
+    //  PASS 3C — HALF-RES 3D VOLUMETRIC FOG BEAMS (4x FASTER, DEPTH-PACKED)
+    // ========================================================================
+    float4 PS_VolumetricHalf(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
+    {
+        int debugView = GetDebugView();
         [branch]
-        if (showGizmos)
+        if (HSB_Active != 1 || (HSB_FeatureMask & 4) == 0 || (debugView != 0 && debugView != 4))
+            discard;
+
+        float centerDepth = tex2Dlod(sNormalRawPt, float4(uv, 0, 0)).a;
+        float skyCutoff   = GetSkyCutoff();
+        float volSceneZ   = (centerDepth >= skyCutoff)
+            ? 1e5
+            : max(centerDepth * RESHADE_DEPTH_LINEARIZATION_FAR_PLANE * GetDepthScale(), 0.01);
+
+        float3 vol = EvaluateVolumetricBeams3D(uv, pos.xy, volSceneZ) * exp2(HSB_MasterExposureEV);
+        return float4(vol, centerDepth);
+    }
+
+    // ========================================================================
+    //  JOINT-BILATERAL UPSAMPLE FOR HALF-RES VOLUMETRIC BUFFER
+    // ========================================================================
+    float3 SampleUpsampledVolumetric(float2 uv, float fullDepth)
+    {
+        float2 lowRes  = float2(HSL_VOL_W, HSL_VOL_H);
+        float2 invLow  = rcp(lowRes);
+        float2 fCoord  = uv * lowRes - 0.5;
+        float2 baseIdx = floor(fCoord);
+        float2 fracUV  = saturate(fCoord - baseIdx);
+
+        float2 uv00 = (baseIdx + float2(0.5, 0.5)) * invLow;
+        float2 uv10 = (baseIdx + float2(1.5, 0.5)) * invLow;
+        float2 uv01 = (baseIdx + float2(0.5, 1.5)) * invLow;
+        float2 uv11 = (baseIdx + float2(1.5, 1.5)) * invLow;
+
+        float4 v00 = tex2Dlod(sVolumetricHalf, float4(uv00, 0, 0));
+        float4 v10 = tex2Dlod(sVolumetricHalf, float4(uv10, 0, 0));
+        float4 v01 = tex2Dlod(sVolumetricHalf, float4(uv01, 0, 0));
+        float4 v11 = tex2Dlod(sVolumetricHalf, float4(uv11, 0, 0));
+
+        float invD = rcp(fullDepth + 0.0015);
+        float d00 = abs(v00.a - fullDepth) * invD;
+        float d10 = abs(v10.a - fullDepth) * invD;
+        float d01 = abs(v01.a - fullDepth) * invD;
+        float d11 = abs(v11.a - fullDepth) * invD;
+
+        float f00 = (1.0 - fracUV.x) * (1.0 - fracUV.y);
+        float f10 = fracUV.x         * (1.0 - fracUV.y);
+        float f01 = (1.0 - fracUV.x) * fracUV.y;
+        float f11 = fracUV.x         * fracUV.y;
+
+        float upSharp = 40.0 / clamp(GetFovScale(), 0.65, 1.80);
+        float w00 = f00 * exp(-d00 * upSharp);
+        float w10 = f10 * exp(-d10 * upSharp);
+        float w01 = f01 * exp(-d01 * upSharp);
+        float w11 = f11 * exp(-d11 * upSharp);
+
+        float wSum = w00 + w10 + w01 + w11;
+        if (wSum < 1e-4)
         {
-            int gCount = clamp(HSB_LightCount, 0, HSL_MAX_LIGHTS);
-            [loop]
-            for (int g = 0; g < gCount; ++g)
+            float3 bestV = v00.rgb; float bestD = d00;
+            if (d10 < bestD) { bestD = d10; bestV = v10.rgb; }
+            if (d01 < bestD) { bestD = d01; bestV = v01.rgb; }
+            if (d11 < bestD) { bestV = v11.rgb; }
+            return bestV;
+        }
+
+        return (v00.rgb * w00 + v10.rgb * w10 + v01.rgb * w01 + v11.rgb * w11) * rcp(wSum);
+    }
+
+    // ========================================================================
+    //  PASS 5 — DEDICATED VISIBLE 3D NEON + HALF-RES VOLUMETRIC COMPOSITE
+    //  Reads BackBuffer in linear space, preserves Split-Screen Before side,
+    //  and soft-rolls off only the excess Neon + Volumetric energy.
+    // ========================================================================
+    float4 PS_NeonVolComposite(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
+    {
+        int  debugView = GetDebugView();
+        bool hasNeon   = (HSB_FeatureMask & 2) != 0;
+        bool hasVol    = (HSB_FeatureMask & 4) != 0;
+        [branch]
+        if (HSB_Active != 1 || (!hasNeon && !hasVol) || (debugView != 0 && debugView != 4))
+            discard;
+
+        [branch]
+        if (debugView == 4)
+        {
+            float splitPos = GetSplitPosition();
+            if (uv.x < splitPos + ReShade::PixelSize.x * 1.5)
+                discard;
+        }
+
+        float3 baseSRGB = tex2Dlod(ReShade::BackBuffer, float4(uv, 0, 0)).rgb;
+        float3 baseLin  = SRGBToLinear(baseSRGB);
+
+        float rawDepth    = ReShade::GetLinearizedDepth(uv);
+        float centerDepth = tex2Dlod(sNormalRawPt, float4(uv, 0, 0)).a;
+        float skyCutoff   = GetSkyCutoff();
+        float neonDepth   = min(rawDepth, centerDepth);
+        float neonSceneZ  = (neonDepth >= skyCutoff)
+            ? 1e5
+            : max(neonDepth * RESHADE_DEPTH_LINEARIZATION_FAR_PLANE * GetDepthScale(), 0.01);
+
+        float3 addLin = float3(0.0, 0.0, 0.0);
+        [branch]
+        if (hasNeon)
+            addLin += EvaluateVisibleNeon(uv, neonSceneZ);
+        [branch]
+        if (hasVol)
+            addLin += SampleUpsampledVolumetric(uv, centerDepth);
+
+        float finalRolloff = GetHighlightRolloff();
+        if (finalRolloff > 0.001)
+        {
+            float baseLum = Luma(baseLin);
+            float addLum  = Luma(addLin);
+            if (addLum > 1e-5)
             {
-                ResolvedLight RL = ResolveLight(g);
-                combined = DrawLightGizmo(combined, uv, neonSceneZ, RL, GetGizmoPaletteColor(g), g == HSB_SelectedLight);
+                float totalLum = baseLum + addLum;
+                float over     = max(totalLum - 0.8, 0.0);
+                float baseOver = max(baseLum - 0.8, 0.0);
+                float addOver  = max(over - baseOver, 0.0);
+                if (addOver > 0.0)
+                {
+                    float compressedAddOver = addOver / (1.0 + addOver * finalRolloff * 0.65);
+                    float newAddLum = max(addLum - addOver + compressedAddOver, 0.0);
+                    addLin *= newAddLum / addLum;
+                }
             }
         }
 
-        return float4(LinearToSRGB(saturate(combined)), 1.0);
+        return float4(LinearToSRGB(saturate(baseLin + addLin)), 1.0);
     }
 
     // ========================================================================
@@ -3754,13 +3521,24 @@ namespace LumiaStudioLight
         {
             VertexShader  = PostProcessVS;
             PixelShader   = PS_ShadowBlurV;
-            RenderTarget0 = TexShadowVA;
-            RenderTarget1 = TexShadowVB;
+            RenderTarget0 = TexShadowRawA;
+            RenderTarget1 = TexShadowRawB;
+        }
+        pass VolumetricHalf
+        {
+            VertexShader = PostProcessVS;
+            PixelShader  = PS_VolumetricHalf;
+            RenderTarget = TexVolumetricHalf;
         }
         pass Composite
         {
             VertexShader = PostProcessVS;
             PixelShader  = PS_Composite;
+        }
+        pass NeonVolComposite
+        {
+            VertexShader = PostProcessVS;
+            PixelShader  = PS_NeonVolComposite;
         }
     }
 }

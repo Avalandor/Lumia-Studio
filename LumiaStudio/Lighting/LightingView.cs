@@ -465,6 +465,11 @@ public sealed partial class LightingView
         var proj = Matrix4x4.CreatePerspectiveFieldOfView(_cam.FovRad, _cam.Aspect, MathF.Max(_cam.NearPlane, 0.05f), 1000f);
 
         // --------------------------------------------------------------------
+        //  0. 3D LIGHT WIREFRAME GIZMOS (CPU IMGUI BACKGROUND DRAWLIST — 0% GPU COST)
+        // --------------------------------------------------------------------
+        DrawViewportLightWireframes(dl, vp.Pos, vp.Size);
+
+        // --------------------------------------------------------------------
         //  1. ON-SCREEN DIRECT LIGHT BADGES & CLICK-TO-SELECT (REAL IMGUI HIT TARGETS)
         // --------------------------------------------------------------------
         // Pre-compute active gizmo screen center so click overlays never steal clicks from ImGuizmo handles!

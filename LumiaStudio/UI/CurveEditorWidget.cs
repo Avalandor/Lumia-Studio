@@ -12,12 +12,20 @@ public sealed class CurveEditorWidget
     private const int MaxPointsPerChannel = 12;
     private int _dragPointIdx = -1;
 
-    private static readonly Vector4[] ChannelColors =
+    private static readonly Vector4[] ChannelColorsDark =
     [
         new(0.95f, 0.95f, 0.98f, 1f), // 0 Master (White)
         new(1.00f, 0.34f, 0.34f, 1f), // 1 Red
         new(0.32f, 0.94f, 0.45f, 1f), // 2 Green
         new(0.35f, 0.62f, 1.00f, 1f), // 3 Blue
+    ];
+
+    private static readonly Vector4[] ChannelColorsLight =
+    [
+        new(0.12f, 0.16f, 0.24f, 1f), // 0 Master (Deep Graphite)
+        new(0.86f, 0.16f, 0.20f, 1f), // 1 Red
+        new(0.05f, 0.60f, 0.28f, 1f), // 2 Green
+        new(0.14f, 0.42f, 0.88f, 1f), // 3 Blue
     ];
 
     public bool Draw(ColorState state, int activeChannel, float width, float height)
@@ -126,10 +134,14 @@ public sealed class CurveEditorWidget
 
         // Render graph canvas
         var dl = ImGui.GetWindowDrawList();
-        dl.AddRectFilled(origin, maxPos, ImGui.ColorConvertFloat4ToU32(new Vector4(0.08f, 0.08f, 0.10f, 1f)), 4f);
+        bool isLight = StudioTheme.IsLightTheme;
+        var palette = isLight ? ChannelColorsLight : ChannelColorsDark;
+
+        dl.AddRectFilled(origin, maxPos,
+            ImGui.ColorConvertFloat4ToU32(isLight ? new Vector4(0.98f, 0.985f, 0.995f, 1f) : new Vector4(0.08f, 0.08f, 0.10f, 1f)), 4f);
 
         // 4x4 grid lines
-        uint gridCol = ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 1f, 1f, 0.10f));
+        uint gridCol = ImGui.ColorConvertFloat4ToU32(isLight ? new Vector4(0.14f, 0.20f, 0.32f, 0.12f) : new Vector4(1f, 1f, 1f, 0.10f));
         for (int g = 1; g < 4; g++)
         {
             float gx = origin.X + size.X * (g / 4f);
@@ -142,7 +154,7 @@ public sealed class CurveEditorWidget
         dl.AddLine(
             new Vector2(origin.X, maxPos.Y),
             new Vector2(maxPos.X, origin.Y),
-            ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 1f, 1f, 0.18f)), 1f);
+            ImGui.ColorConvertFloat4ToU32(isLight ? new Vector4(0.14f, 0.20f, 0.32f, 0.22f) : new Vector4(1f, 1f, 1f, 0.18f)), 1f);
 
         // Draw inactive channels softly first, then active channel brightly on top
         for (int pass = 0; pass < 2; pass++)
@@ -153,8 +165,8 @@ public sealed class CurveEditorWidget
                 if ((pass == 0 && isCurrent) || (pass == 1 && !isCurrent))
                     continue;
 
-                Vector4 c4 = ChannelColors[ch];
-                c4.W = isCurrent ? 0.96f : 0.30f;
+                Vector4 c4 = palette[ch];
+                c4.W = isCurrent ? 0.96f : (isLight ? 0.26f : 0.30f);
                 uint lineCol = ImGui.ColorConvertFloat4ToU32(c4);
                 float thickness = isCurrent ? 2.4f : 1.3f;
 
@@ -174,21 +186,25 @@ public sealed class CurveEditorWidget
         }
 
         // Draw draggable control points for active channel
-        Vector4 nodeColor = ChannelColors[activeChannel];
+        Vector4 nodeColor = palette[activeChannel];
+        uint nodeRim = ImGui.ColorConvertFloat4ToU32(isLight ? new Vector4(1f, 1f, 1f, 0.96f) : new Vector4(0f, 0f, 0f, 0.90f));
+        uint hotCol  = ImGui.ColorConvertFloat4ToU32(isLight ? StudioTheme.ActiveAccent : new Vector4(1f, 0.92f, 0.35f, 0.95f));
         for (int i = 0; i < activePoints.Count; i++)
         {
             Vector2 ptScreen = CurveToScreen(activePoints[i], origin, size);
             bool isHot = (i == _dragPointIdx) || (_dragPointIdx < 0 && i == nearestIdx && hovered);
             float r = isHot ? 6.5f : 5.0f;
 
-            dl.AddCircleFilled(ptScreen, r + 1.5f, ImGui.ColorConvertFloat4ToU32(new Vector4(0f, 0f, 0f, 0.90f)), 16);
+            dl.AddCircleFilled(ptScreen, r + 1.5f, nodeRim, 16);
             dl.AddCircleFilled(ptScreen, r, ImGui.ColorConvertFloat4ToU32(nodeColor), 16);
             if (isHot)
-                dl.AddCircle(ptScreen, r + 2.5f, ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 0.92f, 0.35f, 0.95f)), 16, 1.5f);
+                dl.AddCircle(ptScreen, r + 2.5f, hotCol, 16, 1.5f);
         }
 
         // Border
-        dl.AddRect(origin, maxPos, ImGui.ColorConvertFloat4ToU32(new Vector4(0.38f, 0.38f, 0.44f, 0.85f)), 4f, ImDrawFlags.None, 1.2f);
+        dl.AddRect(origin, maxPos,
+            ImGui.ColorConvertFloat4ToU32(isLight ? new Vector4(0.14f, 0.20f, 0.32f, 0.30f) : new Vector4(0.38f, 0.38f, 0.44f, 0.85f)),
+            4f, ImDrawFlags.None, 1.2f);
 
         if (hovered && _dragPointIdx < 0)
         {

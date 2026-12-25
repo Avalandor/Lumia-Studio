@@ -359,9 +359,9 @@ public sealed class VerticalPreviewerOverlay : IDisposable
         bool dirty = false;
         float itemW = compact ? 195f : 240f;
 
-        Vector4 colG = new(0.25f, 0.95f, 0.55f, 1f);
-        Vector4 colA = new(1.00f, 0.78f, 0.22f, 1f);
-        Vector4 colC = new(0.38f, 0.88f, 1.00f, 1f);
+        Vector4 colG = StudioTheme.StatusGreen;
+        Vector4 colA = StudioTheme.StatusAmber;
+        Vector4 colC = StudioTheme.AccentSettings;
 
         // Live GPU Rotation Status Banner
         if (bridgeVersion < 10000u)
