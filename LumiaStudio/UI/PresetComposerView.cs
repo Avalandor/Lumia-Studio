@@ -509,8 +509,9 @@ public sealed class PresetComposerView : IDisposable
         // Row 1: Preset Explorer combo + Glass Refresh icon button
         const float refreshW = 28f;
         float comboW = MathF.Max(160f, availW - refreshW - 6f);
+        float popupW = MathF.Max(360f, comboW);
         ImGui.SetNextItemWidth(comboW);
-        ImGui.SetNextWindowSizeConstraints(new Vector2(MathF.Max(360f, comboW), 220f), new Vector2(560f, 440f));
+        ImGui.SetNextWindowSizeConstraints(new Vector2(popupW, 220f), new Vector2(popupW, 440f));
         if (ImGui.BeginCombo("##pc_preset_combo", activeName, ImGuiComboFlags.HeightLargest))
         {
             _presetPopupJustOpened = ImGui.IsWindowAppearing();
@@ -2199,7 +2200,7 @@ public sealed class PresetComposerView : IDisposable
                 ImGui.SetNextItemOpen(true, ImGuiCond.Always);
         }
 
-        ImGui.PushStyleColor(ImGuiCol.Text, isRoot ? StudioTheme.AccentComposer : new Vector4(0.92f, 0.80f, 0.56f, 1f));
+        ImGui.PushStyleColor(ImGuiCol.Text, isRoot ? StudioTheme.AccentComposer : StudioTheme.AdaptText(new Vector4(0.92f, 0.80f, 0.56f, 1f)));
         bool open = ImGui.TreeNodeEx($"[{node.Name}] ({node.TotalFileCount})##dir_{node.FullDir}", ImGuiTreeNodeFlags.SpanAvailWidth);
         ImGui.PopStyleColor();
 

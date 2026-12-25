@@ -1109,6 +1109,16 @@ public sealed partial class Plugin
 
         if (ImGui.BeginChild("HubPatchNotesChild", Vector2.Zero, true))
         {
+            ImGui.TextColored(verCol, "v1.3.5 - Hotfix: Preset Explorer Dropdown & Light Mode Readability");
+            ImGui.Spacing();
+
+            DrawWrappedBullet("Steady Preset Explorer Dropdown: Fixed the Preset Composer dropdown flickering in width when the Lumia Studio window is resized wider.");
+            DrawWrappedBullet("Clearer Folder Labels in Light Themes: Subfolder names inside Preset Explorer now adapt automatically for crisp readability across all Light themes.");
+
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
+
             ImGui.TextColored(verCol, "v1.3.4 - Starlight & Performance Update");
             ImGui.Spacing();
             ImGui.TextWrapped("Merry Christmas & Happy Starlight Celebration! Thank you for capturing wonderful moments with Lumia Studio.");
