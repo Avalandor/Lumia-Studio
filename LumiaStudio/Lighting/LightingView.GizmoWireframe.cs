@@ -27,12 +27,20 @@ public sealed partial class LightingView
     /// </summary>
     private void DrawViewportLightWireframes(ImDrawListPtr dl, Vector2 vpPos, Vector2 vpSize)
     {
+        if (!float.IsFinite(_cam.FovRad) || !float.IsFinite(_cam.Aspect)) return;
         float tanHalf = MathF.Tan(_cam.FovRad * 0.5f);
         float aspect = MathF.Max(_cam.Aspect, 0.1f);
-        if (tanHalf <= 1e-4f) return;
+        if (!float.IsFinite(tanHalf) || tanHalf <= 1e-4f) return;
 
         bool TryClipAndProject(Vector3 viewA, Vector3 viewB, out Vector2 sA, out Vector2 sB)
         {
+            if (!float.IsFinite(viewA.X) || !float.IsFinite(viewA.Y) || !float.IsFinite(viewA.Z) ||
+                !float.IsFinite(viewB.X) || !float.IsFinite(viewB.Y) || !float.IsFinite(viewB.Z))
+            {
+                sA = sB = Vector2.Zero;
+                return false;
+            }
+
             const float zNear = 0.12f;
             if (viewA.Z <= zNear && viewB.Z <= zNear)
             {
@@ -58,7 +66,8 @@ public sealed partial class LightingView
             sB = new Vector2(
                 vpPos.X + ((viewB.X * (invB / aspect)) * 0.5f + 0.5f) * vpSize.X,
                 vpPos.Y + ((-viewB.Y * invB) * 0.5f + 0.5f) * vpSize.Y);
-            return true;
+            return float.IsFinite(sA.X) && float.IsFinite(sA.Y)
+                && float.IsFinite(sB.X) && float.IsFinite(sB.Y);
         }
 
         void AddSegView(Vector3 vA, Vector3 vB, uint col, float thickness)
@@ -69,8 +78,16 @@ public sealed partial class LightingView
 
         static void BuildChordBasis(Vector3 axis, out Vector3 u, out Vector3 v)
         {
+            if (!float.IsFinite(axis.X) || !float.IsFinite(axis.Y) || !float.IsFinite(axis.Z) || axis.LengthSquared() <= 1e-12f)
+            {
+                u = Vector3.UnitX;
+                v = Vector3.UnitY;
+                return;
+            }
             Vector3 upRef = MathF.Abs(axis.Y) > 0.95f ? Vector3.UnitX : Vector3.UnitY;
-            u = Vector3.Normalize(Vector3.Cross(upRef, axis));
+            Vector3 cross = Vector3.Cross(upRef, axis);
+            float lenSq = cross.LengthSquared();
+            u = lenSq > 1e-12f ? cross / MathF.Sqrt(lenSq) : Vector3.UnitX;
             v = Vector3.Cross(axis, u);
         }
 

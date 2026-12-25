@@ -24,6 +24,8 @@ public sealed class StudioConfig : IPluginConfiguration
     // --- 2. Interface & 3D Gizmo ---
     public float WindowBgAlpha { get; set; } = 0.94f;
     public int UiThemeId { get; set; } = 0; // 0=Obsidian Glass, 1=Sakura Dusk, 2=Nordic Frost, 3=Leica Carbon, 4=Matcha Velvet, 5=Daylight Paper, 6=Eorzean Starlight, 7=Starlight Snow, 8=Everkeep Midnight, 9=Royal Sphene Pearl, 10=Living Memory Dusk, 11=Alexandrian Gold, 12=Sharlayan Aurora, 13=Labyrinthos Astral, 14=Sharlayan Marble, 15=Tuliyollal Sunlit, 16=Tuliyollal Sunset, 17=Solution Nine, 18=Elpis Blossom, 19=Gridania Meadow, 20=Ishgard Frost, 21=Kugane Silk, 22=Il Mheg Pastel
+    public string ActiveCustomThemeName { get; set; } = string.Empty;
+    public List<CustomThemeDto> CustomThemes { get; set; } = [];
     public bool UiUseCustomAccent { get; set; } = false;
     public float UiCustomAccentR { get; set; } = 1.00f;
     public float UiCustomAccentG { get; set; } = 0.52f;
@@ -160,6 +162,7 @@ public sealed class StudioConfig : IPluginConfiguration
 
         WindowBgAlpha = 0.94f;
         UiThemeId = 0;
+        ActiveCustomThemeName = string.Empty;
         UiUseCustomAccent = false;
         UiCustomAccentR = 1.00f;
         UiCustomAccentG = 0.52f;
@@ -268,4 +271,28 @@ public sealed class StickerLayerConfig
         Opacity = Opacity,
         RotationDeg = RotationDeg,
     };
+}
+
+[Serializable]
+public sealed class CustomThemeDto
+{
+    public string Name { get; set; } = "My Theme";
+    public bool IsLight { get; set; }
+    public float[] WinBg { get; set; } = [0.055f, 0.060f, 0.090f];
+    public float[] ChildBg { get; set; } = [0.085f, 0.095f, 0.140f];
+    public float[] PopupBg { get; set; } = [0.070f, 0.078f, 0.115f];
+    public float[] TitleBg { get; set; } = [0.045f, 0.050f, 0.075f];
+    public float[] FrameBg { get; set; } = [0.115f, 0.128f, 0.190f];
+    public float[] ButtonBg { get; set; } = [0.135f, 0.150f, 0.220f];
+    public float[] CardTop { get; set; } = [0.110f, 0.122f, 0.180f];
+    public float[] CardBot { get; set; } = [0.070f, 0.078f, 0.118f];
+    public float[] Text { get; set; } = [0.950f, 0.960f, 0.985f, 1.00f];
+    public float[] TextDisabled { get; set; } = [0.580f, 0.620f, 0.720f, 0.94f];
+    public float[] Border { get; set; } = [0.640f, 0.740f, 1.000f, 0.25f];
+    public float[] AccentHub { get; set; } = [0.640f, 0.740f, 1.000f, 1.00f];
+    public float[] AccentLighting { get; set; } = [1.000f, 0.780f, 0.300f, 1.00f];
+    public float[] AccentColor { get; set; } = [0.300f, 0.850f, 1.000f, 1.00f];
+    public float[] AccentSettings { get; set; } = [0.640f, 0.740f, 1.000f, 1.00f];
+    public float[] AccentStage { get; set; } = [0.350f, 0.920f, 0.680f, 1.00f];
+    public float[] AccentComposer { get; set; } = [0.760f, 0.580f, 1.000f, 1.00f];
 }

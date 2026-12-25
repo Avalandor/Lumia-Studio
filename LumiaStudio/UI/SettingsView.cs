@@ -33,7 +33,7 @@ public sealed class SettingsView
     private bool   _forceOverwriteModified = false;
     private string _lastReloadNoteShown = string.Empty;
     private bool   _prevNeedsSetupAttention = false;
-    private bool?  _themeFilterLight = null;
+    private int    _themeTab = -1; // -1=auto, 0=Dark, 1=Light, 2=My Themes
 
     public void OpenSetupTab() => _activeSubTab = 0;
     private int    _activeSubTab = 0; // 0=Setup & Shaders, 1=General & UI, 2=Engine v2.0, 3=Diagnostics & System
@@ -81,7 +81,9 @@ public sealed class SettingsView
         ShaderConnectionStatus stageDepthStatus = ShaderConnectionStatus.BridgeNotInstalled,
         ShaderConnectionStatus particlesStatus = ShaderConnectionStatus.BridgeNotInstalled,
         Func<string, string>? buildSupportReport = null,
-        Action? openWelcomePopup = null)
+        Action? openWelcomePopup = null,
+        Action? openThemeBuilderNew = null,
+        Action<CustomThemeDto>? openThemeBuilderEdit = null)
     {
         if (!_shaderTargetInit)
         {
@@ -487,9 +489,10 @@ public sealed class SettingsView
         {
             ImGui.Indent(6f);
 
-            // --- Studio UI Color Theme (Categorized Dark / Light Filter Tabs + 3-Col Compact Grid) ---
+            // --- Studio UI Color Theme (Categorized Dark / Light / My Themes Filter Tabs) ---
             float themeAvailW = MathF.Max(220f, ImGui.GetContentRegionAvail().X - 4f);
             var palettes = StudioTheme.Palettes;
+            cfg.CustomThemes ??= [];
             int darkCount = 0;
             int lightCount = 0;
             for (int i = 0; i < palettes.Length; i++)
@@ -497,105 +500,265 @@ public sealed class SettingsView
                 if (palettes[i].IsLight) lightCount++;
                 else darkCount++;
             }
+            int myCount = cfg.CustomThemes.Count;
 
-            _themeFilterLight ??= StudioTheme.ActivePalette.IsLight;
-            bool showLight = _themeFilterLight.Value;
+            if (_themeTab < 0)
+                _themeTab = StudioTheme.HasActiveCustomTheme ? 2 : (StudioTheme.ActivePalette.IsLight ? 1 : 0);
 
-            // Header row: "Studio UI Theme" on left, [Dark (N)] [Light (M)] filter pills on right
+            // Header row: "Studio UI Theme" on left, [Dark (N)] [Light (M)] [My (K)] filter pills on right
             float hdrRowY = ImGui.GetCursorPosY();
             float hdrStartX = ImGui.GetCursorPosX();
             ImGui.SetCursorPosY(hdrRowY + 2f);
             ImGui.TextColored(StudioTheme.AccentSettings, "Studio UI Theme");
 
-            string darkLbl = $"Dark ({darkCount})";
+            string darkLbl  = $"Dark ({darkCount})";
             string lightLbl = $"Light ({lightCount})";
-            float darkPillW = MathF.Max(66f, ImGui.CalcTextSize(darkLbl).X + 18f);
-            float lightPillW = MathF.Max(66f, ImGui.CalcTextSize(lightLbl).X + 18f);
+            string myLbl    = $"My Theme ({myCount})";
+            float darkPillW  = MathF.Max(60f, ImGui.CalcTextSize(darkLbl).X + 16f);
+            float lightPillW = MathF.Max(60f, ImGui.CalcTextSize(lightLbl).X + 16f);
+            float myPillW    = MathF.Max(78f, ImGui.CalcTextSize(myLbl).X + 16f);
             const float fGap = 4f;
-            float rightTabsX = hdrStartX + themeAvailW - (darkPillW + lightPillW + fGap);
-            if (rightTabsX > hdrStartX + 110f)
+            float totalPillsW = darkPillW + lightPillW + myPillW + fGap * 2f;
+            float rightTabsX = hdrStartX + themeAvailW - totalPillsW;
+            if (rightTabsX > hdrStartX + 106f)
             {
                 ImGui.SetCursorPos(new Vector2(rightTabsX, hdrRowY));
             }
             else
             {
-                ImGui.SameLine(0, 8f);
+                ImGui.SameLine(0, 6f);
                 ImGui.SetCursorPosY(hdrRowY);
             }
 
-            if (StudioTheme.DrawOptionPill("##theme_flt_dark", darkLbl, new Vector2(darkPillW, 21f), !showLight, StudioTheme.AccentSettings, "Show Dark Themes"))
-            {
-                _themeFilterLight = false;
-                showLight = false;
-            }
+            if (StudioTheme.DrawOptionPill("##theme_flt_dark", darkLbl, new Vector2(darkPillW, 21f), _themeTab == 0, StudioTheme.AccentSettings, "Show Dark Themes"))
+                _themeTab = 0;
             ImGui.SameLine(0, fGap);
-            if (StudioTheme.DrawOptionPill("##theme_flt_light", lightLbl, new Vector2(lightPillW, 21f), showLight, StudioTheme.StatusAmber, "Show Light Themes"))
-            {
-                _themeFilterLight = true;
-                showLight = true;
-            }
+            if (StudioTheme.DrawOptionPill("##theme_flt_light", lightLbl, new Vector2(lightPillW, 21f), _themeTab == 1, StudioTheme.StatusAmber, "Show Light Themes"))
+                _themeTab = 1;
+            ImGui.SameLine(0, fGap);
+            if (StudioTheme.DrawOptionPill("##theme_flt_my", myLbl, new Vector2(myPillW, 21f), _themeTab == 2, StudioTheme.StatusGreen, "Show your custom saved themes & Theme Builder"))
+                _themeTab = 2;
 
             ImGui.SetCursorPos(new Vector2(hdrStartX, hdrRowY + 26f));
 
             const float swGap = 5f;
-            const int cols = 3;
-            const float swH = 26f;
-            int filteredCount = showLight ? lightCount : darkCount;
-            bool needsScroll = filteredCount > 9;
-            float gridAvailW = needsScroll ? (themeAvailW - 14f) : themeAvailW;
-            float swW = MathF.Max(72f, MathF.Floor((gridAvailW - swGap * (cols - 1)) / cols));
-
-            bool gridOpen = !needsScroll || ImGui.BeginChild("##ui_theme_scroll", new Vector2(themeAvailW, swH * 3f + swGap * 2f + 8f), true);
-            if (gridOpen)
+            if (_themeTab == 2)
             {
-                var gridDl = ImGui.GetWindowDrawList();
-                int shownIdx = 0;
-                for (int i = 0; i < palettes.Length; i++)
+                // --- My Themes Tab (Opsi 2: 2-Col Action Cards with inline Edit & Delete + Share Code) ---
+                if (cfg.CustomThemes.Count == 0)
                 {
-                    var pal = palettes[i];
-                    if (pal.IsLight != showLight) continue;
+                    var emptyDl = ImGui.GetWindowDrawList();
+                    Vector2 e0 = ImGui.GetCursorScreenPos();
+                    const float emptyH = 74f;
+                    Vector2 e1 = e0 + new Vector2(themeAvailW, emptyH);
+                    var p = StudioTheme.ActivePalette;
+                    emptyDl.AddRectFilled(e0, e1, ImGui.ColorConvertFloat4ToU32(new Vector4(p.FrameBg.X, p.FrameBg.Y, p.FrameBg.Z, 0.45f)), 6f);
+                    emptyDl.AddRect(e0, e1, ImGui.ColorConvertFloat4ToU32(new Vector4(p.Border.X, p.Border.Y, p.Border.Z, 0.40f)), 6f);
 
-                    if (shownIdx % cols != 0) ImGui.SameLine(0, swGap);
-                    shownIdx++;
+                    ImGui.SetCursorScreenPos(e0 + new Vector2(10f, 10f));
+                    ImGui.TextDisabled("No custom themes yet — craft one from 2 colors or import a friend's share code!");
 
-                    bool selected = cfg.UiThemeId == i;
-                    Vector2 p0 = ImGui.GetCursorScreenPos();
-                    Vector2 p1 = p0 + new Vector2(swW, swH);
-
-                    bool clicked = ImGui.InvisibleButton($"##ui_theme_{i}", new Vector2(swW, swH));
-                    bool hov = ImGui.IsItemHovered();
-                    bool held = ImGui.IsItemActive();
-
-                    StudioTheme.DrawGlassCardBackground(gridDl, p0, p1, pal.AccentHub, 5.5f, selected, hov, held, respectUnifiedAccent: false);
-
-                    // Mini split swatch preview (surface + theme primary accent corner)
-                    Vector2 s0 = p0 + new Vector2(5f, 6f);
-                    Vector2 s1 = s0 + new Vector2(14f, 14f);
-                    gridDl.AddRectFilled(s0, s1, ImGui.ColorConvertFloat4ToU32(new Vector4(pal.WinBg.X, pal.WinBg.Y, pal.WinBg.Z, 1f)), 3.5f);
-                    gridDl.AddRectFilled(s0 + new Vector2(7f, 7f), s1, ImGui.ColorConvertFloat4ToU32(pal.AccentHub), 2.5f);
-                    gridDl.AddRect(s0, s1, ImGui.ColorConvertFloat4ToU32(pal.IsLight
-                        ? new Vector4(0.12f, 0.18f, 0.29f, 0.30f)
-                        : new Vector4(1f, 1f, 1f, 0.28f)), 3.5f);
-
-                    Vector4 lblCol = selected ? StudioTheme.ActiveAccent : StudioTheme.ActivePalette.Text;
-                    Vector2 ts = ImGui.CalcTextSize(pal.Name);
-                    float txtX = s1.X + 6f;
-                    gridDl.PushClipRect(new Vector2(txtX, p0.Y), new Vector2(p1.X - 4f, p1.Y), true);
-                    gridDl.AddText(new Vector2(txtX, p0.Y + (swH - ts.Y) * 0.5f), ImGui.ColorConvertFloat4ToU32(lblCol), pal.Name);
-                    gridDl.PopClipRect();
-
-                    if (hov)
-                        ImGui.SetTooltip($"{pal.Name} ({(pal.IsLight ? "Light" : "Dark")})");
-
-                    if (clicked && !selected)
+                    float halfActW = MathF.Floor((themeAvailW - 20f - swGap) * 0.5f);
+                    ImGui.SetCursorScreenPos(e0 + new Vector2(10f, 38f));
+                    if (StudioTheme.DrawOptionPill("##my_theme_new_empty", "+ Create Custom Theme", new Vector2(halfActW, 25f), true, StudioTheme.ActiveAccent, "Open Theme Builder to create a custom theme."))
+                        openThemeBuilderNew?.Invoke();
+                    ImGui.SameLine(0, swGap);
+                    if (StudioTheme.DrawOptionPill("##my_theme_imp_empty", "Import Share Code", new Vector2(themeAvailW - 20f - halfActW - swGap, 25f), false, StudioTheme.ActiveAccent, "Import a LUMIATHEME1 share code or JSON from your clipboard."))
                     {
-                        cfg.UiThemeId = i;
+                        if (TryImportCustomThemeFromClipboard(cfg, out string impMsg))
+                            dirty = true;
+                        _toast = impMsg;
+                    }
+                    ImGui.SetCursorScreenPos(new Vector2(e0.X, e1.Y + 4f));
+                    ImGui.Dummy(new Vector2(themeAvailW, 1f));
+                }
+                else
+                {
+                    const int myCols = 2;
+                    const float myH = 30f;
+                    bool myNeedsScroll = cfg.CustomThemes.Count > 6;
+                    int deleteIdx = -1;
+
+                    bool myGridOpen = !myNeedsScroll || ImGui.BeginChild("##ui_my_theme_scroll", new Vector2(themeAvailW, myH * 3f + swGap * 2f + 16f), true);
+                    if (myGridOpen)
+                    {
+                        float myAvailW = myNeedsScroll ? MathF.Max(160f, ImGui.GetContentRegionAvail().X - 2f) : themeAvailW;
+                        float cardW = MathF.Max(110f, MathF.Floor((myAvailW - swGap * (myCols - 1)) / myCols));
+                        var myDl = ImGui.GetWindowDrawList();
+                        for (int i = 0; i < cfg.CustomThemes.Count; i++)
+                        {
+                            var dto = cfg.CustomThemes[i];
+                            var pal = StudioTheme.FromCustomDto(dto);
+                            if (i % myCols != 0) ImGui.SameLine(0, swGap);
+
+                            bool selected = StudioTheme.HasActiveCustomTheme
+                                && string.Equals(cfg.ActiveCustomThemeName, dto.Name, StringComparison.OrdinalIgnoreCase);
+
+                            Vector2 p0 = ImGui.GetCursorScreenPos();
+                            Vector2 p1 = p0 + new Vector2(cardW, myH);
+
+                            const float delW = 20f;
+                            const float editW = 34f;
+                            const float btnPad = 3f;
+                            float mainW = MathF.Max(48f, cardW - editW - delW - btnPad * 3f);
+
+                            bool clicked = ImGui.InvisibleButton($"##my_theme_{i}", new Vector2(mainW, myH));
+                            bool hov = ImGui.IsItemHovered();
+                            bool held = ImGui.IsItemActive();
+
+                            StudioTheme.DrawGlassCardBackground(myDl, p0, p1, pal.AccentHub, 5.5f, selected, hov, held, respectUnifiedAccent: false);
+
+                            // Mini split swatch preview
+                            Vector2 s0 = p0 + new Vector2(6f, 8f);
+                            Vector2 s1 = s0 + new Vector2(14f, 14f);
+                            myDl.AddRectFilled(s0, s1, ImGui.ColorConvertFloat4ToU32(new Vector4(pal.WinBg.X, pal.WinBg.Y, pal.WinBg.Z, 1f)), 3.5f);
+                            myDl.AddRectFilled(s0 + new Vector2(7f, 7f), s1, ImGui.ColorConvertFloat4ToU32(pal.AccentHub), 2.5f);
+                            myDl.AddRect(s0, s1, ImGui.ColorConvertFloat4ToU32(pal.IsLight
+                                ? new Vector4(0.12f, 0.18f, 0.29f, 0.30f)
+                                : new Vector4(1f, 1f, 1f, 0.28f)), 3.5f);
+
+                            Vector4 lblCol = selected ? StudioTheme.ActiveAccent : StudioTheme.ActivePalette.Text;
+                            Vector2 ts = ImGui.CalcTextSize(pal.Name);
+                            float txtX = s1.X + 6f;
+                            myDl.PushClipRect(new Vector2(txtX, p0.Y), new Vector2(p0.X + mainW - 2f, p1.Y), true);
+                            myDl.AddText(new Vector2(txtX, p0.Y + (myH - ts.Y) * 0.5f), ImGui.ColorConvertFloat4ToU32(lblCol), pal.Name);
+                            myDl.PopClipRect();
+
+                            if (hov)
+                                ImGui.SetTooltip($"{pal.Name} ({(pal.IsLight ? "Light" : "Dark")} Custom)\nLeft-Click: Apply · Right-Click: Share / Edit / Delete");
+
+                            if (clicked && !selected)
+                            {
+                                cfg.ActiveCustomThemeName = dto.Name;
+                                StudioTheme.ApplyConfig(cfg);
+                                dirty = true;
+                            }
+
+                            if (ImGui.BeginPopupContextItem($"##my_theme_ctx_{i}"))
+                            {
+                                if (ImGui.MenuItem("Edit in Theme Builder"))
+                                    openThemeBuilderEdit?.Invoke(dto);
+                                if (ImGui.MenuItem("Copy Share Code (Discord)"))
+                                {
+                                    ImGui.SetClipboardText(ThemeBuilderView.EncodeShareCode(dto));
+                                    _toast = $"Copied share code for '{dto.Name}'.";
+                                }
+                                ImGui.Separator();
+                                if (ImGui.MenuItem("Delete Theme"))
+                                    deleteIdx = i;
+                                ImGui.EndPopup();
+                            }
+
+                            // Inline Edit & Delete buttons on right edge of card
+                            float btnY = p0.Y + (myH - 20f) * 0.5f;
+                            ImGui.SetCursorScreenPos(new Vector2(p1.X - delW - editW - btnPad * 2f, btnY));
+                            if (ImGui.SmallButton($"Edit##my_ed_{i}"))
+                                openThemeBuilderEdit?.Invoke(dto);
+                            if (ImGui.IsItemHovered())
+                                ImGui.SetTooltip($"Edit '{dto.Name}' in Theme Builder");
+
+                            ImGui.SetCursorScreenPos(new Vector2(p1.X - delW - btnPad, btnY));
+                            ImGui.PushStyleColor(ImGuiCol.Text, StudioTheme.StatusRed);
+                            if (ImGui.SmallButton($"X##my_del_{i}"))
+                                deleteIdx = i;
+                            ImGui.PopStyleColor();
+                            if (ImGui.IsItemHovered())
+                                ImGui.SetTooltip($"Delete '{dto.Name}'");
+
+                            // Restore ImGui cursor to right edge of card for clean SameLine/next-row layout
+                            ImGui.SetCursorScreenPos(p0);
+                            ImGui.Dummy(new Vector2(cardW, myH));
+                        }
+                    }
+                    if (myNeedsScroll) ImGui.EndChild();
+
+                    if (deleteIdx >= 0 && deleteIdx < cfg.CustomThemes.Count)
+                    {
+                        string removedName = cfg.CustomThemes[deleteIdx].Name;
+                        cfg.CustomThemes.RemoveAt(deleteIdx);
+                        if (string.Equals(cfg.ActiveCustomThemeName, removedName, StringComparison.OrdinalIgnoreCase))
+                            cfg.ActiveCustomThemeName = string.Empty;
                         StudioTheme.ApplyConfig(cfg);
                         dirty = true;
+                        _toast = $"Deleted custom theme '{removedName}'.";
+                    }
+
+                    ImGui.Spacing();
+                    float halfActW = MathF.Floor((themeAvailW - swGap) * 0.5f);
+                    if (StudioTheme.DrawOptionPill("##my_theme_new", "+ Theme Builder", new Vector2(halfActW, 24f), StudioTheme.HasPreviewPalette, StudioTheme.ActiveAccent, "Open Theme Builder to create a new custom theme (/lumia themebuilder)."))
+                        openThemeBuilderNew?.Invoke();
+                    ImGui.SameLine(0, swGap);
+                    if (StudioTheme.DrawOptionPill("##my_theme_imp", "Import Share Code", new Vector2(themeAvailW - halfActW - swGap, 24f), false, StudioTheme.ActiveAccent, "Import a LUMIATHEME1 share code or JSON from clipboard."))
+                    {
+                        if (TryImportCustomThemeFromClipboard(cfg, out string impMsg))
+                            dirty = true;
+                        _toast = impMsg;
                     }
                 }
             }
-            if (needsScroll) ImGui.EndChild();
+            else
+            {
+                bool showLight = _themeTab == 1;
+                const int cols = 3;
+                const float swH = 26f;
+                int filteredCount = showLight ? lightCount : darkCount;
+                bool needsScroll = filteredCount > 9;
+
+                bool gridOpen = !needsScroll || ImGui.BeginChild("##ui_theme_scroll", new Vector2(themeAvailW, swH * 3f + swGap * 2f + 16f), true);
+                if (gridOpen)
+                {
+                    float gridAvailW = needsScroll ? MathF.Max(180f, ImGui.GetContentRegionAvail().X - 2f) : themeAvailW;
+                    float swW = MathF.Max(72f, MathF.Floor((gridAvailW - swGap * (cols - 1)) / cols));
+                    var gridDl = ImGui.GetWindowDrawList();
+                    int shownIdx = 0;
+                    for (int i = 0; i < palettes.Length; i++)
+                    {
+                        var pal = palettes[i];
+                        if (pal.IsLight != showLight) continue;
+
+                        if (shownIdx % cols != 0) ImGui.SameLine(0, swGap);
+                        shownIdx++;
+
+                        bool selected = !StudioTheme.HasActiveCustomTheme && cfg.UiThemeId == i;
+                        Vector2 p0 = ImGui.GetCursorScreenPos();
+                        Vector2 p1 = p0 + new Vector2(swW, swH);
+
+                        bool clicked = ImGui.InvisibleButton($"##ui_theme_{i}", new Vector2(swW, swH));
+                        bool hov = ImGui.IsItemHovered();
+                        bool held = ImGui.IsItemActive();
+
+                        StudioTheme.DrawGlassCardBackground(gridDl, p0, p1, pal.AccentHub, 5.5f, selected, hov, held, respectUnifiedAccent: false);
+
+                        // Mini split swatch preview (surface + theme primary accent corner)
+                        Vector2 s0 = p0 + new Vector2(5f, 6f);
+                        Vector2 s1 = s0 + new Vector2(14f, 14f);
+                        gridDl.AddRectFilled(s0, s1, ImGui.ColorConvertFloat4ToU32(new Vector4(pal.WinBg.X, pal.WinBg.Y, pal.WinBg.Z, 1f)), 3.5f);
+                        gridDl.AddRectFilled(s0 + new Vector2(7f, 7f), s1, ImGui.ColorConvertFloat4ToU32(pal.AccentHub), 2.5f);
+                        gridDl.AddRect(s0, s1, ImGui.ColorConvertFloat4ToU32(pal.IsLight
+                            ? new Vector4(0.12f, 0.18f, 0.29f, 0.30f)
+                            : new Vector4(1f, 1f, 1f, 0.28f)), 3.5f);
+
+                        Vector4 lblCol = selected ? StudioTheme.ActiveAccent : StudioTheme.ActivePalette.Text;
+                        Vector2 ts = ImGui.CalcTextSize(pal.Name);
+                        float txtX = s1.X + 6f;
+                        gridDl.PushClipRect(new Vector2(txtX, p0.Y), new Vector2(p1.X - 4f, p1.Y), true);
+                        gridDl.AddText(new Vector2(txtX, p0.Y + (swH - ts.Y) * 0.5f), ImGui.ColorConvertFloat4ToU32(lblCol), pal.Name);
+                        gridDl.PopClipRect();
+
+                        if (hov)
+                            ImGui.SetTooltip($"{pal.Name} ({(pal.IsLight ? "Light" : "Dark")})");
+
+                        if (clicked && !selected)
+                        {
+                            cfg.ActiveCustomThemeName = string.Empty;
+                            cfg.UiThemeId = i;
+                            StudioTheme.ApplyConfig(cfg);
+                            dirty = true;
+                        }
+                    }
+                }
+                if (needsScroll) ImGui.EndChild();
+            }
 
             ImGui.Spacing();
 
@@ -672,6 +835,17 @@ public sealed class SettingsView
                 }
                 if (ImGui.IsItemHovered())
                     ImGui.SetTooltip("Pick any custom accent color for Lumia Studio.");
+            }
+
+            if (_themeTab != 2 && openThemeBuilderNew != null)
+            {
+                ImGui.Spacing();
+                if (StudioTheme.DrawOptionPill("##open_theme_builder", "Customize in Theme Builder",
+                    new Vector2(themeAvailW, 23f), StudioTheme.HasPreviewPalette, StudioTheme.ActiveAccent,
+                    "Open the floating Theme Builder window to create or share your own UI theme (/lumia themebuilder)."))
+                {
+                    openThemeBuilderNew();
+                }
             }
 
             ImGui.Spacing();
@@ -840,7 +1014,7 @@ public sealed class SettingsView
                     EngineV2FeatureState.Active               => colGreen,
                     EngineV2FeatureState.ActiveKeepUiConflict => colAmber,
                     EngineV2FeatureState.FallbackV1           => colRed,
-                    _                                         => new Vector4(0.75f, 0.80f, 0.88f, 1f),
+                    _                                         => StudioTheme.UiTextSecondary,
                 };
                 ImGui.TextColored(preUiCol, EngineV2BridgeIpc.FormatFeatureState(engineV2Ipc.PreUiState));
 
@@ -887,7 +1061,7 @@ public sealed class SettingsView
                 {
                     EngineV2FeatureState.Active     => colGreen,
                     EngineV2FeatureState.FallbackV1 => colRed,
-                    _                               => new Vector4(0.75f, 0.80f, 0.88f, 1f),
+                    _                               => StudioTheme.UiTextSecondary,
                 };
                 ImGui.TextColored(gbCol, EngineV2BridgeIpc.FormatFeatureState(engineV2Ipc.GBufferState));
 
@@ -939,7 +1113,7 @@ public sealed class SettingsView
                 {
                     EngineV2FeatureState.Active     => colGreen,
                     EngineV2FeatureState.FallbackV1 => colRed,
-                    _                               => new Vector4(0.75f, 0.80f, 0.88f, 1f),
+                    _                               => StudioTheme.UiTextSecondary,
                 };
                 ImGui.TextColored(hdrCol, EngineV2BridgeIpc.FormatFeatureState(engineV2Ipc.PreTonemapState));
 
@@ -1069,7 +1243,7 @@ public sealed class SettingsView
 
                 if (!string.IsNullOrEmpty(engineV2Ipc.LastCaptureSummary))
                 {
-                    ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(0.65f, 0.90f, 1.00f, 1.0f));
+                    ImGui.PushStyleColor(ImGuiCol.Text, StudioTheme.AdaptText(new Vector4(0.65f, 0.90f, 1.00f, 1.0f)));
                     ImGui.TextWrapped(engineV2Ipc.LastCaptureSummary);
                     ImGui.PopStyleColor();
                 }
@@ -1200,5 +1374,27 @@ public sealed class SettingsView
     {
         if (!SafeShellHelper.TryOpenDirectory(dir, createIfMissing, out string err))
             _toast = $"Could not open folder: {err}";
+    }
+
+    private static bool TryImportCustomThemeFromClipboard(StudioConfig cfg, out string message)
+    {
+        string clip = ImGui.GetClipboardText() ?? string.Empty;
+        if (!ThemeBuilderView.TryDecodeShareCode(clip, out var dto) || dto == null)
+        {
+            message = "Clipboard does not contain a valid LUMIATHEME1 share code or theme JSON.";
+            return false;
+        }
+
+        cfg.CustomThemes ??= [];
+        int idx = cfg.CustomThemes.FindIndex(t => string.Equals(t.Name, dto.Name, StringComparison.OrdinalIgnoreCase));
+        if (idx >= 0)
+            cfg.CustomThemes[idx] = dto;
+        else
+            cfg.CustomThemes.Add(dto);
+
+        cfg.ActiveCustomThemeName = dto.Name;
+        StudioTheme.ApplyConfig(cfg);
+        message = $"Imported & applied '{dto.Name}' to My Themes!";
+        return true;
     }
 }

@@ -180,7 +180,9 @@ public sealed partial class Plugin
                                 _stageDepthStatus,
                                 _particlesStatus,
                                 BuildSupportReport,
-                                OpenWelcomePopup);
+                                OpenWelcomePopup,
+                                () => { _themeBuilder.OpenForNew(); _themeBuilderOpen = true; },
+                                dto => { _themeBuilder.OpenForEdit(dto); _themeBuilderOpen = true; });
                             break;
                         case 4:
                             if (_popoutStage)
@@ -296,6 +298,12 @@ public sealed partial class Plugin
 
         // First-run Welcome & Quick Setup Popup (appears once after login; re-openable via /lumia welcome or Settings)
         _presetProfileWindow.Draw(_config.WindowBgAlpha);
+
+        if (_themeBuilderOpen)
+        {
+            try { _themeBuilder.Draw(ref _themeBuilderOpen, _config, SaveConfig); }
+            catch (Exception ex) { LogDrawException(ex); }
+        }
 
         if (_welcomePopupPending && _clientState.IsLoggedIn)
             OpenWelcomePopup();
@@ -1109,6 +1117,19 @@ public sealed partial class Plugin
 
         if (ImGui.BeginChild("HubPatchNotesChild", Vector2.Zero, true))
         {
+            ImGui.TextColored(verCol, "v1.3.6 - New Year Update: Live Theme Builder & Stability Polish");
+            ImGui.Spacing();
+            ImGui.TextWrapped("Happy New Year 2027! Wishing you a bright year full of unforgettable Eorzea photography.");
+            ImGui.Spacing();
+
+            DrawWrappedBullet("Live Theme Builder & My Theme Tab: Design your own Dark or Light UI themes in real time (/lumia themebuilder or Settings -> My Theme), generate a complete theme from just 2 colors with 5 mood styles (Balanced, Pastel, Contrast, Neon, Warm), check text readability live, and use 50-step Undo / Redo / Reset while experimenting.");
+            DrawWrappedBullet("Save & Share Themes on Discord: Save your custom themes permanently under My Theme and share them with friends using compact LUMIATHEME1: share codes.");
+            DrawWrappedBullet("Light Theme & Stability Polish: Improved Light Mode readability in the Preset Profile Inspector and Engine v2.0 status panel, fixed theme grid scrollbar margins in Settings, and strengthened safety checks during plugin unload, theme code imports, and zone transitions.");
+
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
+
             ImGui.TextColored(verCol, "v1.3.5 - Hotfix: Preset Explorer Dropdown & Light Mode Readability");
             ImGui.Spacing();
 

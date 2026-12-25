@@ -350,7 +350,20 @@ public static class StudioTheme
     private static bool _useCustomAccent = false;
     private static Vector4 _customAccent = new(1.00f, 0.52f, 0.75f, 1f);
 
-    public static StudioPalette ActivePalette => Palettes[Math.Clamp(_activeThemeId, 0, Palettes.Length - 1)];
+    private static StudioPalette? _activeCustomPalette;
+    private static StudioPalette? _previewPalette;
+    private static bool _previewMultiAccent;
+    public static bool HasPreviewPalette => _previewPalette != null;
+    public static bool HasActiveCustomTheme => _activeCustomPalette != null;
+    public static void SetPreviewPalette(StudioPalette? palette, bool multiAccent = false)
+    {
+        _previewPalette = palette;
+        _previewMultiAccent = multiAccent;
+    }
+
+    public static StudioPalette ActivePalette => _previewPalette
+        ?? _activeCustomPalette
+        ?? Palettes[Math.Clamp(_activeThemeId, 0, Palettes.Length - 1)];
     public static bool IsLightTheme => ActivePalette.IsLight;
 
     // Semantic theme-aware foreground & surface helpers for custom ImDrawList widgets
@@ -374,7 +387,9 @@ public static class StudioTheme
     /// True on any non-default theme (Sakura, Nordic, Leica, Matcha, Daylight) or when Single Custom Accent is ON.
     /// Keeps Obsidian Glass default in classic multi-accent per-workspace mode.
     /// </summary>
-    public static bool UseUnifiedThemeAccent => _useCustomAccent || _activeThemeId != 0;
+    public static bool UseUnifiedThemeAccent => _previewPalette != null
+        ? !_previewMultiAccent
+        : (_useCustomAccent || _activeCustomPalette != null || _activeThemeId != 0);
 
     public static Vector4 UnifiedThemeAccent => _useCustomAccent
         ? (IsLightTheme ? AdaptText(_customAccent) : _customAccent)
@@ -405,11 +420,69 @@ public static class StudioTheme
     public static void ApplyConfig(StudioConfig cfg)
     {
         _activeThemeId = Math.Clamp(cfg.UiThemeId, 0, Palettes.Length - 1);
+        _activeCustomPalette = null;
+        if (!string.IsNullOrWhiteSpace(cfg.ActiveCustomThemeName) && cfg.CustomThemes != null)
+        {
+            var match = cfg.CustomThemes.FirstOrDefault(t =>
+                string.Equals(t.Name, cfg.ActiveCustomThemeName, StringComparison.OrdinalIgnoreCase));
+            if (match != null)
+                _activeCustomPalette = FromCustomDto(match);
+        }
         _useCustomAccent = cfg.UiUseCustomAccent;
         float r = float.IsFinite(cfg.UiCustomAccentR) ? Math.Clamp(cfg.UiCustomAccentR, 0.05f, 1f) : 1.00f;
         float g = float.IsFinite(cfg.UiCustomAccentG) ? Math.Clamp(cfg.UiCustomAccentG, 0.05f, 1f) : 0.52f;
         float b = float.IsFinite(cfg.UiCustomAccentB) ? Math.Clamp(cfg.UiCustomAccentB, 0.05f, 1f) : 0.75f;
         _customAccent = new Vector4(r, g, b, 1f);
+    }
+
+    public static StudioPalette FromCustomDto(CustomThemeDto dto)
+    {
+        static float SafeUnit(float x, float fb) => float.IsFinite(x) ? Math.Clamp(x, 0f, 1f) : fb;
+        static Vector3 V3(float[]? a, Vector3 fb) => a != null && a.Length >= 3
+            ? new(SafeUnit(a[0], fb.X), SafeUnit(a[1], fb.Y), SafeUnit(a[2], fb.Z)) : fb;
+        static Vector4 V4(float[]? a, Vector4 fb) => a != null && a.Length >= 4
+            ? new(SafeUnit(a[0], fb.X), SafeUnit(a[1], fb.Y), SafeUnit(a[2], fb.Z), SafeUnit(a[3], fb.W)) : fb;
+
+        var fb = Palettes[0];
+        return new StudioPalette
+        {
+            Name = string.IsNullOrWhiteSpace(dto.Name) ? "My Theme" : dto.Name.Trim(),
+            IsLight = dto.IsLight,
+            WinBg = V3(dto.WinBg, fb.WinBg),
+            ChildBg = V3(dto.ChildBg, fb.ChildBg),
+            PopupBg = V3(dto.PopupBg, fb.PopupBg),
+            TitleBg = V3(dto.TitleBg, fb.TitleBg),
+            FrameBg = V3(dto.FrameBg, fb.FrameBg),
+            ButtonBg = V3(dto.ButtonBg, fb.ButtonBg),
+            CardTop = V3(dto.CardTop, fb.CardTop),
+            CardBot = V3(dto.CardBot, fb.CardBot),
+            Text = V4(dto.Text, fb.Text),
+            TextDisabled = V4(dto.TextDisabled, fb.TextDisabled),
+            Border = V4(dto.Border, fb.Border),
+            AccentHub = V4(dto.AccentHub, fb.AccentHub),
+            AccentLighting = V4(dto.AccentLighting, fb.AccentLighting),
+            AccentColor = V4(dto.AccentColor, fb.AccentColor),
+            AccentSettings = V4(dto.AccentSettings, fb.AccentSettings),
+            AccentStage = V4(dto.AccentStage, fb.AccentStage),
+            AccentComposer = V4(dto.AccentComposer, fb.AccentComposer),
+        };
+    }
+
+    public static CustomThemeDto ToCustomDto(StudioPalette p)
+    {
+        static float[] A3(Vector3 v) => [MathF.Round(v.X, 4), MathF.Round(v.Y, 4), MathF.Round(v.Z, 4)];
+        static float[] A4(Vector4 v) => [MathF.Round(v.X, 4), MathF.Round(v.Y, 4), MathF.Round(v.Z, 4), MathF.Round(v.W, 4)];
+        return new CustomThemeDto
+        {
+            Name = string.IsNullOrWhiteSpace(p.Name) ? "My Theme" : p.Name.Trim(),
+            IsLight = p.IsLight,
+            WinBg = A3(p.WinBg), ChildBg = A3(p.ChildBg), PopupBg = A3(p.PopupBg),
+            TitleBg = A3(p.TitleBg), FrameBg = A3(p.FrameBg), ButtonBg = A3(p.ButtonBg),
+            CardTop = A3(p.CardTop), CardBot = A3(p.CardBot),
+            Text = A4(p.Text), TextDisabled = A4(p.TextDisabled), Border = A4(p.Border),
+            AccentHub = A4(p.AccentHub), AccentLighting = A4(p.AccentLighting), AccentColor = A4(p.AccentColor),
+            AccentSettings = A4(p.AccentSettings), AccentStage = A4(p.AccentStage), AccentComposer = A4(p.AccentComposer),
+        };
     }
 
     // Workspace Soft Accents (unified on non-default themes / custom accent; classic per-workspace on Obsidian Glass)
@@ -457,7 +530,7 @@ public static class StudioTheme
 
     public static Scope Push(int workspaceMode, float windowBgAlpha)
     {
-        float alpha = Math.Clamp(windowBgAlpha, 0.35f, 1.00f);
+        float alpha = float.IsFinite(windowBgAlpha) ? Math.Clamp(windowBgAlpha, 0.35f, 1.00f) : 0.94f;
         Vector4 acc = GetWorkspaceAccent(workspaceMode);
         ActiveAccent = acc;
 

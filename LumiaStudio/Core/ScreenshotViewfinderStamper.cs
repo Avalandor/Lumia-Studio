@@ -205,15 +205,17 @@ public sealed class ScreenshotViewfinderStamper : IDisposable
     [DllImport("gdiplus.dll", ExactSpelling = true)]
     private static extern int GdipDisposeImage(nint image);
 
+    private const int MaxWorkers = 2;
     private readonly object _watcherLock = new();
     private readonly object _snapshotLock = new();
+    private readonly SemaphoreSlim _workerGate = new(MaxWorkers, MaxWorkers);
     private readonly ConcurrentDictionary<string, long> _recentFiles = new(StringComparer.OrdinalIgnoreCase);
 
     private FileSystemWatcher? _watcher;
     private string _activeWatchDir = string.Empty;
     private nint _gdipToken;
     private bool _gdipReady;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     private volatile bool _armed;
     private volatile bool _overwriteOriginal;
@@ -441,8 +443,25 @@ public sealed class ScreenshotViewfinderStamper : IDisposable
 
     private async Task ProcessScreenshotAsync(string sourcePath, bool overwrite, int rotMode, ViewfinderSnapshot snap)
     {
+        bool gateAcquired = false;
         try
         {
+            if (_disposed || !_gdipReady)
+                return;
+
+            try
+            {
+                await _workerGate.WaitAsync().ConfigureAwait(false);
+                gateAcquired = true;
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
+
+            if (_disposed || !_gdipReady)
+                return;
+
             if (!await WaitForFileReadyAsync(sourcePath).ConfigureAwait(false))
                 return;
 
@@ -492,17 +511,26 @@ public sealed class ScreenshotViewfinderStamper : IDisposable
             LastStatus = $"Viewfinder stamp failed: {ex.Message}";
             LastStatusIsError = true;
         }
+        finally
+        {
+            if (gateAcquired)
+            {
+                try { _workerGate.Release(); } catch { }
+            }
+        }
     }
 
-    private static async Task<bool> WaitForFileReadyAsync(string path)
+    private async Task<bool> WaitForFileReadyAsync(string path)
     {
         long prevLen = -1;
         int stableCount = 0;
 
         for (int attempt = 0; attempt < 40; attempt++)
         {
+            if (_disposed)
+                return false;
             await Task.Delay(attempt < 5 ? 120 : 180).ConfigureAwait(false);
-            if (!File.Exists(path))
+            if (_disposed || !File.Exists(path))
                 return false;
 
             try
@@ -1014,10 +1042,33 @@ public sealed class ScreenshotViewfinderStamper : IDisposable
             }
         }
 
-        if (_gdipToken != 0)
+        int acquired = 0;
+        long deadline = Environment.TickCount64 + 1500;
+        for (int i = 0; i < MaxWorkers; i++)
         {
-            try { GdiplusShutdown(_gdipToken); } catch { }
-            _gdipToken = 0;
+            int remaining = (int)Math.Max(0, deadline - Environment.TickCount64);
+            try
+            {
+                if (_workerGate.Wait(remaining))
+                    acquired++;
+                else
+                    break;
+            }
+            catch (ObjectDisposedException)
+            {
+                break;
+            }
+        }
+
+        if (acquired == MaxWorkers)
+        {
+            if (_gdipToken != 0)
+            {
+                try { GdiplusShutdown(_gdipToken); } catch { }
+                _gdipToken = 0;
+                _gdipReady = false;
+            }
+            try { _workerGate.Dispose(); } catch { }
         }
     }
 }

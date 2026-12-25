@@ -131,11 +131,11 @@ public sealed class PresetProfileWindow
 
             if (!string.IsNullOrEmpty(_parseError))
             {
-                ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1.00f, 0.45f, 0.45f, 1f));
+                ImGui.PushStyleColor(ImGuiCol.Text, StudioTheme.StatusRed);
                 ImGui.TextWrapped(_parseError);
                 ImGui.PopStyleColor();
             }
-            else if (ImGui.BeginChild("##PresetProfileScroll", Vector2.Zero, false))
+            else if (StudioTheme.BeginScrollChild("##PresetProfileScroll", Vector2.Zero))
             {
                 switch (_kind)
                 {
@@ -173,7 +173,7 @@ public sealed class PresetProfileWindow
         DrawBadge(kindLabel, kindCol);
         ImGui.SameLine(0, 7);
         ImGui.AlignTextToFramePadding();
-        ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(0.96f, 0.97f, 1.00f, 1f));
+        ImGui.PushStyleColor(ImGuiCol.Text, StudioTheme.UiTextPrimary);
         ImGui.TextUnformatted(_presetName);
         ImGui.PopStyleColor();
 
@@ -182,7 +182,7 @@ public sealed class PresetProfileWindow
             const float loadW = 78f;
             ImGui.SameLine();
             ImGui.SetCursorPosX(startX + MathF.Max(180f, availW - loadW));
-            if (DrawGlassActionPill("Load Preset##profLoad", loadW, new Vector4(0.34f, 0.90f, 0.66f, 1f)))
+            if (DrawGlassActionPill("Load Preset##profLoad", loadW, StudioTheme.StatusGreen))
                 _onLoad(_filePath);
         }
 
@@ -195,10 +195,11 @@ public sealed class PresetProfileWindow
 
         // Subtle glass hairline divider
         Vector2 p = ImGui.GetCursorScreenPos();
+        var brd = StudioTheme.ActivePalette.Border;
         ImGui.GetWindowDrawList().AddLine(
             new Vector2(p.X, p.Y + 3f),
             new Vector2(p.X + availW, p.Y + 3f),
-            ImGui.ColorConvertFloat4ToU32(new Vector4(0.45f, 0.50f, 0.64f, 0.28f)), 1f);
+            ImGui.ColorConvertFloat4ToU32(new Vector4(brd.X, brd.Y, brd.Z, MathF.Max(0.28f, brd.W))), 1f);
         ImGui.Dummy(new Vector2(0f, 6f));
     }
 
@@ -446,13 +447,15 @@ public sealed class PresetProfileWindow
         Vector2 p1 = new(p0.X + availW, p0.Y + rowH);
         var dl = ImGui.GetWindowDrawList();
 
-        dl.AddRectFilled(p0, p1, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.13f)), 3.5f);
-        dl.AddRectFilled(p0, new Vector2(p0.X + 3f, p1.Y), ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.94f)), 1.5f);
+        bool isLight = StudioTheme.IsLightTheme;
+        Vector4 a = StudioTheme.AdaptText(accent);
 
-        uint txtCol = ImGui.ColorConvertFloat4ToU32(new Vector4(
-            MathF.Min(1f, accent.X * 0.95f + 0.08f),
-            MathF.Min(1f, accent.Y * 0.95f + 0.08f),
-            MathF.Min(1f, accent.Z * 0.95f + 0.08f), 1f));
+        dl.AddRectFilled(p0, p1, ImGui.ColorConvertFloat4ToU32(new Vector4(a.X, a.Y, a.Z, isLight ? 0.14f : 0.13f)), 3.5f);
+        dl.AddRectFilled(p0, new Vector2(p0.X + 3f, p1.Y), ImGui.ColorConvertFloat4ToU32(new Vector4(a.X, a.Y, a.Z, 0.94f)), 1.5f);
+
+        uint txtCol = ImGui.ColorConvertFloat4ToU32(isLight
+            ? a
+            : new Vector4(MathF.Min(1f, a.X * 0.95f + 0.08f), MathF.Min(1f, a.Y * 0.95f + 0.08f), MathF.Min(1f, a.Z * 0.95f + 0.08f), 1f));
 
         Vector2 ts = ImGui.CalcTextSize(title);
         dl.AddText(new Vector2(p0.X + 9f, p0.Y + (rowH - ts.Y) * 0.5f), txtCol, title);
@@ -460,7 +463,7 @@ public sealed class PresetProfileWindow
         if (!string.IsNullOrEmpty(statusTag))
         {
             Vector2 stSz = ImGui.CalcTextSize(statusTag);
-            uint stCol = ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.85f));
+            uint stCol = ImGui.ColorConvertFloat4ToU32(new Vector4(a.X, a.Y, a.Z, isLight ? 0.96f : 0.85f));
             dl.AddText(new Vector2(p1.X - stSz.X - 8f, p0.Y + (rowH - stSz.Y) * 0.5f), stCol, statusTag);
         }
 
@@ -475,12 +478,15 @@ public sealed class PresetProfileWindow
         Vector2 p1 = new(p0.X + availW, p0.Y + rowH);
         var dl = ImGui.GetWindowDrawList();
 
+        bool isLight = StudioTheme.IsLightTheme;
         if ((_zebraRow++ & 1) == 0)
-            dl.AddRectFilled(p0, p1, ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 1f, 1f, 0.032f)), 2.5f);
+            dl.AddRectFilled(p0, p1, ImGui.ColorConvertFloat4ToU32(isLight
+                ? new Vector4(0f, 0f, 0f, 0.042f)
+                : new Vector4(1f, 1f, 1f, 0.032f)), 2.5f);
 
         float ty = p0.Y + (rowH - ImGui.GetTextLineHeight()) * 0.5f;
-        uint keyCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.58f, 0.62f, 0.72f, 0.95f));
-        uint valCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.92f, 0.94f, 0.99f, 0.98f));
+        uint keyCol = ImGui.ColorConvertFloat4ToU32(StudioTheme.UiTextSecondary);
+        uint valCol = ImGui.ColorConvertFloat4ToU32(StudioTheme.UiTextPrimary);
 
         dl.AddText(new Vector2(p0.X + 8f, ty), keyCol, key);
         Vector2 valSz = ImGui.CalcTextSize(val);
@@ -499,16 +505,21 @@ public sealed class PresetProfileWindow
         Vector2 p1 = new(p0.X + availW, p0.Y + rowH);
         var dl = ImGui.GetWindowDrawList();
 
+        bool isLight = StudioTheme.IsLightTheme;
         if ((_zebraRow++ & 1) == 0)
-            dl.AddRectFilled(p0, p1, ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 1f, 1f, 0.032f)), 2.5f);
+            dl.AddRectFilled(p0, p1, ImGui.ColorConvertFloat4ToU32(isLight
+                ? new Vector4(0f, 0f, 0f, 0.042f)
+                : new Vector4(1f, 1f, 1f, 0.032f)), 2.5f);
 
         float cy = p0.Y + rowH * 0.5f;
         float ty = p0.Y + (rowH - ImGui.GetTextLineHeight()) * 0.5f;
         dl.AddCircleFilled(new Vector2(p0.X + 13f, cy), 4.0f, ImGui.ColorConvertFloat4ToU32(tintCol), 12);
-        dl.AddCircle(new Vector2(p0.X + 13f, cy), 4.0f, ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 1f, 1f, 0.30f)), 12, 1f);
+        dl.AddCircle(new Vector2(p0.X + 13f, cy), 4.0f, ImGui.ColorConvertFloat4ToU32(isLight
+            ? new Vector4(0.10f, 0.14f, 0.22f, 0.42f)
+            : new Vector4(1f, 1f, 1f, 0.30f)), 12, 1f);
 
-        uint keyCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.72f, 0.76f, 0.85f, 0.95f));
-        uint valCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.84f, 0.88f, 0.95f, 0.92f));
+        uint keyCol = ImGui.ColorConvertFloat4ToU32(StudioTheme.UiTextPrimary);
+        uint valCol = ImGui.ColorConvertFloat4ToU32(StudioTheme.UiTextSecondary);
         dl.AddText(new Vector2(p0.X + 23f, ty), keyCol, label);
 
         Vector2 valSz = ImGui.CalcTextSize(detail);
@@ -535,43 +546,49 @@ public sealed class PresetProfileWindow
         bool hov = ImGui.IsItemHovered();
         bool held = ImGui.IsItemActive();
 
+        bool isLight = StudioTheme.IsLightTheme;
+        Vector4 a = StudioTheme.AdaptText(accent);
+
         var dl = ImGui.GetWindowDrawList();
-        float bgA = held ? 0.34f : (hov ? 0.26f : 0.16f);
-        dl.AddRectFilled(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, bgA)), 4.5f);
-        dl.AddRect(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, hov ? 0.92f : 0.62f)), 4.5f);
+        float bgA = held ? (isLight ? 0.28f : 0.34f) : (hov ? (isLight ? 0.22f : 0.26f) : (isLight ? 0.14f : 0.16f));
+        dl.AddRectFilled(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(new Vector4(a.X, a.Y, a.Z, bgA)), 4.5f);
+        dl.AddRect(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(new Vector4(a.X, a.Y, a.Z, hov ? 0.92f : 0.68f)), 4.5f);
 
         Vector2 ts = ImGui.CalcTextSize(label);
         dl.AddText(new Vector2(p0.X + (width - ts.X) * 0.5f, p0.Y + (h - ts.Y) * 0.5f),
-            ImGui.ColorConvertFloat4ToU32(accent), label);
+            ImGui.ColorConvertFloat4ToU32(a), label);
         return clicked;
     }
 
     private static void DrawBadge(string text, Vector4 accent)
     {
+        Vector4 a = StudioTheme.AdaptText(accent);
         Vector2 ts = ImGui.CalcTextSize(text);
         Vector2 p0 = ImGui.GetCursorScreenPos();
         Vector2 sz = new(ts.X + 10f, ts.Y + 4f);
         var dl = ImGui.GetWindowDrawList();
-        dl.AddRectFilled(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.18f)), 4f);
-        dl.AddRect(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.62f)), 4f);
-        dl.AddText(new Vector2(p0.X + 5f, p0.Y + 2f), ImGui.ColorConvertFloat4ToU32(accent), text);
+        dl.AddRectFilled(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(new Vector4(a.X, a.Y, a.Z, StudioTheme.IsLightTheme ? 0.15f : 0.18f)), 4f);
+        dl.AddRect(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(new Vector4(a.X, a.Y, a.Z, 0.65f)), 4f);
+        dl.AddText(new Vector2(p0.X + 5f, p0.Y + 2f), ImGui.ColorConvertFloat4ToU32(a), text);
         ImGui.Dummy(sz);
     }
 
     private static void DrawStatusChip(string label, bool isOn, Vector4 accent, bool notSaved = false)
     {
+        bool isLight = StudioTheme.IsLightTheme;
         string txt = notSaved ? $"{label} ·" : label;
+        Vector4 muted = StudioTheme.UiTextMuted;
         Vector4 col = notSaved
-            ? new Vector4(0.48f, 0.50f, 0.58f, 0.72f)
-            : (isOn ? accent : new Vector4(0.50f, 0.53f, 0.62f, 0.78f));
-        float bgA = isOn && !notSaved ? 0.18f : 0.07f;
+            ? new Vector4(muted.X, muted.Y, muted.Z, 0.72f)
+            : (isOn ? StudioTheme.AdaptText(accent) : new Vector4(muted.X, muted.Y, muted.Z, 0.85f));
+        float bgA = isOn && !notSaved ? (isLight ? 0.15f : 0.18f) : (isLight ? 0.08f : 0.07f);
 
         Vector2 ts = ImGui.CalcTextSize(txt);
         Vector2 p0 = ImGui.GetCursorScreenPos();
         Vector2 sz = new(ts.X + 10f, ts.Y + 3f);
         var dl = ImGui.GetWindowDrawList();
         dl.AddRectFilled(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(new Vector4(col.X, col.Y, col.Z, bgA)), 3.5f);
-        dl.AddRect(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(new Vector4(col.X, col.Y, col.Z, isOn && !notSaved ? 0.62f : 0.24f)), 3.5f);
+        dl.AddRect(p0, p0 + sz, ImGui.ColorConvertFloat4ToU32(new Vector4(col.X, col.Y, col.Z, isOn && !notSaved ? 0.66f : 0.28f)), 3.5f);
         dl.AddText(new Vector2(p0.X + 5f, p0.Y + 1.5f), ImGui.ColorConvertFloat4ToU32(col), txt);
         ImGui.Dummy(sz);
     }

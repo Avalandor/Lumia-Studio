@@ -63,15 +63,16 @@ public sealed class ScreenshotAutoCropper : IDisposable
     private const long MaxScreenshotBytes = 150L * 1024L * 1024L; // 150 MB cap (plenty for 8K lossless PNG)
     private const uint MaxScreenshotDim   = 16384u;
 
+    private const int MaxWorkers = 2;
     private readonly object _watcherLock = new();
-    private readonly SemaphoreSlim _workerGate = new(2, 2);
+    private readonly SemaphoreSlim _workerGate = new(MaxWorkers, MaxWorkers);
     private readonly ConcurrentDictionary<string, long> _recentFiles = new(StringComparer.OrdinalIgnoreCase);
 
     private FileSystemWatcher? _watcher;
     private string _activeWatchDir = string.Empty;
     private nint _gdipToken;
     private bool _gdipReady;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     // Live capture snapshot updated cheaply on main thread
     private volatile bool _armed;
@@ -568,13 +569,33 @@ public sealed class ScreenshotAutoCropper : IDisposable
         _armed = false;
         ReconfigureWatcher(string.Empty);
 
-        if (_gdipReady && _gdipToken != 0)
+        int acquired = 0;
+        long deadline = Environment.TickCount64 + 1500;
+        for (int i = 0; i < MaxWorkers; i++)
         {
-            try { GdiplusShutdown(_gdipToken); } catch { }
-            _gdipToken = 0;
-            _gdipReady = false;
+            int remaining = (int)Math.Max(0, deadline - Environment.TickCount64);
+            try
+            {
+                if (_workerGate.Wait(remaining))
+                    acquired++;
+                else
+                    break;
+            }
+            catch (ObjectDisposedException)
+            {
+                break;
+            }
         }
 
-        try { _workerGate.Dispose(); } catch { }
+        if (acquired == MaxWorkers)
+        {
+            if (_gdipReady && _gdipToken != 0)
+            {
+                try { GdiplusShutdown(_gdipToken); } catch { }
+                _gdipToken = 0;
+                _gdipReady = false;
+            }
+            try { _workerGate.Dispose(); } catch { }
+        }
     }
 }

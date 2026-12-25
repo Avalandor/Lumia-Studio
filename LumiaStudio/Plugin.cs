@@ -66,6 +66,8 @@ public sealed partial class Plugin : IDalamudPlugin
     private readonly StudioConfig _config;
     private readonly SettingsView _settingsView = new();
     private readonly WelcomePopupView _welcomePopup = new();
+    private readonly ThemeBuilderView _themeBuilder = new();
+    private bool _themeBuilderOpen = false;
     private readonly PresetProfileWindow _presetProfileWindow = new();
     private readonly VerticalPreviewerOverlay _verticalPreviewer;
     private readonly CameraViewfinderOverlay _cameraViewfinder;
@@ -405,6 +407,14 @@ public sealed partial class Plugin : IDalamudPlugin
             _windowOpen = true;
             return;
         }
+        if (sub.Equals("themebuilder", StringComparison.OrdinalIgnoreCase) ||
+            sub.Equals("theme", StringComparison.OrdinalIgnoreCase))
+        {
+            _themeBuilderOpen = !_themeBuilderOpen;
+            if (!_themeBuilderOpen)
+                _themeBuilder.ClearPreview();
+            return;
+        }
         _windowOpen = !_windowOpen;
     }
 
@@ -455,6 +465,8 @@ public sealed partial class Plugin : IDalamudPlugin
     {
         if (_disposed) return;
         _disposed = true;
+
+        try { _themeBuilder.ClearPreview(); } catch { }
 
         static void SafeDispose(IDisposable? d) { try { d?.Dispose(); } catch { } }
 
