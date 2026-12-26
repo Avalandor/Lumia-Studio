@@ -234,6 +234,7 @@ public sealed partial class Plugin : IDalamudPlugin
             _lightingView = new LightingView(_studioState, _ssgiState, _godRaysState, _cam, _clientState, _targetManager, _objectTable, _lightPresetDir, _iesManager, keyState, _config, SaveConfig, _presetProfileWindow);
             _colorView    = new ColorView(_colorState, _cameraCatalog, _cam, _clientState, _colorPresetDir, _stackedDof, _config, SaveConfig, _presetProfileWindow);
             _stageView    = new StageView(textureProvider);
+            StudioTheme.InitializeOrnamentTextures(_configRoot, textureProvider);
 
             ApplyConfigOnStartup();
             RegisterCommands();
@@ -502,6 +503,7 @@ public sealed partial class Plugin : IDalamudPlugin
         _registeredCommands.Clear();
 
         SafeDispose(_cameraViewfinder);
+        StudioTheme.ClearOrnamentTextureCache();
         SafeDispose(_verticalPreviewer);
         SafeDispose(_bridgeLoader);
         SafeDispose(_iesManager);

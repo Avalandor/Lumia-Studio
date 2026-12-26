@@ -30,6 +30,12 @@ public sealed class StudioConfig : IPluginConfiguration
     public float UiCustomAccentR { get; set; } = 1.00f;
     public float UiCustomAccentG { get; set; } = 0.52f;
     public float UiCustomAccentB { get; set; } = 0.75f;
+    public int UiOrnamentMotif { get; set; } = 0; // 0=None, 1=Cat Paw, 2=Starlight, 3=Paw & Starlight, 4=Sakura Petal, 5=Custom PNG, 6=Sweet Heart, 7=Crescent Moon, 9=Aetheryte Crystal
+    public int UiOrnamentStyle { get; set; } = 0; // 0=Corner Watermark, 1=Subtle Tiled Pattern, 2=Header & Card Accents
+    public float UiOrnamentOpacity { get; set; } = 0.22f; // 0.05 .. 0.55
+    public float UiOrnamentScale { get; set; } = 1.00f;   // 0.50 .. 1.80
+    public bool UiOrnamentTintWithTheme { get; set; } = true;
+    public string UiOrnamentCustomFile { get; set; } = string.Empty;
     public bool KeepVisibleInGpose { get; set; } = true;
     public bool HideWithGameUi { get; set; } = true; // Scroll Lock hides window cleanly for screenshots
     public float GizmoScale { get; set; } = 1.00f;   // 0.50 .. 1.75
@@ -167,6 +173,12 @@ public sealed class StudioConfig : IPluginConfiguration
         UiCustomAccentR = 1.00f;
         UiCustomAccentG = 0.52f;
         UiCustomAccentB = 0.75f;
+        UiOrnamentMotif = 0;
+        UiOrnamentStyle = 0;
+        UiOrnamentOpacity = 0.22f;
+        UiOrnamentScale = 1.00f;
+        UiOrnamentTintWithTheme = true;
+        UiOrnamentCustomFile = string.Empty;
         KeepVisibleInGpose = true;
         HideWithGameUi = true;
         GizmoScale = 1.00f;

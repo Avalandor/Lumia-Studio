@@ -7,7 +7,7 @@ namespace LumiaStudio.UI;
 /// Scoped Glass / Soft Accent theme and lightweight ImDrawList widgets for Lumia Studio.
 /// All style pushes are strictly scoped via IDisposable so other Dalamud plugins are never affected.
 /// </summary>
-public static class StudioTheme
+public static partial class StudioTheme
 {
     public sealed class StudioPalette
     {
@@ -433,6 +433,7 @@ public static class StudioTheme
         float g = float.IsFinite(cfg.UiCustomAccentG) ? Math.Clamp(cfg.UiCustomAccentG, 0.05f, 1f) : 0.52f;
         float b = float.IsFinite(cfg.UiCustomAccentB) ? Math.Clamp(cfg.UiCustomAccentB, 0.05f, 1f) : 0.75f;
         _customAccent = new Vector4(r, g, b, 1f);
+        ApplyOrnamentConfig(cfg);
     }
 
     public static StudioPalette FromCustomDto(CustomThemeDto dto)
@@ -645,6 +646,9 @@ public static class StudioTheme
             new Vector2(winPos.X + 10f, winPos.Y + titleH),
             new Vector2(winPos.X + winSize.X - 10f, winPos.Y + titleH),
             U32(0.88f, 0.93f, 1.00f, 0.14f), 1.0f);
+
+        // Optional decorative window ornament / custom PNG texture behind UI content
+        DrawWindowOrnaments(dl, winPos, winSize, titleH, acc);
     }
 
     /// <summary>

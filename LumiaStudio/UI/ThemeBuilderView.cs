@@ -288,6 +288,7 @@ public sealed class ThemeBuilderView
         {
             if (visible)
             {
+                StudioTheme.DrawWindowGlassChrome(0);
                 bool anyColorEdited = false;
 
                 DrawHeaderControls();
@@ -308,6 +309,16 @@ public sealed class ThemeBuilderView
                     DrawContrastReadout();
                     ImGui.Spacing();
                     DrawColorGroups(ref anyColorEdited);
+                    if (StudioTheme.GlassCollapsingHeader("Window Ornament & Texture", StudioTheme.ActiveAccent, ImGuiTreeNodeFlags.DefaultOpen))
+                    {
+                        ImGui.Indent(4f);
+                        bool ornamentDirty = false;
+                        StudioTheme.DrawOrnamentSettingsPanel(cfg, ref ornamentDirty, "tb");
+                        if (ornamentDirty)
+                            saveConfig();
+                        ImGui.Unindent(4f);
+                        ImGui.Spacing();
+                    }
                 }
                 ImGui.EndChild();
 

@@ -1124,6 +1124,7 @@ public sealed partial class Plugin
 
             DrawWrappedBullet("Live Theme Builder & My Theme Tab: Design your own Dark or Light UI themes in real time (/lumia themebuilder or Settings -> My Theme), generate a complete theme from just 2 colors with 5 mood styles (Balanced, Pastel, Contrast, Neon, Warm), check text readability live, and use 50-step Undo / Redo / Reset while experimenting.");
             DrawWrappedBullet("Save & Share Themes on Discord: Save your custom themes permanently under My Theme and share them with friends using compact LUMIATHEME1: share codes.");
+            DrawWrappedBullet("Window Ornaments & Custom PNG Textures: Dress up the Lumia Studio window with 7 built-in motifs (Cat Paw, Starlight, Paw & Starlight, Sakura Petal, Sweet Heart, Crescent Moon, Aetheryte Crystal) or your own transparent PNGs from the ThemeTextures folder, with 3 layout styles (Corner Watermark, Subtle Tiled, Header & Corners), Opacity, Scale, and smart Theme Accent tinting.");
             DrawWrappedBullet("Light Theme & Stability Polish: Improved Light Mode readability in the Preset Profile Inspector and Engine v2.0 status panel, fixed theme grid scrollbar margins in Settings, and strengthened safety checks during plugin unload, theme code imports, and zone transitions.");
 
             ImGui.Spacing();

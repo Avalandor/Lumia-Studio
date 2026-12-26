@@ -852,6 +852,12 @@ public sealed class SettingsView
             ImGui.Separator();
             ImGui.Spacing();
 
+            StudioTheme.DrawOrnamentSettingsPanel(cfg, ref dirty, "settings");
+
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
+
             float bgPct = Math.Clamp(cfg.WindowBgAlpha, 0.35f, 1.00f) * 100f;
             ImGui.SetNextItemWidth(220f);
             if (StudioTheme.SliderFloatGlass("Window Opacity", ref bgPct, 35f, 100f, "%.0f%%", hdrMint))
