@@ -1119,7 +1119,7 @@ public sealed partial class Plugin
         {
             ImGui.TextColored(verCol, "v1.3.6 - New Year Update: Live Theme Builder & Stability Polish");
             ImGui.Spacing();
-            ImGui.TextWrapped("Happy New Year 2027! Wishing you a bright year full of unforgettable Eorzea photography.");
+            ImGui.TextWrapped("I hope you had a great year! Thank you for all the love and support, and wishing you a wonderful new year ahead, full of fresh inspiration and amazing GPose shots.");
             ImGui.Spacing();
 
             DrawWrappedBullet("Live Theme Builder & My Theme Tab: Design your own Dark or Light UI themes in real time (/lumia themebuilder or Settings -> My Theme), generate a complete theme from just 2 colors with 5 mood styles (Balanced, Pastel, Contrast, Neon, Warm), check text readability live, and use 50-step Undo / Redo / Reset while experimenting.");
