@@ -232,25 +232,8 @@ public static partial class StudioIconButtons
         bool clicked = DrawToolButtonBase(id, size, false, true, true, redAccent, tooltip, out var c, out uint col, out _);
         var dl = ImGui.GetWindowDrawList();
 
-        // Circular counter-clockwise Reset arrow (280 deg arc + crisp tip)
-        float r = 5.4f;
-        const int segs = 16;
-        float startA = -MathF.PI * 0.72f;
-        float endA   =  MathF.PI * 0.90f;
-
-        Vector2 prev = c + new Vector2(MathF.Cos(startA), MathF.Sin(startA)) * r;
-        Vector2 tip  = prev;
-        for (int i = 1; i <= segs; i++)
-        {
-            float a = startA + (i / (float)segs) * (endA - startA);
-            Vector2 pt = c + new Vector2(MathF.Cos(a), MathF.Sin(a)) * r;
-            dl.AddLine(prev, pt, col, 1.6f);
-            prev = pt;
-        }
-
-        // Arrowhead at startA pointing counter-clockwise
-        dl.AddLine(tip, tip + new Vector2(0.0f, -3.5f), col, 1.6f);
-        dl.AddLine(tip, tip + new Vector2(3.6f,  0.4f), col, 1.6f);
+        // Crisp counter-clockwise Reset arrow with tangential triangle tip
+        StudioTheme.DrawCircularArrowIcon(dl, c, 5.2f, col, 1.55f, clockwise: false);
 
         return clicked;
     }

@@ -48,6 +48,7 @@ public sealed partial class Plugin
         }
 
         StudioTheme.ApplyConfig(_config);
+        SyncPerPresetNativePreUi();
 
         _holdCompareOriginal = false;
         if (_windowOpen)
@@ -295,6 +296,10 @@ public sealed partial class Plugin
                     s => DrawPopoutToolbarButton("##pop_stage_float", true, s, () => _popoutStage = false),
                     s => DrawCompareToolbarButton("##cmp_stage_float", s)));
         }
+
+        // Floating Mini Bar (Option 3 — Frameless Split-Row Glass Capsule)
+        if (_miniBarOpen)
+            DrawMiniBarWindow();
 
         // First-run Welcome & Quick Setup Popup (appears once after login; re-openable via /lumia welcome or Settings)
         _presetProfileWindow.Draw(_config.WindowBgAlpha);
@@ -1038,286 +1043,6 @@ public sealed partial class Plugin
         ImGui.TextWrapped(text);
     }
 
-    private static void DrawHubUserGuide()
-    {
-        Vector4 hdrCyan   = new(0.38f, 0.86f, 1.00f, 1f);
-        Vector4 hdrAmber  = new(1.00f, 0.80f, 0.30f, 1f);
-        Vector4 hdrMint   = new(0.32f, 0.94f, 0.62f, 1f);
-        Vector4 hdrViolet = StudioTheme.AccentStage;
-
-        if (ImGui.BeginChild("HubUserGuideChild", Vector2.Zero, true))
-        {
-            if (StudioTheme.GlassCollapsingHeader("1. Getting Started, Privacy & Chat Commands", hdrCyan, ImGuiTreeNodeFlags.DefaultOpen))
-            {
-                ImGui.Indent(6f);
-                DrawWrappedBullet("Privacy First: Lumia Studio runs 100% locally on your PC with zero tracking or background downloads. Every automated helper is optional, so you can always set up shaders, folders, or toggles manually.");
-                DrawWrappedBullet("/lumia opens this Studio Hub (or returns to your last workspace). Use /lumia welcome anytime to re-open the First-Timer Welcome Guide.");
-                DrawWrappedBullet("/llight jumps straight to Lighting & GI. /lcolor (or /lgrade) jumps straight to Camera, Optical DoF & Color Studio.");
-                DrawWrappedBullet("One-Time Setup: Open Settings (Gear icon) -> Guided Shader Setup -> Install Core Shaders & Master Preset -> Reload ReShade, then select LumiaStudio_Master.ini in ReShade.");
-                DrawWrappedBullet("Status Bar & Quick Toolbar: Hover the compact 'Shaders 8/8' pill in the status bar to inspect each effect (click when amber to 1-click enable). Use the Eye icon next to Pop-Out in any workspace to press-and-hold a clean preview of original FFXIV, and use Undo/Redo freely across Lighting, Color, and Stage & Framing.");
-                ImGui.Unindent(6f);
-                ImGui.Spacing();
-            }
-
-            if (StudioTheme.GlassCollapsingHeader("2. Lighting, Global Illumination & GodRays", hdrAmber, ImGuiTreeNodeFlags.None))
-            {
-                ImGui.Indent(6f);
-                DrawWrappedBullet("20 Studio Lights: Place Softboxes, Spotlights (with Gobos), Point, Sun, Neon Tubes, Rings, Curved Splines, Plane Lights, and real .IES photometric lights around your character with up to 8 soft shadow slots.");
-                DrawWrappedBullet("Camera-Relative Spawning: Keep Spawn Anchor on 'Camera Focus (Brio/Ktisis)' so new lights always face your current camera angle (works with Ktisis Camera #2).");
-                DrawWrappedBullet("Moved your camera to another side? Click the crosshair 'Align to Camera' button to swing your entire lighting rig to match the new angle.");
-                DrawWrappedBullet("3D Gizmo & Shortcuts: Use Move/Rotate/Scale gizmos directly in GPose, Shift+Click badges to group-select lights, Alt+Drag to duplicate instantly, and press the Eye icon (Photo Mode) to hide gizmos before taking a shot. Note: Alt+Drag may conflict with other plugins that also use the Alt key for live interactive controls; when that happens, use the Duplicate icon button in the Light Lister instead.");
-                DrawWrappedBullet("Darkroom, SSGI & GodRays: Enable Studio Darkroom to dim ambient game lighting for dramatic portraits. Live-FOV SSGI adds natural bounce light without ghosting, and GodRays offers Compass Direction, 2D Screen Drag, 3D World Gizmo, or Link to Studio Light.");
-                ImGui.Unindent(6f);
-                ImGui.Spacing();
-            }
-
-            if (StudioTheme.GlassCollapsingHeader("3. Camera ISP, Optical DoF & Color Studio", hdrMint, ImGuiTreeNodeFlags.None))
-            {
-                ImGui.Indent(6f);
-                DrawWrappedBullet("48 Built-In Looks: Picking a Camera ISP profile (Hasselblad, Leica, Sony, Fujifilm, Canon, Nikon, Kodak) updates color science only while keeping your lens blur untouched. Picking a Starter Look in Presets loads a complete curated mood.");
-                DrawWrappedBullet("Stacked Optical DoF & 3D Eye-AF: Capture silky, halo-free multi-frame bokeh in GPose with automatic 3D face/eye tracking (works across all races, emotes, and Ktisis/Brio poses) plus Portrait Auto-Blur for crisp hair edges.");
-                DrawWrappedBullet("HDR Bloom, Spectral CA & Subject Masking: Add soft 6-level HDR Bloom, realistic prism Chromatic Aberration, or isolate edits to your character or background only (including 1-click B&W Background).");
-                DrawWrappedBullet("Fast Grading Controls: Right-click any Tone slider, Color Wheel, Vibrance/Sat, or Selective HSL band to reset cleanly to neutral (with full 40-step Undo/Redo). Left-click Split Wipe to cycle Off -> Vertical -> Horizontal -> Diagonal; right-click to turn Off.");
-                ImGui.Unindent(6f);
-                ImGui.Spacing();
-            }
-
-            if (StudioTheme.GlassCollapsingHeader("4. Stage & Framing (Backdrops, Particles, Viewfinder, Stickers & Vertical)", hdrViolet, ImGuiTreeNodeFlags.None))
-            {
-                ImGui.Indent(6f);
-                DrawWrappedBullet("Stage Depth Backdrops: Choose from 10 bundled 1080p studio backdrops, Solid Studio Cyclorama colors, or drop your own PNG/JPG (up to 8K) into StageBackdrops for instant hot-swapping. Click 'Auto-Snap Behind Subject' to place the backdrop cleanly behind your character.");
-                DrawWrappedBullet("Camera Roll Follow: Keep 'Auto-Rotate Backdrop with Camera Roll' checked so your backdrop rotates smoothly with Dutch angles and 90 deg vertical GPose shots without leaving empty edges.");
-                DrawWrappedBullet("3D Particles: Add depth-occluded sakura petals, feathers, maple leaves, snowflakes, butterflies, hearts, or custom transparent PNGs. Enable 'Auto-Sync Bokeh with Optics DoF' for realistic foreground/background blur, and use 'Freeze Motion' + Frame Scrubbing to nail the exact GPose shot.");
-                DrawWrappedBullet("Camera Viewfinder & Auto-ISO: Preview Mirrorless, Rangefinder, Cinema, Retro 35mm, iPhone, or Android Pro viewfinders with live focal length, aperture, shutter speed, and Auto-ISO, plus optional automatic stamping onto saved screenshots.");
-                DrawWrappedBullet("Stickers & Multi-Layer PNGs: Stack multiple transparent PNG layers independently from Viewfinder, choose from 16 bundled presets (camera AF boxes, Polaroid & Art Deco frames, magazine headers, sparkles, sakura, badges, and watermarks) or add your own PNGs, reorder layers above or below the viewfinder, adjust position/scale/rotation/opacity, and burn them losslessly into saved screenshots.");
-                DrawWrappedBullet("Vertical Previewer & Auto-Crop: Preview 90 deg upright portrait shots comfortably without tilting your head, and optionally auto-rotate & crop screenshots (9:16, 4:5, 1:1, etc.) into a safe Cropped subfolder.");
-                ImGui.Unindent(6f);
-                ImGui.Spacing();
-            }
-
-            if (StudioTheme.GlassCollapsingHeader("5. Presets, Performance & Troubleshooting", hdrCyan, ImGuiTreeNodeFlags.None))
-            {
-                ImGui.Indent(6f);
-                DrawWrappedBullet("Zero Overhead When Off: Leave GPose-Only guards checked so heavy portrait effects stay at 0% GPU cost during normal gameplay and wake up automatically when you enter /gpose.");
-                DrawWrappedBullet("Full-Scene Presets & Discord Sharing: Save Lights, GI, GodRays, Stage, Particles, DoF, and Color into one JSON preset, or click 'Copy Scene Code' to share a compact LUMIA1:... code on Discord.");
-                DrawWrappedBullet("Native Pre-UI & Depth Buffer: Enable 'Native Pre-UI' in Settings so effects render cleanly behind game menus and HUD (no FFKeepUI/REST needed). If depth effects look flat, check your Depth selection in ReShade Add-ons -> Depth.");
-                DrawWrappedBullet("Mix & Match Friendly: Combine Lumia Studio freely with third-party shaders. Recommended order (top to bottom): SSGI -> StudioLight -> GodRays -> StageDepth -> Particles -> OpticsDOF -> Bloom -> ColorStudio -> AA/Sharpen -> VerticalPreview.");
-                DrawWrappedBullet("Need Help? Open Settings -> Bridge Diagnostics and click 'Copy Support Report' for a clean, privacy-safe summary ready to paste into Discord or GitHub.");
-                ImGui.Unindent(6f);
-                ImGui.Spacing();
-            }
-        }
-        ImGui.EndChild();
-    }
-
-    private static void DrawHubPatchNotes()
-    {
-        Vector4 verCol = StudioTheme.AdaptText(new(1.00f, 0.80f, 0.30f, 1f));
-        Vector4 subCol = StudioTheme.AccentHub;
-
-        if (ImGui.BeginChild("HubPatchNotesChild", Vector2.Zero, true))
-        {
-            ImGui.TextColored(verCol, "v1.3.6 - New Year Update: Live Theme Builder & Stability Polish");
-            ImGui.Spacing();
-            ImGui.TextWrapped("I hope you had a great year! Thank you for all the love and support, and wishing you a wonderful new year ahead, full of fresh inspiration and amazing GPose shots.");
-            ImGui.Spacing();
-
-            DrawWrappedBullet("Live Theme Builder & My Theme Tab: Design your own Dark or Light UI themes in real time (/lumia themebuilder or Settings -> My Theme), generate a complete theme from just 2 colors with 5 mood styles (Balanced, Pastel, Contrast, Neon, Warm), check text readability live, and use 50-step Undo / Redo / Reset while experimenting.");
-            DrawWrappedBullet("Save & Share Themes on Discord: Save your custom themes permanently under My Theme and share them with friends using compact LUMIATHEME1: share codes.");
-            DrawWrappedBullet("Window Ornaments & Custom PNG Textures: Dress up the Lumia Studio window with 7 built-in motifs (Cat Paw, Starlight, Paw & Starlight, Sakura Petal, Sweet Heart, Crescent Moon, Aetheryte Crystal) or your own transparent PNGs from the ThemeTextures folder, with 3 layout styles (Corner Watermark, Subtle Tiled, Header & Corners), Opacity, Scale, and smart Theme Accent tinting.");
-            DrawWrappedBullet("Light Theme & Stability Polish: Improved Light Mode readability in the Preset Profile Inspector and Engine v2.0 status panel, fixed theme grid scrollbar margins in Settings, and strengthened safety checks during plugin unload, theme code imports, and zone transitions.");
-
-            ImGui.Spacing();
-            ImGui.Separator();
-            ImGui.Spacing();
-
-            ImGui.TextColored(verCol, "v1.3.5 - Hotfix: Preset Explorer Dropdown & Light Mode Readability");
-            ImGui.Spacing();
-
-            DrawWrappedBullet("Steady Preset Explorer Dropdown: Fixed the Preset Composer dropdown flickering in width when the Lumia Studio window is resized wider.");
-            DrawWrappedBullet("Clearer Folder Labels in Light Themes: Subfolder names inside Preset Explorer now adapt automatically for crisp readability across all Light themes.");
-
-            ImGui.Spacing();
-            ImGui.Separator();
-            ImGui.Spacing();
-
-            ImGui.TextColored(verCol, "v1.3.4 - Starlight & Performance Update");
-            ImGui.Spacing();
-            ImGui.TextWrapped("Merry Christmas & Happy Starlight Celebration! Thank you for capturing wonderful moments with Lumia Studio.");
-            ImGui.Spacing();
-
-            DrawWrappedBullet("Faster Studio Lighting: Lumia_StudioLight.fx now loads and compiles over 6x faster while running lighter and smoother during GPose sessions — 100% compatible with your existing presets.");
-            DrawWrappedBullet("Crisper 3D Light Gizmos: 3D wireframe guides for all 11 light types are now sharper and more responsive with zero extra GPU overhead.");
-            DrawWrappedBullet("17 New Studio UI Themes (23 Total): Added new Dark and Light palettes inspired by Starlight, Dawntrail, Sharlayan, and across Eorzea, paired with a compact Dark / Light theme picker in Settings.");
-            DrawWrappedBullet("Complete Light Theme Polish: All studio tools, widgets, banners, welcome guide, and buttons now adapt cleanly to every Light and Dark theme with consistent colors and clear readability.");
-
-            ImGui.Spacing();
-            ImGui.Separator();
-            ImGui.Spacing();
-
-            ImGui.TextColored(verCol, "v1.3.3 - Daylight Paper Polish, Upgraded Shader Realism & Rock-Solid Stability");
-            ImGui.Spacing();
-
-            ImGui.TextColored(subCol, "Refreshed Daylight Paper (Light Theme)");
-            DrawWrappedBullet("Warm Porcelain Studio Look: Rebuilt Daylight Paper with crisp card depth, high-contrast ink icons, clean porcelain preset action buttons, readable gallery labels (Stage Backdrops, 3D Particles, and Stickers), high-contrast Optical Stack buttons, and a sharper GodRays compass and 2D pad.");
-            DrawWrappedBullet("Smoother Surfaces & Custom Pastel Accents: Removed double-layered window translucency so background bright spots no longer wash out panels, and automatically deepened bright custom accents (like Sakura Pink or Mint) in light mode so tabs and sliders stay effortless to read.");
-
-            ImGui.Spacing();
-            ImGui.TextColored(subCol, "Upgraded Lighting, GI, Color & Optics Quality");
-            DrawWrappedBullet("More Natural Studio Lighting & Volumetric Beams: Smoother highlight rolloff on bright armor and skin, cleaner backlit volumetric beams, softer spotlight edges, and steadier reflections across every camera angle.");
-            DrawWrappedBullet("Sharper, Faster SSGI & GodRays: Crisper indirect bounce light and contact shading, zero bright-highlight glitches, and lower idle GPU overhead when effects are turned off.");
-            DrawWrappedBullet("Seamless 3D Particles, Stage Backdrops & 4K/8K Bokeh: Particles no longer clip along invisible grid edges and freeze completely at 0 speed; Stage Backdrops blend more cleanly along hair and edges; Optical DoF and Color Studio preserve crisp detail and accurate proportions across tall, ultrawide, and 9:16 portrait shots.");
-            DrawWrappedBullet("Broader ReShade & GShade Compatibility: Fixed shader compile errors reported on certain ReShade and GShade setups so all 8 bundled shaders compile cleanly out of the box.");
-
-            ImGui.Spacing();
-            ImGui.TextColored(subCol, "Preset Composer, Setup & Stability");
-            DrawWrappedBullet("Crash-Free Plugin Unload & Reload: Fixed a rare crash that could happen when unloading, disabling, or updating Lumia Studio in Dalamud.");
-            DrawWrappedBullet("Safer Preset Composer & Tidier Setup: Added automatic .bak backups for _Lumia.ini safe copies, smoother live slider tuning, smarter Auto-Sort ordering, and a cleaner Detected Paths dropdown that no longer floods with dozens of third-party shader subfolders.");
-
-            ImGui.Spacing();
-            ImGui.Separator();
-            ImGui.Spacing();
-
-            ImGui.TextColored(verCol, "v1.3.2 - Hotfix: Clean All-in-One <-> Companion Mode Switching");
-            ImGui.Spacing();
-
-            ImGui.TextColored(subCol, "Seamless Mode Switching Guard");
-            DrawWrappedBullet("Remember Your Companion Setup: Switching from Companion Mode back to All-in-One Studio now automatically saves your latest preset edits first — so shaders you turned off (like Bloom) stay off when you return to Companion Mode.");
-            DrawWrappedBullet("Clean All-in-One Studio Pipeline: Returning to All-in-One Studio now automatically turns off leftover external shaders and keeps your 8 core Lumia modules neatly ordered at the top, even if GShade's auto-save had mixed your Master Preset.");
-
-            ImGui.Spacing();
-            ImGui.Separator();
-            ImGui.Spacing();
-
-            ImGui.TextColored(verCol, "v1.3.1 - Studio Color Themes, 12 World-Locked Gobos, Disco Mirror Ball & Composer Polish");
-            ImGui.Spacing();
-
-            ImGui.TextColored(subCol, "Studio Color Themes & Light Mode");
-            DrawWrappedBullet("6 Curated Studio Palettes + Custom Accents: Personalize Lumia Studio with Obsidian Glass, Sakura Dusk, Nordic Frost, Leica Carbon, Matcha Velvet, or Daylight Paper (warm light mode), and pick either per-workspace accents or one unified custom accent color.");
-            DrawWrappedBullet("Smarter Master Preset Detection: Subfolders inside gshade-presets, reshade-presets, and Presets are now scanned automatically so your Master Preset stays detected even when organized into nested folders.");
-
-            ImGui.Spacing();
-            ImGui.TextColored(subCol, "3D Gobos, Disco Mirror Ball, IES Volumetric Beams & Solid Shadows");
-            DrawWrappedBullet("12 World-Locked Procedural & RGB Gobos: Project Window Panes, Cathedral Arches, Dappled Foliage, Palm Fronds, Sunbursts, Jewel-Tone Stained Glass, and Disco Prisms onto surfaces and 3D volumetric fog shafts — locked to 3D world space so orbiting the camera never spins your pattern.");
-            DrawWrappedBullet("360° Disco Mirror Ball & Stacked DoF Auto-Freeze: Switch Sphere Lights to Disco Mirror Ball (360°) for a spinning faceted mirror orb synced 1:1 with projected disco spots and rays, which automatically pause while capturing Stacked Optical DoF so multi-frame shots stay tack-sharp.");
-            DrawWrappedBullet("10 Photometric IES Profiles, IES Volumetric Beams & Origin Glow: Added 4 new architectural IES curves, matched IES volumetric fog to exact polar shapes, added an opt-in Show Lamp Origin Glow toggle for Spot/IES bulbs, and upgraded cast shadows so torsos and legs stay solid on the floor.");
-
-            ImGui.Spacing();
-            ImGui.TextColored(subCol, "Preset Composer Reliability");
-            DrawWrappedBullet("1-Click MultiLUT & Dynamic Shader Controls: Toggling extra shader passes (like MultiLUT Pass 2/3) or changing bound LUT selectors now updates smoothly in a single click without snapping back or flickering, and duplicate technique names toggle at their exact stack position.");
-
-            ImGui.Spacing();
-            ImGui.Separator();
-            ImGui.Spacing();
-
-            ImGui.TextColored(verCol, "v1.3.0 - Preset Composer, Companion Mode & Profile Picture Cropper");
-            ImGui.Spacing();
-
-            ImGui.TextColored(subCol, "New Preset Composer Workspace (Mix & Match Without Leaving Lumia)");
-            DrawWrappedBullet("Full ReShade & GShade Control Inside Lumia Studio: Browse and switch presets with a folder-tree Preset Explorer, search hundreds of shaders smoothly, toggle techniques on/off, reorder shaders via Drag & Drop with a glowing placement guide, or jump any shader to Top / Bottom — all without ever opening the ReShade Home window.");
-            DrawWrappedBullet("Live External Shader Sliders & 1-Click Performance Mode Fix: Inspect and tweak sliders, color pickers, dropdowns, and checkboxes for your favorite external shaders (LUT, Bloom, MXAO, Launchpad, and more) directly in Lumia Studio, complete with per-slider Reset, Save*, and a 1-click button to turn off ReShade Performance Mode when sliders are locked.");
-            DrawWrappedBullet("Smart 3-Tier Auto-Sort, Quick Mix & 100-Step Undo/Redo: Automatically arrange active shaders, preset layers, and Lumia modules in optical order (Launchpad, Lighting, AO, Stage, AA, Optics DoF, Color/LUT, and Vertical Preview last), create non-destructive _Lumia.ini safe copies in one click, and step backward or forward up to 100 edits.");
-
-            ImGui.Spacing();
-            ImGui.TextColored(subCol, "Seamless All-in-One vs Companion Mode Workflow");
-            DrawWrappedBullet("Effortless Mode Switching: Stay in All-in-One Studio to automatically load Lumia's built-in Master Preset for a pure studio setup, or switch to Companion (Mix & Match) in the Hub to unlock Preset Composer, pause Lumia ColorStudio (0% GPU) so your external preset's colors stay untouched, and automatically restore your last external preset.");
-            DrawWrappedBullet("Live Shader Conflict Guard & Two-Way FX Sync: Get gentle 1-click advisories if duplicate KeepUI, external DoF, or Vertical Preview shaders overlap, while the FX ON/OFF pill stays synced live with your ReShade Shift+F3 hotkey.");
-
-            ImGui.Spacing();
-            ImGui.TextColored(subCol, "Profile Picture Cropper & Polish");
-            DrawWrappedBullet("Interactive Circular Avatar Cropper: Frame your Live Broadcast & Social Overlay profile photo just like Instagram or Discord — drag to pan, scroll or slide to zoom up to 4x, and save your exact circular crop for both live GPose previews and lossless PNG screenshots.");
-            DrawWrappedBullet("Reliability & Smoothness: Added Unicode preset folder support for Auto-Sort, ultra-smooth scrolling for 400+ shader stacks, and responsive top workspace tabs for compact studio windows.");
-
-            ImGui.Spacing();
-            ImGui.Separator();
-            ImGui.Spacing();
-
-            ImGui.TextColored(verCol, "v1.2.1 - 3D Volumetric Beams, Portrait Depth Control & Smarter Eye-AF");
-            ImGui.Spacing();
-
-            ImGui.TextColored(subCol, "Studio Lighting & Portrait-Friendly GodRays");
-            DrawWrappedBullet("3D Volumetric Beams & Tyndall Dust: Add real 3D volumetric light beams and floating dust to Point, Spot, Directional, IES, and Sphere Lights — place a spotlight behind or above your character for atmospheric backlit shafts that naturally wrap around their silhouette.");
-            DrawWrappedBullet("Stronger Spotlight & IES Throw: Narrow spotlights now carry richer punch across 2-6 meter studio setups, and saved lighting presets now reliably preserve all light types (including Spiral & Sphere Lights) and Gobo styles.");
-            DrawWrappedBullet("Portrait-Ready GodRays Controls: When shooting 9:16 vertical portraits with Vertical Previewer or a rolled camera, the GodRays 2D Pad automatically flips vertical, quick buttons (Top, Top-Left, Off-Top) match your upright framing, and the on-screen sun handle drags directly over your upright portrait.");
-
-            ImGui.Spacing();
-            ImGui.TextColored(subCol, "Portrait Depth Control, Rotatable Streaks & Accurate Eye-AF");
-            DrawWrappedBullet("iPhone-Style Portrait Depth Control (f/1.4 - f/16): Fine-tune background blur intensity right inside Portrait Auto-Blur using a natural per-stop aperture slider — works seamlessly in both Live Preview and GPose Optical Stack.");
-            DrawWrappedBullet("Rotatable Anamorphic Streaks + Auto-Follow Roll: Angle your cinema lens flares anywhere from -90° to +90°, with Auto-Follow Camera Roll keeping flares naturally horizontal across upright 9:16 portraits and Dutch angles.");
-            DrawWrappedBullet("Sharper, More Reliable 3D Eye-AF: Eye-AF now accounts for your character's true height across every race, stays locked on your character even during low-angle sky shots, and adds an Eye-AF Height Offset fine-tune slider for custom poses or heels.");
-
-            ImGui.Spacing();
-            ImGui.TextColored(subCol, "Smoother Updates & Cleaner Settings");
-            DrawWrappedBullet("1-Click Shader Update Banner & 4-Tab Settings: Whenever a plugin update includes newer bundled shaders, a gentle banner lets you refresh them in one click, alongside a tidier 4-tab Settings layout.");
-
-            ImGui.Spacing();
-            ImGui.Separator();
-            ImGui.Spacing();
-
-            ImGui.TextColored(verCol, "v1.2.0 - True PBR Studio Lighting, Cinema Optics, Social Overlays & Preset Groups");
-            ImGui.Spacing();
-
-            ImGui.TextColored(subCol, "True PBR Lighting, Neon Sphere Orb & New Spiral Shapes");
-            DrawWrappedBullet("Upgraded True PBR Shading: Studio lights now balance skin, matte fabric, and metallic armor far more naturally — reducing plastic grazing glare on skin while giving gold, silver, and metal armor richer, true-to-material reflections.");
-            DrawWrappedBullet("New Sphere Light (3D Neon Orb): Spawn glowing 360° neon orbs with 3 built-in styles (Solid Neon, Hollow Rim / Plasma, and Soft Frosted Moon), crisp circular eye catchlights, and accurate hair/body occlusion.");
-            DrawWrappedBullet("Expanded Spiral Light Shapes: Added Spindle Coil (tapered energy barrel) and Flat Spiral / Portal (tilting 3D magic disc) alongside Single Helix, Double DNA, and Tapered Vortex.");
-            DrawWrappedBullet("Depth-Aware Atmospheric Mist & Haze: Blend dreamy morning fog, warm golden haze, or gothic depth mist smoothly behind your character with sky protection and sun scatter.");
-
-            ImGui.Spacing();
-            ImGui.TextColored(subCol, "Cinema Optics, Vintage Bokeh & 4-Season Starter Looks");
-            DrawWrappedBullet("Black Pro-Mist & Anamorphic Streak: Add soft cinematic highlight bloom and wide blue/gold/neutral horizontal cinema flares with smooth, streak-free diffusion.");
-            DrawWrappedBullet("Swirly Vintage Bokeh & Analog Light Leaks: Recreate classic Helios 44-2, Petzval, and soap-bubble bokeh swirl in Optical DoF, plus organic film Edge Burn, Golden Corner, and Crystal Prism light leaks.");
-            DrawWrappedBullet("20 New 4-Season Starter Looks (68 Total) & Preset Groups: Explore curated Spring, Summer, Autumn, and Winter looks, organize your own Lighting, Color, and Full-Scene presets into custom colored folders, and inspect any saved preset's details before loading.");
-
-            ImGui.Spacing();
-            ImGui.TextColored(subCol, "Social Live & Feed Overlays, Stage Bokeh & Polish");
-            DrawWrappedBullet("Social Live Broadcast & Feed Overlays: Renamed Viewfinder to Overlay and added Instagram Live, TikTok Live, YouTube Live, Twitch (with Viewer/Creator PoV, custom profile avatars, and up to 10 editable chat lines), plus 2025/2026 Instagram Reels and TikTok FYP overlays with crisp vector icons.");
-            DrawWrappedBullet("Stage Depth Optical Bokeh & Edge Light Wrap: Backdrops now blur with circular lens bokeh highlights and gently wrap ambient backdrop light around your character's silhouette for seamless compositing.");
-            DrawWrappedBullet("Camera-Matched Typography & UI Polish: Screenshot burn-in fonts now match each camera's personality, REC/LIVE modes adapt to real frame resolution, and compact icon toolbars streamline the Hub and Preset managers.");
-
-            ImGui.Spacing();
-            ImGui.Separator();
-            ImGui.Spacing();
-
-            ImGui.TextColored(verCol, "v1.1.1 - Optical Stack Particle Bokeh, Viewfinder Polish & Auto-Crop Safety");
-            ImGui.Spacing();
-
-            DrawWrappedBullet("Particles + Optical Stack Bokeh: Snowflakes, sakura petals, and custom particles now blur smoothly along with your background and foreground during Optical Stack captures, while particles near your character stay crisp and sharp. Particle motion also pauses automatically while stacking so you get silky bokeh with zero motion streaks.");
-            DrawWrappedBullet("Cleaner, Easier-to-Read Camera Viewfinders: The iPhone Viewfinder now displays your real aspect ratio (16:9, 9:16, 4:5, 1:1, etc.) instead of a fixed 4:3 label, with larger, cleaner text and zoom pills. Android Pro, Cinema (with live resolution & Auto-ISO readout), Mirrorless, Rangefinder, and Retro 35mm also received readability and portrait-layout polish.");
-            DrawWrappedBullet("Safer Manual Photo Rotation with Auto-Crop: Rotating a screenshot manually in Windows Photos or File Explorer while Vertical Mode is active will no longer trigger a second rotation or overwrite your finished Cropped / Viewfinder photo sideways.");
-
-            ImGui.Spacing();
-            ImGui.Separator();
-            ImGui.Spacing();
-
-            ImGui.TextColored(verCol, "v1.1.0 - Stage & Framing, Multi-Layer Stickers & Studio Polish");
-            ImGui.Spacing();
-
-            ImGui.TextColored(subCol, "Lighting, GI & Atmosphere");
-            DrawWrappedBullet("20 World-Space Studio Lights & Visible 3D Neon: Softbox, Spotlight (with Gobos), Point, Sun, Tube, Ring, Curved Spline, Plane Light, and real .IES import, with natural skin, hair, fabric, and metallic highlights plus 8 soft shadow slots.");
-            DrawWrappedBullet("Live-FOV SSGI & Volumetric GodRays: Camera-synced natural bounce light with anti-ghosting and 4 intuitive GodRays placement modes, with 0% GPU cost when inactive.");
-
-            ImGui.Spacing();
-            ImGui.TextColored(subCol, "Camera Science, Optical DoF & HDR Color");
-            DrawWrappedBullet("GPose Stacked Optical DoF & Portrait Auto-Blur: Silky multi-frame physical bokeh with zero hair halos, luminous night bokeh, 3D Head-Bone Eye-AF, and automatic restacking when hotsampling to 4K/8K.");
-            DrawWrappedBullet("True HDR Color Studio & 48 Starter Looks: 15 curated Dreamy, Natural & Gothic looks plus 33 iconic Camera ISP profiles, paired with 6-level HDR Bloom, Spectral Chromatic Aberration, Subject/Background Depth Masking (including 1-click B&W Background), Color Wheels, Selective HSL, and smooth Spline Curves.");
-
-            ImGui.Spacing();
-            ImGui.TextColored(subCol, "Stage & Framing Workspace");
-            DrawWrappedBullet("Stage Depth Backdrops: 10 bundled 1080p studio backdrops, Solid Studio Cyclorama colors, and instant custom image hot-swapping (up to 8K) with smooth Auto-Rotate following camera roll and resolution-consistent soft blur.");
-            DrawWrappedBullet("3D Depth-Occluded Particles: Sakura petals, feathers, maple leaves, snowflakes, butterflies, heart bokeh, and custom transparent PNG sprites that pass naturally behind your character with Optical DoF bokeh sync and GPose Time Freeze.");
-            DrawWrappedBullet("Standalone Stickers & Layers: Stack multiple transparent PNG stickers with 16 bundled presets (camera AF boxes, Polaroid & Art Deco frames, magazine headers, sparkles, sakura, badges, and watermarks), full position/scale/rotation/opacity controls, layer ordering above or below the viewfinder, and lossless screenshot burn-in.");
-            DrawWrappedBullet("Camera Viewfinder & Live 90 deg Vertical Previewer: 6 authentic camera HUD styles with dynamic Auto-ISO and optional screenshot stamping, plus upright portrait previewing with lossless Auto-Rotate & Auto-Crop.");
-
-            ImGui.Spacing();
-            ImGui.TextColored(subCol, "Studio Hub, Streamlined UI & Privacy");
-            DrawWrappedBullet("Unified Workspace Layout: Consistent sticky headers, bottom-aligned icon tab bars, 40-step Undo/Redo, and an Eye icon (Hold to Preview Original FFXIV) across Lighting, Color, and Stage & Framing, paired with a compact 'Shaders 8/8' status pill.");
-            DrawWrappedBullet("Clean Menus (Native Pre-UI) & Single Master Preset: Effects render cleanly underneath FFXIV menus and HUD automatically, with Guided Shader Setup, 1-click Smart Fast Reload, and one unified LumiaStudio_Master.ini preset for both GPose and Gameplay.");
-            DrawWrappedBullet("3-Card Studio Hub, Welcome Guide & Safe Diagnostics: Quick-launch cards with one-click toggles (including Stickers under Stage & Framing), searchable Full-Scene Presets with Discord share codes (LUMIA1), a first-run Welcome Guide (/lumia welcome), and a privacy-safe 1-click Support Report in Settings.");
-        }
-        ImGui.EndChild();
-    }
-
     // ========================================================================
     //  UNIFIED 5-CHANNEL BRIDGE STATUS BAR (UNIFORM STUDIO GREEN)
     // ========================================================================
@@ -1357,26 +1082,7 @@ public sealed partial class Plugin
                 ImGui.TextUnformatted(_bridgeLoader.DetailMessage);
                 ImGui.EndTooltip();
             }
-            return;
-        }
-
-        bool effectsOff = _lightStatus   == ShaderConnectionStatus.ReshadeEffectsOff ||
-                          _colorStatus   == ColorConnectionStatus.ReShadeEffectsOff ||
-                          _opticsStatus  == ColorConnectionStatus.ReShadeEffectsOff ||
-                          _ssgiStatus    == ShaderConnectionStatus.ReshadeEffectsOff ||
-                          _godRaysStatus == ShaderConnectionStatus.ReshadeEffectsOff;
-        if (effectsOff)
-        {
-            ImGui.TextColored(StudioTheme.StatusAmber, "● ReShade / GShade Global Effects: OFF");
-            ImGui.SameLine();
-            if (ImGui.SmallButton("Enable All"))
-            {
-                _lightEnableReqSeq++;
-                _colorEnableReqSeq++;
-                _opticsEnableReqSeq++;
-                _ssgiEnableReqSeq++;
-                _godRaysEnableReqSeq++;
-            }
+            DrawStatusBarMiniPillRightAligned();
             return;
         }
 
@@ -1400,6 +1106,16 @@ public sealed partial class Plugin
         ImGui.SameLine(0, 6); ImGui.TextDisabled("|"); ImGui.SameLine(0, 6);
 
         // Compact single-pill shader summary (all 8 core shaders; full breakdown on hover, 1-click enables disabled shaders)
+        bool reshadeEffectsPaused =
+               _lightStatus      == ShaderConnectionStatus.ReshadeEffectsOff
+            || _ssgiStatus       == ShaderConnectionStatus.ReshadeEffectsOff
+            || _godRaysStatus    == ShaderConnectionStatus.ReshadeEffectsOff
+            || _vertPrevStatus   == ShaderConnectionStatus.ReshadeEffectsOff
+            || _stageDepthStatus == ShaderConnectionStatus.ReshadeEffectsOff
+            || _particlesStatus  == ShaderConnectionStatus.ReshadeEffectsOff
+            || _colorStatus      == ColorConnectionStatus.ReShadeEffectsOff
+            || _opticsStatus     == ColorConnectionStatus.ReShadeEffectsOff;
+
         int ssgiSt  = _ssgiStatus == ShaderConnectionStatus.ShaderEnabled ? 2 : (_ssgiStatus == ShaderConnectionStatus.ShaderDisabled ? 1 : 0);
         int lightSt = _lightStatus == ShaderConnectionStatus.ShaderEnabled ? 2 : (_lightStatus == ShaderConnectionStatus.ShaderDisabled ? 1 : 0);
         bool godRaysOldShader = _godRaysStatus is ShaderConnectionStatus.ShaderEnabled or ShaderConnectionStatus.ShaderDisabled
@@ -1416,44 +1132,67 @@ public sealed partial class Plugin
                        + (stageSt == 2 ? 1 : 0) + (fxSt == 2 ? 1 : 0);
         GetPendingShaderUpdates(out int outdatedFxCount, out int missingFxCount, out string pendingNames);
         bool anyOutdatedFx = outdatedFxCount > 0 || godRaysOldShader;
-        bool anyMissingShader = ssgiSt == 0 || lightSt == 0 || raysSt == 0 || dofSt == 0 || colorSt == 0 || vertSt == 0 || stageSt == 0 || fxSt == 0 || missingFxCount > 0 || anyOutdatedFx;
-        int summaryLevel = (readyCount == 8 && !anyOutdatedFx && missingFxCount == 0) ? 2 : (anyMissingShader && !anyOutdatedFx ? 0 : 1);
+        bool anyMissingShader = !reshadeEffectsPaused && (ssgiSt == 0 || lightSt == 0 || raysSt == 0 || dofSt == 0 || colorSt == 0 || vertSt == 0 || stageSt == 0 || fxSt == 0 || missingFxCount > 0 || anyOutdatedFx);
+        int summaryLevel = reshadeEffectsPaused
+            ? 1
+            : ((readyCount == 8 && !anyOutdatedFx && missingFxCount == 0) ? 2 : (anyMissingShader && !anyOutdatedFx ? 0 : 1));
 
         static string FmtSh(int st) => st == 2 ? "Ready" : (st == 1 ? "Disabled" : "Not Installed");
-        string summaryTip =
-            $"Lumia Core Shaders ({readyCount}/8 Ready):\n" +
-            $"  Studio Light: {FmtSh(lightSt)}\n" +
-            $"  Color Studio: {FmtSh(colorSt)}\n" +
-            $"  Optics DoF: {FmtSh(dofSt)}\n" +
-            $"  SSGI: {FmtSh(ssgiSt)}\n" +
-            $"  God Rays: {(godRaysOldShader ? "Outdated (Update in Settings)" : FmtSh(raysSt))}\n" +
-            $"  Vertical Preview: {FmtSh(vertSt)}\n" +
-            $"  Stage Depth: {FmtSh(stageSt)}\n" +
-            $"  3D Particles: {FmtSh(fxSt)}" +
-            (outdatedFxCount > 0 ? $"\n\nUpdate available ({outdatedFxCount}): {pendingNames}\nClick 'Update & Reload' to install the latest bundled shaders." : string.Empty) +
-            (summaryLevel == 1 && !anyOutdatedFx ? "\n\nClick to enable all disabled shaders." : string.Empty);
+        string summaryTip = reshadeEffectsPaused
+            ? "ReShade Effects are globally paused.\nAll installed Lumia shaders are temporarily bypassed.\n\nClick this pill (or use your ReShade Effects Toggle hotkey) to resume."
+            : $"Lumia Core Shaders ({readyCount}/8 Ready):\n" +
+              $"  Studio Light: {FmtSh(lightSt)}\n" +
+              $"  Color Studio: {FmtSh(colorSt)}\n" +
+              $"  Optics DoF: {FmtSh(dofSt)}\n" +
+              $"  SSGI: {FmtSh(ssgiSt)}\n" +
+              $"  God Rays: {(godRaysOldShader ? "Outdated (Update in Settings)" : FmtSh(raysSt))}\n" +
+              $"  Vertical Preview: {FmtSh(vertSt)}\n" +
+              $"  Stage Depth: {FmtSh(stageSt)}\n" +
+              $"  3D Particles: {FmtSh(fxSt)}" +
+              (outdatedFxCount > 0 ? $"\n\nUpdate available ({outdatedFxCount}): {pendingNames}\nClick 'Update & Reload' to install the latest bundled shaders." : string.Empty) +
+              (summaryLevel == 1 && !anyOutdatedFx ? "\n\nClick to enable all disabled shaders." : string.Empty);
 
-        string summaryLabel = anyOutdatedFx
-            ? (outdatedFxCount > 0 ? $"Shaders: {outdatedFxCount} Update{(outdatedFxCount == 1 ? "" : "s")}" : "Shaders: Update")
-            : $"Shaders {readyCount}/8";
-        StudioTheme.DrawStatusPill(summaryLabel, summaryLevel, summaryTip, () =>
+        string summaryLabel = reshadeEffectsPaused
+            ? "FX Paused"
+            : (anyOutdatedFx
+                ? (outdatedFxCount > 0 ? $"Shaders: {outdatedFxCount} Update{(outdatedFxCount == 1 ? "" : "s")}" : "Shaders: Update")
+                : $"Shaders {readyCount}/8");
+        bool isCompilingShaders = _reshadeReloadPending || _composerView.IsCompilingShaders(_composerIpc);
+        if (isCompilingShaders)
         {
-            if (anyOutdatedFx && _shaderInstaller.HasBundledShaders)
+            StudioTheme.DrawCompilingPill("Compiling Shaders...", "ReShade is compiling shaders — effects will resume automatically once finished.");
+        }
+        else
+        {
+            StudioTheme.DrawStatusPill(summaryLabel, summaryLevel, summaryTip, () =>
             {
-                _shaderUpdateBannerDismissed = false;
-                if (_workspaceMode != 3)
-                    ExecuteOneClickShaderUpdateAndReload();
-                return;
-            }
-            if (ssgiSt == 1)  _ssgiEnableReqSeq++;
-            if (lightSt == 1) _lightEnableReqSeq++;
-            if (raysSt == 1 && !godRaysOldShader) _godRaysEnableReqSeq++;
-            if (dofSt == 1)   _opticsEnableReqSeq++;
-            if (colorSt == 1) _colorEnableReqSeq++;
-            if (vertSt == 1)  _vertPrevEnableReqSeq++;
-            if (stageSt == 1) _stageDepthEnableReqSeq++;
-            if (fxSt == 1)    _particlesEnableReqSeq++;
-        });
+                if (reshadeEffectsPaused)
+                {
+                    _composerIpc?.RequestSetEffectsState(true);
+                    _lightEnableReqSeq++;
+                    _colorEnableReqSeq++;
+                    _opticsEnableReqSeq++;
+                    _ssgiEnableReqSeq++;
+                    _godRaysEnableReqSeq++;
+                    return;
+                }
+                if (anyOutdatedFx && _shaderInstaller.HasBundledShaders)
+                {
+                    _shaderUpdateBannerDismissed = false;
+                    if (_workspaceMode != 3)
+                        ExecuteOneClickShaderUpdateAndReload();
+                    return;
+                }
+                if (ssgiSt == 1)  _ssgiEnableReqSeq++;
+                if (lightSt == 1) _lightEnableReqSeq++;
+                if (raysSt == 1 && !godRaysOldShader) _godRaysEnableReqSeq++;
+                if (dofSt == 1)   _opticsEnableReqSeq++;
+                if (colorSt == 1) _colorEnableReqSeq++;
+                if (vertSt == 1)  _vertPrevEnableReqSeq++;
+                if (stageSt == 1) _stageDepthEnableReqSeq++;
+                if (fxSt == 1)    _particlesEnableReqSeq++;
+            });
+        }
 
         if (anyMissingShader && _shaderInstaller.HasBundledShaders && _workspaceMode != 3 && _shaderUpdateBannerDismissed)
         {
@@ -1467,10 +1206,9 @@ public sealed partial class Plugin
                 ImGui.SetTooltip("Install/update the bundled core .fx shaders and Smart Fast Reload ReShade.");
         }
 
-        // Compact 1-Click ReShade / GShade Reload pill button (Bridge v1.0.0+ full, v1.3.2+ Smart Fast Reload)
+        // Compact 1-Click ReShade / GShade Reload pill button (Smart Fast Reload on Lumia Bridge)
         long nowBarMs = Environment.TickCount64;
         bool barReloadSupported = ver >= 10000u;
-        bool barFastReload = ver >= 10000u;
         bool barReloadEnabled = barReloadSupported && nowBarMs >= _reshadeReloadCooldownUntilMs;
         string barReloadTip = _reshadeReloadPending
             ? "Reloading ReShade / GShade effects..."
@@ -1478,9 +1216,7 @@ public sealed partial class Plugin
                 ? $"Reload ReShade requires Bridge v1.0.0+ (currently v{ver / 10000}.{(ver / 100) % 100}.{ver % 100}).\nRestart FFXIV once to load the updated embedded Bridge."
                 : !barReloadEnabled
                     ? "Cooldown active — please wait a moment before reloading again."
-                    : barFastReload
-                        ? "Click: Smart Fast Reload (Lumia shaders only — preserves cache for all other shaders)\nShift+Click: Full Reload all ReShade / GShade shaders"
-                        : "Reload ReShade / GShade effects (Full Reload).\nTip: Restart FFXIV once to activate Bridge v1.3.2 Smart Fast Reload (< 2s).";
+                    : "Click: Smart Fast Reload (Lumia shaders only — preserves cache for all other shaders)\nShift+Click: Full Reload all ReShade / GShade shaders";
 
         ImGui.SameLine(0, 6);
         if (StudioTheme.DrawReloadPillButton("##reshade_reload_bar", barReloadEnabled, _reshadeReloadPending, barReloadTip))
@@ -1490,6 +1226,22 @@ public sealed partial class Plugin
         {
             ImGui.SameLine(0, 5);
             StudioTheme.DrawVersionPill("Reloaded", StudioTheme.StatusGreen, _reshadeReloadNotice);
+        }
+
+        DrawStatusBarMiniPillRightAligned();
+    }
+
+    private void DrawStatusBarMiniPillRightAligned()
+    {
+        float pillW = ImGui.CalcTextSize("Mini").X + 16f;
+        ImGui.SameLine(0, 6);
+        float rightTargetX = ImGui.GetWindowContentRegionMax().X - pillW;
+        if (rightTargetX > ImGui.GetCursorPosX())
+            ImGui.SetCursorPosX(rightTargetX);
+        if (DrawMiniBarLaunchPill("##hub_mini_bar_btn"))
+        {
+            _miniBarOpen = true;
+            _windowOpen = false;
         }
     }
 
@@ -1765,8 +1517,96 @@ public sealed partial class Plugin
         return string.Empty;
     }
 
+    private string _lastSyncedCompanionPreUiPreset = string.Empty;
+    private bool? _lastObservedNativePreUi = null;
+
+    private string GetActiveCompanionPresetKey()
+    {
+        string cur = _composerIpc?.CurrentPresetPath ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(cur))
+            cur = _config.LastCompanionPresetPath ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(cur)
+            || Path.GetFileName(cur).Equals("LumiaStudio_Master.ini", StringComparison.OrdinalIgnoreCase))
+            return string.Empty;
+        return cur.Trim();
+    }
+
+    private void SyncPerPresetNativePreUi()
+    {
+        _config.CompanionPresetNativePreUi ??= new(StringComparer.OrdinalIgnoreCase);
+
+        // 1. If the user manually toggled Native Pre-UI in Settings, persist it for the active mode/preset
+        if (_lastObservedNativePreUi.HasValue && _lastObservedNativePreUi.Value != _config.EnableNativePreUi)
+        {
+            if (!_config.CompanionMode)
+            {
+                _config.SavedAllInOneNativePreUi = _config.EnableNativePreUi;
+            }
+            else
+            {
+                string key = GetActiveCompanionPresetKey();
+                if (!string.IsNullOrEmpty(key))
+                    _config.CompanionPresetNativePreUi[key] = _config.EnableNativePreUi;
+            }
+            SaveConfig();
+        }
+
+        // 2. While in Companion Mode, poll live snapshot & auto-apply remembered per-preset Native Pre-UI whenever preset changes
+        if (_config.CompanionMode && _composerIpc != null && _composerIpc.IsConnected)
+        {
+            _composerIpc.PollSnapshot();
+            string cur = _composerIpc.CurrentPresetPath ?? string.Empty;
+            bool isExternal = !string.IsNullOrWhiteSpace(cur)
+                && !Path.GetFileName(cur).Equals("LumiaStudio_Master.ini", StringComparison.OrdinalIgnoreCase);
+
+            if (isExternal && !string.Equals(cur, _lastSyncedCompanionPreUiPreset, StringComparison.OrdinalIgnoreCase))
+            {
+                _lastSyncedCompanionPreUiPreset = cur;
+                if (_config.CompanionPresetNativePreUi.TryGetValue(cur, out bool remembered))
+                {
+                    if (_config.EnableNativePreUi != remembered)
+                    {
+                        _config.EnableNativePreUi = remembered;
+                        SaveConfig();
+                    }
+                }
+                else if (_config.SavedAllInOneNativePreUi.HasValue && _config.EnableNativePreUi != _config.SavedAllInOneNativePreUi.Value)
+                {
+                    _config.EnableNativePreUi = _config.SavedAllInOneNativePreUi.Value;
+                    SaveConfig();
+                }
+            }
+        }
+        else if (!_config.CompanionMode)
+        {
+            _lastSyncedCompanionPreUiPreset = string.Empty;
+        }
+
+        _lastObservedNativePreUi = _config.EnableNativePreUi;
+    }
+
+    private void DisableNativePreUiForConflict()
+    {
+        _config.CompanionPresetNativePreUi ??= new(StringComparer.OrdinalIgnoreCase);
+        if (_config.CompanionMode)
+        {
+            _config.SavedAllInOneNativePreUi ??= _config.EnableNativePreUi;
+            string key = GetActiveCompanionPresetKey();
+            if (!string.IsNullOrEmpty(key))
+                _config.CompanionPresetNativePreUi[key] = false;
+        }
+        else
+        {
+            _config.SavedAllInOneNativePreUi = false;
+        }
+        _config.EnableNativePreUi = false;
+        _lastObservedNativePreUi = false;
+        SaveConfig();
+    }
+
     private void SwitchToAllInOneMode()
     {
+        _config.CompanionPresetNativePreUi ??= new(StringComparer.OrdinalIgnoreCase);
         _composerIpc?.PollSnapshot();
         string curPreset = _composerIpc?.CurrentPresetPath ?? string.Empty;
         if (string.IsNullOrWhiteSpace(curPreset) && !string.IsNullOrWhiteSpace(_bridgeLoader?.ReShadeBasePath))
@@ -1779,9 +1619,17 @@ public sealed partial class Plugin
         if (isExternalPreset)
         {
             _config.LastCompanionPresetPath = curPreset;
+            _config.CompanionPresetNativePreUi[curPreset] = _config.EnableNativePreUi;
         }
 
         _config.CompanionMode = false;
+        _lastSyncedCompanionPreUiPreset = string.Empty;
+
+        // Restore All-in-One Native Pre-UI preference (e.g. automatically turns back ON if disabled in Companion for KeepUI)
+        if (_config.SavedAllInOneNativePreUi.HasValue)
+            _config.EnableNativePreUi = _config.SavedAllInOneNativePreUi.Value;
+        _lastObservedNativePreUi = _config.EnableNativePreUi;
+
         _colorState.GradingEnabled = true;
         if (_workspaceMode == 5)
             _workspaceMode = 0;
@@ -1795,6 +1643,8 @@ public sealed partial class Plugin
 
     private void SwitchToCompanionMode()
     {
+        _config.CompanionPresetNativePreUi ??= new(StringComparer.OrdinalIgnoreCase);
+        _config.SavedAllInOneNativePreUi = _config.EnableNativePreUi;
         _config.CompanionMode = true;
         _colorState.GradingEnabled = false;
 
@@ -1803,12 +1653,24 @@ public sealed partial class Plugin
         bool isOnMaster = string.IsNullOrWhiteSpace(curPreset)
             || Path.GetFileName(curPreset).Equals("LumiaStudio_Master.ini", StringComparison.OrdinalIgnoreCase);
 
+        string targetPreset = curPreset;
         if (isOnMaster
             && !string.IsNullOrWhiteSpace(_config.LastCompanionPresetPath)
             && File.Exists(_config.LastCompanionPresetPath))
         {
+            targetPreset = _config.LastCompanionPresetPath;
             _composerIpc?.RequestSetPreset(_config.LastCompanionPresetPath);
         }
+
+        // Restore per-preset Native Pre-UI state for the target Companion preset (if remembered)
+        if (!string.IsNullOrWhiteSpace(targetPreset)
+            && !Path.GetFileName(targetPreset).Equals("LumiaStudio_Master.ini", StringComparison.OrdinalIgnoreCase))
+        {
+            _lastSyncedCompanionPreUiPreset = targetPreset;
+            if (_config.CompanionPresetNativePreUi.TryGetValue(targetPreset, out bool remembered))
+                _config.EnableNativePreUi = remembered;
+        }
+        _lastObservedNativePreUi = _config.EnableNativePreUi;
 
         SaveConfig();
     }
@@ -1855,7 +1717,7 @@ public sealed partial class Plugin
         {
             msg = "KeepUI / UIMask is active alongside Native Pre-UI.";
             btnLabel = "Disable Pre-UI";
-            fixAction = () => { _config.EnableNativePreUi = false; SaveConfig(); };
+            fixAction = DisableNativePreUiForConflict;
         }
         else if ((conflicts & MixMatchConflictFlags.ExternalDof) != 0)
         {
@@ -1903,11 +1765,14 @@ public sealed partial class Plugin
         float dismissW = 22f;
         float fixW = ImGui.CalcTextSize(btnLabel).X + 16f;
         float rightX = p0.X + availW - 6f;
+        float textMaxX = MathF.Max(p0.X + 40f, rightX - dismissW - 4f - fixW - 6f);
 
+        dl.PushClipRect(new Vector2(p0.X + 6f, p0.Y), new Vector2(textMaxX, p0.Y + bannerH), true);
         ImGui.SetCursorScreenPos(new Vector2(p0.X + 8f, textY));
         ImGui.PushStyleColor(ImGuiCol.Text, StudioTheme.StatusAmber);
         ImGui.TextUnformatted($"! {msg}");
         ImGui.PopStyleColor();
+        dl.PopClipRect();
 
         ImGui.SetCursorScreenPos(new Vector2(rightX - dismissW - 4f - fixW, btnY));
         ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.76f, 0.48f, 0.08f, 0.96f));
@@ -1924,6 +1789,7 @@ public sealed partial class Plugin
             ImGui.SetTooltip("Dismiss until active shaders change.");
 
         ImGui.SetCursorScreenPos(new Vector2(p0.X, p0.Y + bannerH + 2f));
+        ImGui.Dummy(new Vector2(0f, 0f));
     }
 
     private void DrawShaderUpdateBanner()
@@ -2105,10 +1971,13 @@ public sealed partial class Plugin
 
     private uint GetActiveBridgeVersion() =>
         Math.Max(
-            Math.Max(Math.Max(_lightIpc?.BridgeVersion ?? 0u, _colorIpc?.BridgeVersion ?? 0u),
-                     Math.Max(_opticsIpc?.BridgeVersion ?? 0u, _ssgiIpc?.BridgeVersion ?? 0u)),
-            Math.Max(_engineV2Ipc?.BridgeVersion ?? 0u,
-                     Math.Max(_godRaysIpc?.BridgeVersion ?? 0u, _vertPrevIpc?.BridgeVersion ?? 0u)));
+            Math.Max(
+                Math.Max(_lightIpc?.BridgeVersion ?? 0u, _colorIpc?.BridgeVersion ?? 0u),
+                Math.Max(_opticsIpc?.BridgeVersion ?? 0u, _ssgiIpc?.BridgeVersion ?? 0u)),
+            Math.Max(
+                Math.Max(_engineV2Ipc?.BridgeVersion ?? 0u, _godRaysIpc?.BridgeVersion ?? 0u),
+                Math.Max(_vertPrevIpc?.BridgeVersion ?? 0u,
+                         Math.Max(_stageDepthIpc?.BridgeVersion ?? 0u, _particlesIpc?.BridgeVersion ?? 0u))));
 
     private string TriggerReshadeReload(bool forceFull = false)
     {
@@ -2311,7 +2180,7 @@ public sealed partial class Plugin
             Math.Max(Math.Max(_lightIpc?.BridgeVersion ?? 0, _colorIpc?.BridgeVersion ?? 0), _opticsIpc?.BridgeVersion ?? 0),
             Math.Max(Math.Max(_ssgiIpc?.BridgeVersion ?? 0, _godRaysIpc?.BridgeVersion ?? 0),
                 Math.Max(_vertPrevIpc?.BridgeVersion ?? 0, Math.Max(_stageDepthIpc?.BridgeVersion ?? 0, _particlesIpc?.BridgeVersion ?? 0))));
-        string pluginVer = typeof(Plugin).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
+        string pluginVer = CurrentPluginVersion;
         string bridgeVerFmt = bridgeVer > 0 ? EmbeddedBridgeLoader.FormatVersion(bridgeVer) : "Not Detected";
 
         int syncedShaders = _shaderInstaller?.Statuses.Count(s => s.State == ShaderInstallState.UpToDate) ?? 0;
@@ -2357,10 +2226,12 @@ public sealed partial class Plugin
         return SupportReportBuilder.Build(input);
     }
 
-    private static readonly string MainWindowTitle = $"Lumia Studio v{GetCurrentPluginVersion()}###LumiaStudio";
+    private static readonly string CurrentPluginVersion =
+        typeof(Plugin).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
 
-    private static string GetCurrentPluginVersion()
-        => typeof(Plugin).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
+    private static readonly string MainWindowTitle = $"Lumia Studio v{CurrentPluginVersion}###LumiaStudio";
+
+    private static string GetCurrentPluginVersion() => CurrentPluginVersion;
 
     private bool HasUnreadPatchNotes()
         => !string.Equals(_config.LastSeenPatchNotesVersion, GetCurrentPluginVersion(), StringComparison.OrdinalIgnoreCase);

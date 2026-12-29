@@ -12,6 +12,7 @@ public sealed class PresetComposerView : IDisposable
 {
     private const string DragDropPayloadType = "LUMIA_COMP_TECH";
     private const string UnsavedModalId      = "Unsaved Composer Changes##pc_unsaved_modal";
+    private const string SavePresetModalId   = "Save ReShade Preset##pc_save_modal";
 
     private readonly PresetComposeOptions _mixOpts = new();
     private bool? _lastSyncedCompanionMode = null;
@@ -35,6 +36,106 @@ public sealed class PresetComposerView : IDisposable
     private bool _openUnsavedModal = false;
     private string _pendingSwitchPath = string.Empty;
     private string _pendingSwitchName = string.Empty;
+
+    // Option 3: Centered Glass Save / Save As Preset dialog state
+    private bool _openSaveModal = false;
+    private bool _saveModalAsNew = true;
+    private string _saveModalName = string.Empty;
+    private string _saveModalCheckedPath = string.Empty;
+    private bool _saveModalTargetExists = false;
+
+    // Deferred post-Save-As preset folder rescan (waits for Bridge Present() write instead of racing it)
+    private string _pendingSaveAsRescanPath = string.Empty;
+    private string _pendingSaveAsRescanBase = string.Empty;
+    private uint   _pendingSaveAsRescanSnapVer = 0u;
+    private long   _pendingSaveAsRescanDeadlineMs = 0;
+
+    // Cached File.Exists check for Quick Mix tab (500ms TTL / path-change invalidated)
+    private string _quickMixCheckedPath = string.Empty;
+    private bool   _quickMixPathExists = false;
+    private long   _quickMixCheckedAtMs = 0;
+
+    // Cached Inspector category grouping (zero per-frame List/Dictionary/string allocations)
+    private string _cachedParamCatFx = string.Empty;
+    private uint   _cachedParamCatVer = uint.MaxValue;
+    private int    _cachedParamCatCount = -1;
+    private string _cachedParamCatFilter = string.Empty;
+    private readonly List<int> _cachedParamUncat = [];
+    private readonly List<(string Category, string CollapseKey, List<int> Indices)> _cachedParamCats = [];
+    private int    _cachedParamTotalShown = 0;
+
+    private void TickPendingSaveAsRescan(ReShadeComposerIpc composerIpc)
+    {
+        if (string.IsNullOrEmpty(_pendingSaveAsRescanPath))
+            return;
+
+        long now = Environment.TickCount64;
+        bool switched = string.Equals(composerIpc.CurrentPresetPath, _pendingSaveAsRescanPath, StringComparison.OrdinalIgnoreCase);
+        bool snapAdvanced = composerIpc.SnapshotVersion != _pendingSaveAsRescanSnapVer;
+        if (switched || snapAdvanced || now >= _pendingSaveAsRescanDeadlineMs)
+        {
+            string target = _pendingSaveAsRescanPath;
+            string baseDir = _pendingSaveAsRescanBase;
+            _pendingSaveAsRescanPath = string.Empty;
+            _pendingSaveAsRescanBase = string.Empty;
+            EnsurePresetListScannedAsync(target, baseDir, force: true);
+        }
+    }
+
+    // Live ReShade compiling tracker (preset switch / Save As / Reload All / native ReShade reload)
+    private bool _composerCompiling = false;
+    private bool _everSawTechniques = false;
+    private uint _compileStartSnapVer = 0u;
+    private long _compileMinEndMs = 0;
+    private long _compileTimeoutMs = 0;
+
+    private void BeginComposerCompiling(ReShadeComposerIpc composerIpc)
+    {
+        long now = Environment.TickCount64;
+        _composerCompiling = true;
+        _compileStartSnapVer = composerIpc.SnapshotVersion;
+        _compileMinEndMs = now + 450;
+        _compileTimeoutMs = now + 15000;
+    }
+
+    public bool IsCompilingShaders(ReShadeComposerIpc? composerIpc)
+    {
+        if (composerIpc == null || !composerIpc.IsConnected)
+        {
+            _composerCompiling = false;
+            return false;
+        }
+
+        composerIpc.PollSnapshot();
+        TickPendingSaveAsRescan(composerIpc);
+        int techCount = composerIpc.Techniques.Count;
+        if (techCount > 0)
+            _everSawTechniques = true;
+
+        // Live detection: while ReShade is compiling shaders (from Mini Bar, Composer, or ReShade overlay),
+        // it temporarily clears loaded techniques (techCount == 0) until OnComposerReloadedEffects finishes.
+        if (_everSawTechniques && techCount == 0)
+            return true;
+
+        if (!_composerCompiling)
+            return false;
+
+        long now = Environment.TickCount64;
+        if (now >= _compileTimeoutMs)
+        {
+            _composerCompiling = false;
+            return false;
+        }
+
+        // Wait past the initial OnComposerPresetChanged frame (min 450ms) and require loaded techniques > 0
+        if (now >= _compileMinEndMs && techCount > 0 && composerIpc.SnapshotVersion != _compileStartSnapVer)
+        {
+            _composerCompiling = false;
+            return false;
+        }
+
+        return true;
+    }
 
     // Option A: Collapsible category state (keyed by "{effectFile}::{category}")
     private readonly HashSet<string> _collapsedCategories = new(StringComparer.OrdinalIgnoreCase);
@@ -345,6 +446,7 @@ public sealed class PresetComposerView : IDisposable
 
         composerIpc.PollSnapshot();
         composerIpc.PollParamSnapshot(_activeDragKey);
+        TickPendingSaveAsRescan(composerIpc);
 
         // Flush deferred ColorEdit3/4 popup undo once color picker popup closes
         FlushPendingColorEditUndo();
@@ -377,6 +479,7 @@ public sealed class PresetComposerView : IDisposable
 
         DrawTopCommandStrip(composerIpc, cfg, activePresetPath, reshadeBasePath, saveConfig);
         DrawUnsavedChangesModal(composerIpc, cfg, saveConfig);
+        DrawSavePresetModal(composerIpc, cfg, activePresetPath, reshadeBasePath, saveConfig);
 
         if (!string.IsNullOrEmpty(_statusToast) && Environment.TickCount64 < _statusToastUntilMs)
         {
@@ -506,114 +609,16 @@ public sealed class PresetComposerView : IDisposable
         PresetScanSnapshot snap = _scanSnapshot;
         bool scanning = Volatile.Read(ref _presetScanInFlight) != 0;
 
-        // Row 1: Preset Explorer combo + Glass Refresh icon button
+        // Row 1: Preset Explorer combo + Glass Refresh icon button + Open Preset Folder button
         const float refreshW = 28f;
-        float comboW = MathF.Max(160f, availW - refreshW - 6f);
+        const float openDirW = 28f;
+        float comboW = MathF.Max(140f, availW - refreshW - openDirW - 10f);
         float popupW = MathF.Max(360f, comboW);
         ImGui.SetNextItemWidth(comboW);
         ImGui.SetNextWindowSizeConstraints(new Vector2(popupW, 220f), new Vector2(popupW, 440f));
         if (ImGui.BeginCombo("##pc_preset_combo", activeName, ImGuiComboFlags.HeightLargest))
         {
-            _presetPopupJustOpened = ImGui.IsWindowAppearing();
-            if (_presetPopupJustOpened)
-            {
-                ImGui.SetKeyboardFocusHere();
-                _presetTreeExpandCmd = 0;
-            }
-
-            // Explorer Search + Open Folder bar
-            bool hasFilter = !string.IsNullOrEmpty(_presetFilter);
-            const float folderBtnW = 54f;
-            float clrW = hasFilter ? 24f : 0f;
-            float filterW = ImGui.GetContentRegionAvail().X - folderBtnW - clrW - (hasFilter ? 10f : 6f);
-            ImGui.SetNextItemWidth(MathF.Max(100f, filterW));
-            ImGui.InputTextWithHint("##pc_preset_filter", "Search preset or folder...", ref _presetFilter, 128);
-            if (hasFilter)
-            {
-                ImGui.SameLine(0, 4f);
-                if (ImGui.SmallButton("X##pc_clr_pre"))
-                    _presetFilter = string.Empty;
-            }
-            ImGui.SameLine(0, 6f);
-            if (ImGui.SmallButton("Folder##pc_open_dir"))
-            {
-                string openDir = !string.IsNullOrWhiteSpace(activePresetPath)
-                    ? (Path.GetDirectoryName(activePresetPath) ?? reshadeBasePath)
-                    : reshadeBasePath;
-                TryOpenFolderInExplorer(openDir);
-            }
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("Open the active preset's folder in Windows Explorer.");
-
-            string filter = _presetFilter.Trim();
-            if (filter.Length == 0 && (snap.Roots.Count > 0 || scanning))
-            {
-                string statusText = scanning
-                    ? $"Explorer ({snap.Entries.Count} presets · scanning...)"
-                    : $"Explorer ({snap.Entries.Count} presets)";
-                ImGui.TextDisabled(statusText);
-                ImGui.SameLine();
-                float expX = ImGui.GetWindowContentRegionMax().X - 92f;
-                if (expX > ImGui.GetCursorPosX())
-                    ImGui.SetCursorPosX(expX);
-                if (ImGui.SmallButton("+All##pc_exp_all"))
-                    _presetTreeExpandCmd = 1;
-                ImGui.SameLine(0, 4f);
-                if (ImGui.SmallButton("-All##pc_col_all"))
-                    _presetTreeExpandCmd = -1;
-            }
-
-            ImGui.Separator();
-
-            if (snap.Entries.Count == 0)
-            {
-                ImGui.TextDisabled(scanning
-                    ? "Scanning ReShade preset folders in background..."
-                    : "No .ini presets found in ReShade preset folders.");
-            }
-            else if (ImGui.BeginChild("##pc_preset_explorer_scroll", new Vector2(0f, 270f), false))
-            {
-                if (filter.Length > 0)
-                {
-                    int shown = 0;
-                    foreach (var entry in snap.Entries)
-                    {
-                        if (!entry.FileName.Contains(filter, StringComparison.OrdinalIgnoreCase)
-                            && !entry.RelativeDir.Contains(filter, StringComparison.OrdinalIgnoreCase))
-                            continue;
-
-                        bool isSelected = !string.IsNullOrWhiteSpace(activePresetPath)
-                            && string.Equals(entry.FullPath, activePresetPath, StringComparison.OrdinalIgnoreCase);
-                        string label = string.IsNullOrEmpty(entry.RelativeDir)
-                            ? entry.FileName
-                            : $"{entry.FileName}   [{entry.RelativeDir}]";
-
-                        if (ImGui.Selectable($"{label}##{entry.FullPath}", isSelected))
-                        {
-                            RequestSwitchPresetFromExplorer(composerIpc, cfg, entry.FullPath, entry.FileName, saveConfig);
-                            ImGui.CloseCurrentPopup();
-                        }
-                        if (ImGui.IsItemHovered())
-                            ImGui.SetTooltip(entry.FullPath);
-                        if (isSelected)
-                            ImGui.SetItemDefaultFocus();
-                        shown++;
-                    }
-
-                    if (shown == 0)
-                        ImGui.TextDisabled("No presets or folders match search.");
-                }
-                else
-                {
-                    foreach (var root in snap.Roots)
-                    {
-                        DrawPresetTreeNode(composerIpc, cfg, root, activePresetPath, isRoot: true, saveConfig);
-                    }
-                    _presetTreeExpandCmd = 0;
-                }
-            }
-            ImGui.EndChild();
-
+            DrawPresetExplorerComboBody(composerIpc, cfg, activePresetPath, reshadeBasePath, saveConfig, "pc");
             ImGui.EndCombo();
         }
         if (ImGui.IsItemHovered() && !string.IsNullOrWhiteSpace(activePresetPath))
@@ -627,6 +632,16 @@ public sealed class PresetComposerView : IDisposable
             _lastRequestedInspectFx = string.Empty;
             composerIpc.RequestRefresh();
             SetToast("Refreshed live ReShade stack.");
+        }
+
+        ImGui.SameLine(0, 4f);
+        string activeFolderDir = !string.IsNullOrWhiteSpace(activePresetPath)
+            ? (Path.GetDirectoryName(activePresetPath) ?? reshadeBasePath)
+            : reshadeBasePath;
+        if (PresetGroupUi.DrawOpenFolderIconButton("##pc_top_open_dir",
+            $"Open Active Preset Folder in Windows Explorer:\n{activeFolderDir}"))
+        {
+            TryOpenFolderInExplorer(activeFolderDir);
         }
 
         ImGui.Spacing();
@@ -672,17 +687,22 @@ public sealed class PresetComposerView : IDisposable
             SetToast("Auto-sorted shaders in 3-tier optical order.");
         }
 
-        // Save glass pill (highlights amber when unsaved edits exist)
+        // Save glass pill (opens Centered Glass Save / Save As dialog; highlights amber when unsaved edits exist)
         ImGui.SameLine(0, 5f);
         string saveLabel = _hasUnsavedParamEdits ? "Save*" : "Save";
         if (DrawGlassPillButton("##pc_save", saveLabel, new Vector2(68f, 24f), VectorIconKind.Save,
             _hasUnsavedParamEdits ? StudioTheme.StatusAmber : StudioTheme.AccentSettings,
             active: _hasUnsavedParamEdits, enabled: connected,
-            "Save current technique states, order, and edited parameters to the active .ini preset."))
+            "Save current technique states, order, and edited parameters — Save As a new named copy or overwrite the active .ini preset."))
         {
-            _hasUnsavedParamEdits = false;
-            composerIpc.RequestSavePreset();
-            SetToast("Saved current ReShade preset.");
+            string baseName = !string.IsNullOrWhiteSpace(activePresetPath)
+                ? Path.GetFileNameWithoutExtension(activePresetPath)
+                : "Lumia_Custom";
+            _saveModalName = baseName.EndsWith("_Custom", StringComparison.OrdinalIgnoreCase)
+                ? baseName
+                : $"{baseName}_Custom";
+            _saveModalAsNew = true;
+            _openSaveModal = true;
         }
 
         // Reload FX icon button
@@ -692,6 +712,7 @@ public sealed class PresetComposerView : IDisposable
         {
             ResetOrderHistory();
             _lastRequestedInspectFx = string.Empty;
+            BeginComposerCompiling(composerIpc);
             composerIpc.RequestReloadAll();
             SetToast("Triggered clean ReShade effect reload...");
         }
@@ -707,7 +728,7 @@ public sealed class PresetComposerView : IDisposable
         bool fxOn = composerIpc.EffectsEnabled;
         Vector4 fxAcc = fxOn ? StudioTheme.StatusGreen : StudioTheme.StatusRed;
         if (DrawGlassStatusPill("##pc_fx", fxOn ? "FX ON" : "FX OFF", new Vector2(fxW, 24f), fxAcc, fxOn, connected,
-            "Global ReShade Effects toggle (synced live with ReShade Shift+F3 hotkey)."))
+            "Global ReShade Effects toggle (synced live with ReShade)."))
         {
             composerIpc.RequestSetEffectsState(!fxOn);
             SetToast(fxOn ? "Paused all ReShade effects." : "Resumed ReShade effects.");
@@ -803,6 +824,200 @@ public sealed class PresetComposerView : IDisposable
             _pendingSwitchName = string.Empty;
             ImGui.CloseCurrentPopup();
         }
+
+        ImGui.EndPopup();
+    }
+
+    // ========================================================================
+    //  OPTION 3: CENTERED GLASS SAVE / SAVE AS PRESET DIALOG
+    // ========================================================================
+    private void DrawSavePresetModal(
+        ReShadeComposerIpc composerIpc,
+        StudioConfig cfg,
+        string activePresetPath,
+        string reshadeBasePath,
+        Action saveConfig)
+    {
+        if (_openSaveModal)
+        {
+            _openSaveModal = false;
+            _saveModalCheckedPath = string.Empty;
+            _saveModalTargetExists = false;
+            ImGui.OpenPopup(SavePresetModalId);
+        }
+
+        var vp = ImGui.GetMainViewport();
+        ImGui.SetNextWindowPos(vp.Pos + vp.Size * 0.5f, ImGuiCond.Appearing, new Vector2(0.5f, 0.5f));
+        ImGui.SetNextWindowSize(new Vector2(376f, 0f), ImGuiCond.Always);
+
+        bool modalOpen = true;
+        if (!ImGui.BeginPopupModal(SavePresetModalId, ref modalOpen,
+            ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoTitleBar))
+            return;
+
+        var dl = ImGui.GetWindowDrawList();
+        var pal = StudioTheme.ActivePalette;
+        Vector2 wPos = ImGui.GetWindowPos();
+        float wWidth = ImGui.GetWindowWidth();
+        Vector4 acc = StudioTheme.AccentComposer;
+
+        // Top 2.5px accent gradient hairline
+        dl.AddRectFilledMultiColor(
+            wPos,
+            wPos + new Vector2(wWidth, 2.5f),
+            ImGui.ColorConvertFloat4ToU32(acc),
+            ImGui.ColorConvertFloat4ToU32(new Vector4(StudioTheme.StatusGreen.X, StudioTheme.StatusGreen.Y, StudioTheme.StatusGreen.Z, 0.25f)),
+            ImGui.ColorConvertFloat4ToU32(new Vector4(StudioTheme.StatusGreen.X, StudioTheme.StatusGreen.Y, StudioTheme.StatusGreen.Z, 0.25f)),
+            ImGui.ColorConvertFloat4ToU32(acc));
+
+        ImGui.Spacing();
+        ImGui.TextColored(StudioTheme.AdaptText(acc), "Save ReShade Preset");
+        ImGui.SameLine();
+        float escX = ImGui.GetWindowContentRegionMax().X - ImGui.CalcTextSize("Esc").X;
+        if (escX > ImGui.GetCursorPosX()) ImGui.SetCursorPosX(escX);
+        ImGui.TextDisabled("Esc");
+
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        string activeFileName = !string.IsNullOrWhiteSpace(activePresetPath)
+            ? Path.GetFileName(activePresetPath)
+            : "(Active Preset)";
+        string targetDir = !string.IsNullOrWhiteSpace(activePresetPath)
+            ? (Path.GetDirectoryName(activePresetPath) ?? reshadeBasePath)
+            : reshadeBasePath;
+        string folderLabel = !string.IsNullOrWhiteSpace(targetDir) ? Path.GetFileName(targetDir) : "ReShade Folder";
+
+        // Choice 1: Save As New Copy (Recommended)
+        if (ImGui.RadioButton("Save As New Copy (Recommended)##pc_sv_new", _saveModalAsNew))
+            _saveModalAsNew = true;
+        ImGui.Indent(22f);
+        ImGui.TextDisabled("Keeps the original creator preset untouched.");
+        ImGui.Unindent(22f);
+
+        ImGui.Spacing();
+
+        // Choice 2: Overwrite Active Preset
+        if (ImGui.RadioButton("Overwrite Active Preset##pc_sv_ow", !_saveModalAsNew))
+            _saveModalAsNew = false;
+        ImGui.Indent(22f);
+        ImGui.TextDisabled(activeFileName);
+        ImGui.Unindent(22f);
+
+        // Name input when Save As New Copy is selected
+        string sanitizedName = SafeShellHelper.SanitizePresetName(_saveModalName, string.Empty);
+        string candidatePath = string.Empty;
+        bool targetExists = false;
+        bool canSaveAsNew = false;
+
+        if (_saveModalAsNew)
+        {
+            ImGui.Spacing();
+            ImGui.TextDisabled($"Preset Name (saved in {folderLabel}):");
+
+            float iniW = ImGui.CalcTextSize(".ini").X + 6f;
+            ImGui.SetNextItemWidth(MathF.Max(180f, ImGui.GetContentRegionAvail().X - iniW));
+            ImGui.InputTextWithHint("##pc_sv_name", "Enter custom preset name...", ref _saveModalName, 96);
+            ImGui.SameLine(0, 4f);
+            ImGui.TextDisabled(".ini");
+
+            if (!string.IsNullOrWhiteSpace(sanitizedName) && !string.IsNullOrWhiteSpace(targetDir))
+            {
+                if (SafeShellHelper.TryResolveContainedPath(targetDir, $"{sanitizedName}.ini", out string resolved))
+                {
+                    candidatePath = resolved;
+                    canSaveAsNew = true;
+                    if (!string.Equals(candidatePath, _saveModalCheckedPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _saveModalCheckedPath = candidatePath;
+                        _saveModalTargetExists = File.Exists(candidatePath);
+                    }
+                    targetExists = _saveModalTargetExists;
+                }
+            }
+
+            if (targetExists)
+            {
+                ImGui.TextColored(StudioTheme.StatusAmber, $"Note: {sanitizedName}.ini already exists and will be replaced.");
+            }
+            else if (string.IsNullOrWhiteSpace(sanitizedName))
+            {
+                ImGui.TextColored(StudioTheme.StatusAmber, "Enter a valid preset name.");
+            }
+        }
+
+        // Save Location full folder path detail + quick Open Folder button
+        ImGui.Spacing();
+        ImGui.TextDisabled("Save Location:");
+        if (!string.IsNullOrWhiteSpace(targetDir))
+        {
+            ImGui.SameLine();
+            float openBtnW = 54f;
+            float openX = ImGui.GetWindowContentRegionMax().X - openBtnW;
+            if (openX > ImGui.GetCursorPosX()) ImGui.SetCursorPosX(openX);
+            if (ImGui.SmallButton("Folder##pc_sv_open_dir"))
+                TryOpenFolderInExplorer(targetDir);
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip($"Open destination folder in Windows Explorer:\n{targetDir}");
+        }
+
+        string displayPath = string.IsNullOrWhiteSpace(targetDir) ? "(Unknown folder)" : targetDir;
+        ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + 350f);
+        ImGui.TextColored(StudioTheme.UiTextSecondary, displayPath);
+        ImGui.PopTextWrapPos();
+
+        ImGui.Spacing();
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        float availW = MathF.Max(240f, ImGui.GetContentRegionAvail().X);
+        const float gap = 8f;
+        float cancelW = 92f;
+        float primaryW = MathF.Max(140f, availW - cancelW - gap);
+
+        if (DrawGlassPillButton("##pc_sv_cancel", "Cancel", new Vector2(cancelW, 26f), VectorIconKind.None,
+            StudioTheme.AccentSettings, active: false, enabled: true, "Close without saving."))
+        {
+            ImGui.CloseCurrentPopup();
+        }
+
+        ImGui.SameLine(0, gap);
+        bool canSubmit = _saveModalAsNew ? canSaveAsNew : true;
+        string submitLabel = _saveModalAsNew ? "Save As New" : "Overwrite Preset";
+        Vector4 submitCol = _saveModalAsNew ? StudioTheme.StatusGreen : StudioTheme.StatusAmber;
+        string submitTip = _saveModalAsNew
+            ? $"Save current shaders & parameters to {sanitizedName}.ini and switch to it."
+            : $"Overwrite {activeFileName} with your current edits.";
+
+        if (DrawGlassPillButton("##pc_sv_ok", submitLabel, new Vector2(primaryW, 26f), VectorIconKind.Save,
+            submitCol, active: true, enabled: canSubmit, submitTip))
+        {
+            _hasUnsavedParamEdits = false;
+            if (_saveModalAsNew && canSaveAsNew)
+            {
+                ResetOrderHistory();
+                _lastRequestedInspectFx = string.Empty;
+                _pendingReinspectFx = string.Empty;
+                cfg.LastCompanionPresetPath = candidatePath;
+                saveConfig();
+                BeginComposerCompiling(composerIpc);
+                _pendingSaveAsRescanPath = candidatePath;
+                _pendingSaveAsRescanBase = reshadeBasePath;
+                _pendingSaveAsRescanSnapVer = composerIpc.SnapshotVersion;
+                _pendingSaveAsRescanDeadlineMs = Environment.TickCount64 + 1500;
+                composerIpc.RequestSavePresetAs(candidatePath);
+                SetToast($"Saved new preset: {sanitizedName}.ini");
+            }
+            else
+            {
+                composerIpc.RequestSavePreset();
+                SetToast($"Saved {activeFileName}.");
+            }
+            ImGui.CloseCurrentPopup();
+        }
+
+        if (ImGui.IsKeyPressed(ImGuiKey.Escape))
+            ImGui.CloseCurrentPopup();
 
         ImGui.EndPopup();
     }
@@ -1273,43 +1488,56 @@ public sealed class PresetComposerView : IDisposable
 
         ImGui.Separator();
 
-        // Build ordered unique category groups for Option A collapsible headers
+        // Rebuild ordered unique category groups only when inspected shader, snapshot version, or filter changes
         string pf = _paramFilter.Trim();
-        var uncategorized = new List<int>();
-        var catOrder = new List<string>();
-        var catGroups = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
-
-        for (int i = 0; i < parms.Count; i++)
+        uint paramVer = composerIpc.ParamEntriesVersion;
+        if (!string.Equals(_cachedParamCatFx, s.EffectFile, StringComparison.OrdinalIgnoreCase)
+            || _cachedParamCatVer != paramVer
+            || _cachedParamCatCount != parms.Count
+            || !string.Equals(_cachedParamCatFilter, pf, StringComparison.Ordinal))
         {
-            LiveParamItem p = parms[i];
-            if (pf.Length > 0
-                && !p.Label.Contains(pf, StringComparison.OrdinalIgnoreCase)
-                && !p.VarName.Contains(pf, StringComparison.OrdinalIgnoreCase)
-                && !p.Category.Contains(pf, StringComparison.OrdinalIgnoreCase))
-                continue;
+            _cachedParamCatFx = s.EffectFile;
+            _cachedParamCatVer = paramVer;
+            _cachedParamCatCount = parms.Count;
+            _cachedParamCatFilter = pf;
+            _cachedParamUncat.Clear();
+            _cachedParamCats.Clear();
 
-            if (string.IsNullOrWhiteSpace(p.Category))
+            var catIndexMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < parms.Count; i++)
             {
-                uncategorized.Add(i);
-            }
-            else
-            {
-                if (!catGroups.TryGetValue(p.Category, out var list))
+                LiveParamItem p = parms[i];
+                if (pf.Length > 0
+                    && !p.Label.Contains(pf, StringComparison.OrdinalIgnoreCase)
+                    && !p.VarName.Contains(pf, StringComparison.OrdinalIgnoreCase)
+                    && !p.Category.Contains(pf, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (string.IsNullOrWhiteSpace(p.Category))
                 {
-                    list = [];
-                    catGroups[p.Category] = list;
-                    catOrder.Add(p.Category);
+                    _cachedParamUncat.Add(i);
                 }
-                list.Add(i);
+                else
+                {
+                    if (!catIndexMap.TryGetValue(p.Category, out int catSlot))
+                    {
+                        catSlot = _cachedParamCats.Count;
+                        catIndexMap[p.Category] = catSlot;
+                        _cachedParamCats.Add((p.Category, $"{s.EffectFile}::{p.Category}", []));
+                    }
+                    _cachedParamCats[catSlot].Indices.Add(i);
+                }
             }
-        }
 
-        int totalShown = uncategorized.Count;
-        foreach (string c in catOrder) totalShown += catGroups[c].Count;
+            int shown = _cachedParamUncat.Count;
+            for (int ci = 0; ci < _cachedParamCats.Count; ci++)
+                shown += _cachedParamCats[ci].Indices.Count;
+            _cachedParamTotalShown = shown;
+        }
 
         if (ImGui.BeginChild("##pc_param_scroll", Vector2.Zero, false))
         {
-            if (totalShown == 0)
+            if (_cachedParamTotalShown == 0)
             {
                 ImGui.TextDisabled("No parameters match search.");
             }
@@ -1318,20 +1546,18 @@ public sealed class PresetComposerView : IDisposable
                 // Lock all interactive parameter controls when ReShade Performance Mode is active
                 ImGui.BeginDisabled(composerIpc.PerformanceModeEnabled);
 
-                for (int u = 0; u < uncategorized.Count; u++)
+                for (int u = 0; u < _cachedParamUncat.Count; u++)
                 {
-                    int idx = uncategorized[u];
+                    int idx = _cachedParamUncat[u];
                     DrawSingleParameter(composerIpc, s.EffectFile, parms[idx], idx);
                 }
 
-                for (int ci = 0; ci < catOrder.Count; ci++)
+                for (int ci = 0; ci < _cachedParamCats.Count; ci++)
                 {
-                    string cat = catOrder[ci];
-                    List<int> indices = catGroups[cat];
-                    string collapseKey = $"{s.EffectFile}::{cat}";
+                    var (cat, collapseKey, indices) = _cachedParamCats[ci];
                     bool isCollapsed = pf.Length == 0 && _collapsedCategories.Contains(collapseKey);
 
-                    if (ci > 0 || uncategorized.Count > 0)
+                    if (ci > 0 || _cachedParamUncat.Count > 0)
                         ImGui.Spacing();
 
                     // Option A: Obsidian Glass Pill Collapsible Category Header
@@ -1456,6 +1682,48 @@ public sealed class PresetComposerView : IDisposable
         return "%.3f";
     }
 
+    private static bool MatchesParamKey(string key, string effectFile, string varName)
+        => key.Length == effectFile.Length + 1 + varName.Length
+           && key[effectFile.Length] == ':'
+           && key.AsSpan(0, effectFile.Length).SequenceEqual(effectFile.AsSpan())
+           && key.AsSpan(effectFile.Length + 1).SequenceEqual(varName.AsSpan());
+
+    private void TrackParamDragUndo(string effectFile, LiveParamItem p, ParamValSnap beforeSnap)
+    {
+        if (ImGui.IsItemActivated())
+        {
+            _activeDragKey = $"{effectFile}:{p.VarName}";
+            _activeDragBefore = beforeSnap;
+        }
+        if (_activeDragKey.Length > 0 && MatchesParamKey(_activeDragKey, effectFile, p.VarName))
+        {
+            if (ImGui.IsItemDeactivatedAfterEdit())
+            {
+                ParamValSnap afterSnap = CaptureParam(p);
+                if (afterSnap != _activeDragBefore)
+                    RecordParamEdit(effectFile, p, _activeDragBefore, afterSnap);
+                _activeDragKey = string.Empty;
+            }
+            else if (ImGui.IsItemDeactivated())
+            {
+                _activeDragKey = string.Empty;
+            }
+        }
+    }
+
+    private void TrackParamColorEditUndo(string effectFile, LiveParamItem p, ParamValSnap beforeSnap, bool editedNow)
+    {
+        if (editedNow && !MatchesParamKey(_activeColorKey, effectFile, p.VarName))
+        {
+            // Flush any previous color param before starting a new one
+            FlushPendingColorEditUndo();
+            _activeColorKey = $"{effectFile}:{p.VarName}";
+            _activeColorEffect = effectFile;
+            _activeColorParam = p;
+            _activeColorBefore = beforeSnap;
+        }
+    }
+
     private void DrawSingleParameter(ReShadeComposerIpc composerIpc, string effectFile, LiveParamItem p, int index)
     {
         ImGui.PushID(index);
@@ -1465,40 +1733,6 @@ public sealed class PresetComposerView : IDisposable
 
         bool changed = false;
         ParamValSnap beforeSnap = CaptureParam(p);
-        string dragKey = $"{effectFile}:{p.VarName}";
-
-        void TrackDragUndo()
-        {
-            if (ImGui.IsItemActivated())
-            {
-                _activeDragKey = dragKey;
-                _activeDragBefore = beforeSnap;
-            }
-            if (ImGui.IsItemDeactivatedAfterEdit() && string.Equals(_activeDragKey, dragKey, StringComparison.Ordinal))
-            {
-                ParamValSnap afterSnap = CaptureParam(p);
-                if (afterSnap != _activeDragBefore)
-                    RecordParamEdit(effectFile, p, _activeDragBefore, afterSnap);
-                _activeDragKey = string.Empty;
-            }
-            else if (ImGui.IsItemDeactivated() && string.Equals(_activeDragKey, dragKey, StringComparison.Ordinal))
-            {
-                _activeDragKey = string.Empty;
-            }
-        }
-
-        void TrackColorEditUndo(bool editedNow)
-        {
-            if (editedNow && !string.Equals(_activeColorKey, dragKey, StringComparison.Ordinal))
-            {
-                // Flush any previous color param before starting a new one
-                FlushPendingColorEditUndo();
-                _activeColorKey = dragKey;
-                _activeColorEffect = effectFile;
-                _activeColorParam = p;
-                _activeColorBefore = beforeSnap;
-            }
-        }
 
         if (p.BaseType == 0u) // bool
         {
@@ -1551,7 +1785,7 @@ public sealed class PresetComposerView : IDisposable
             {
                 var col = new Vector3(p.F0, p.F1, p.F2);
                 bool ed = ImGui.ColorEdit3("##v", ref col);
-                TrackColorEditUndo(ed);
+                TrackParamColorEditUndo(effectFile, p, beforeSnap, ed);
                 if (ed)
                 {
                     p.F0 = col.X; p.F1 = col.Y; p.F2 = col.Z;
@@ -1563,7 +1797,7 @@ public sealed class PresetComposerView : IDisposable
             {
                 var col = new Vector4(p.F0, p.F1, p.F2, p.F3);
                 bool ed = ImGui.ColorEdit4("##v", ref col);
-                TrackColorEditUndo(ed);
+                TrackParamColorEditUndo(effectFile, p, beforeSnap, ed);
                 if (ed)
                 {
                     p.F0 = col.X; p.F1 = col.Y; p.F2 = col.Z; p.F3 = col.W;
@@ -1595,7 +1829,7 @@ public sealed class PresetComposerView : IDisposable
                         composerIpc.RequestSetUniformFloat(effectFile, p.VarName, 1, v);
                         changed = true;
                     }
-                    TrackDragUndo();
+                    TrackParamDragUndo(effectFile, p, beforeSnap);
                 }
                 else if (isInput)
                 {
@@ -1616,7 +1850,7 @@ public sealed class PresetComposerView : IDisposable
                             vals[c] = vc;
                             anyEdited = true;
                         }
-                        TrackDragUndo();
+                        TrackParamDragUndo(effectFile, p, beforeSnap);
                     }
 
                     if (anyEdited)
@@ -1636,7 +1870,7 @@ public sealed class PresetComposerView : IDisposable
                         composerIpc.RequestSetUniformFloat(effectFile, p.VarName, 2, v.X, v.Y);
                         changed = true;
                     }
-                    TrackDragUndo();
+                    TrackParamDragUndo(effectFile, p, beforeSnap);
                 }
                 else if (p.Rows == 3)
                 {
@@ -1648,7 +1882,7 @@ public sealed class PresetComposerView : IDisposable
                         composerIpc.RequestSetUniformFloat(effectFile, p.VarName, 3, v.X, v.Y, v.Z);
                         changed = true;
                     }
-                    TrackDragUndo();
+                    TrackParamDragUndo(effectFile, p, beforeSnap);
                 }
                 else
                 {
@@ -1664,7 +1898,7 @@ public sealed class PresetComposerView : IDisposable
                         composerIpc.RequestSetUniformFloat(effectFile, p.VarName, 4, v.X, v.Y, v.Z, v.W);
                         changed = true;
                     }
-                    TrackDragUndo();
+                    TrackParamDragUndo(effectFile, p, beforeSnap);
                 }
             }
             else // int / uint (1..4 components)
@@ -1699,7 +1933,7 @@ public sealed class PresetComposerView : IDisposable
                         composerIpc.RequestSetUniformInt(effectFile, p.VarName, 1, v, isUint: isUint);
                         changed = true;
                     }
-                    TrackDragUndo();
+                    TrackParamDragUndo(effectFile, p, beforeSnap);
                 }
                 else
                 {
@@ -1724,7 +1958,7 @@ public sealed class PresetComposerView : IDisposable
                             vals[c] = vc;
                             anyEdited = true;
                         }
-                        TrackDragUndo();
+                        TrackParamDragUndo(effectFile, p, beforeSnap);
                     }
 
                     if (anyEdited)
@@ -1815,7 +2049,15 @@ public sealed class PresetComposerView : IDisposable
 
         ImGui.Spacing();
 
-        bool canCompose = !string.IsNullOrWhiteSpace(activePresetPath) && File.Exists(activePresetPath);
+        long nowQmMs = Environment.TickCount64;
+        if (!string.Equals(_quickMixCheckedPath, activePresetPath, StringComparison.OrdinalIgnoreCase)
+            || nowQmMs - _quickMixCheckedAtMs > 500)
+        {
+            _quickMixCheckedPath = activePresetPath;
+            _quickMixCheckedAtMs = nowQmMs;
+            _quickMixPathExists = !string.IsNullOrWhiteSpace(activePresetPath) && File.Exists(activePresetPath);
+        }
+        bool canCompose = _quickMixPathExists;
         if (DrawGlassPillButton("##pc_combine", "Combine & Activate (_Lumia.ini)", new Vector2(-1f, 30f),
             VectorIconKind.AutoSort, StudioTheme.AccentComposer, active: canCompose, enabled: canCompose,
             "Saves a non-destructive PresetName_Lumia.ini with optimal layer ordering and immediately switches ReShade to it."))
@@ -1834,6 +2076,7 @@ public sealed class PresetComposerView : IDisposable
                 {
                     ResetOrderHistory();
                     _hasUnsavedParamEdits = false;
+                    BeginComposerCompiling(composerIpc);
                     composerIpc.RequestSetPreset(outPath);
                     SetToast($"Created & activated {Path.GetFileName(outPath)}!");
                 }
@@ -2056,13 +2299,15 @@ public sealed class PresetComposerView : IDisposable
                 break;
 
             case VectorIconKind.Refresh:
+                StudioTheme.DrawSyncArrowsIcon(dl, c, s * 0.86f, col, 1.45f);
+                break;
+
             case VectorIconKind.Reload:
+                StudioTheme.DrawCircularArrowIcon(dl, c, s * 0.84f, col, 1.45f, clockwise: true);
+                break;
+
             case VectorIconKind.Reset:
-                dl.PathArcTo(c, s * 0.82f, -MathF.PI * 0.85f, MathF.PI * 0.65f, 14);
-                dl.PathStroke(col, ImDrawFlags.None, 1.45f);
-                Vector2 tip = c + new Vector2(-s * 0.65f, -s * 0.45f);
-                dl.AddLine(tip, tip + new Vector2(0f, s * 0.55f), col, 1.45f);
-                dl.AddLine(tip, tip + new Vector2(s * 0.55f, 0f), col, 1.45f);
+                StudioTheme.DrawCircularArrowIcon(dl, c, s * 0.84f, col, 1.45f, clockwise: false);
                 break;
 
             case VectorIconKind.Save:
@@ -2166,10 +2411,259 @@ public sealed class PresetComposerView : IDisposable
             cfg.LastCompanionPresetPath = fullPath;
             saveConfig();
         }
+        BeginComposerCompiling(composerIpc);
         composerIpc.RequestSetPreset(fullPath, saveCurrentFirst: saveCurrentFirst);
         SetToast(saveCurrentFirst
             ? $"Saved & switching preset to {fileName}..."
             : $"Switching preset to {fileName}...");
+    }
+
+    /// <summary>
+    /// Shared Folder-Tree Preset Explorer popup body used by both the Preset Composer tab and the Mini Bar.
+    /// </summary>
+    private void DrawPresetExplorerComboBody(
+        ReShadeComposerIpc composerIpc,
+        StudioConfig cfg,
+        string activePresetPath,
+        string reshadeBasePath,
+        Action saveConfig,
+        string idPrefix)
+    {
+        PresetScanSnapshot snap = _scanSnapshot;
+        bool scanning = Volatile.Read(ref _presetScanInFlight) != 0;
+
+        _presetPopupJustOpened = ImGui.IsWindowAppearing();
+        if (_presetPopupJustOpened)
+        {
+            ImGui.SetKeyboardFocusHere();
+            _presetTreeExpandCmd = 0;
+        }
+
+        // Explorer Search + Open Folder bar
+        bool hasFilter = !string.IsNullOrEmpty(_presetFilter);
+        const float folderBtnW = 54f;
+        float clrW = hasFilter ? 24f : 0f;
+        float filterW = ImGui.GetContentRegionAvail().X - folderBtnW - clrW - (hasFilter ? 10f : 6f);
+        ImGui.SetNextItemWidth(MathF.Max(100f, filterW));
+        ImGui.InputTextWithHint($"##{idPrefix}_preset_filter", "Search preset or folder...", ref _presetFilter, 128);
+        if (hasFilter)
+        {
+            ImGui.SameLine(0, 4f);
+            if (ImGui.SmallButton($"X##{idPrefix}_clr_pre"))
+                _presetFilter = string.Empty;
+        }
+        ImGui.SameLine(0, 6f);
+        if (ImGui.SmallButton($"Folder##{idPrefix}_open_dir"))
+        {
+            string openDir = !string.IsNullOrWhiteSpace(activePresetPath)
+                ? (Path.GetDirectoryName(activePresetPath) ?? reshadeBasePath)
+                : reshadeBasePath;
+            TryOpenFolderInExplorer(openDir);
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Open the active preset's folder in Windows Explorer.");
+
+        string filter = _presetFilter.Trim();
+        if (filter.Length == 0 && (snap.Roots.Count > 0 || scanning))
+        {
+            string statusText = scanning
+                ? $"Explorer ({snap.Entries.Count} presets · scanning...)"
+                : $"Explorer ({snap.Entries.Count} presets)";
+            ImGui.TextDisabled(statusText);
+            ImGui.SameLine();
+            float expX = ImGui.GetWindowContentRegionMax().X - 92f;
+            if (expX > ImGui.GetCursorPosX())
+                ImGui.SetCursorPosX(expX);
+            if (ImGui.SmallButton($"+All##{idPrefix}_exp_all"))
+                _presetTreeExpandCmd = 1;
+            ImGui.SameLine(0, 4f);
+            if (ImGui.SmallButton($"-All##{idPrefix}_col_all"))
+                _presetTreeExpandCmd = -1;
+        }
+
+        ImGui.Separator();
+
+        if (snap.Entries.Count == 0)
+        {
+            ImGui.TextDisabled(scanning
+                ? "Scanning ReShade preset folders in background..."
+                : "No .ini presets found in ReShade preset folders.");
+        }
+        else if (ImGui.BeginChild($"##{idPrefix}_preset_explorer_scroll", new Vector2(0f, 270f), false))
+        {
+            if (filter.Length > 0)
+            {
+                int shown = 0;
+                foreach (var entry in snap.Entries)
+                {
+                    if (!entry.FileName.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                        && !entry.RelativeDir.Contains(filter, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    bool isSelected = !string.IsNullOrWhiteSpace(activePresetPath)
+                        && string.Equals(entry.FullPath, activePresetPath, StringComparison.OrdinalIgnoreCase);
+                    string label = string.IsNullOrEmpty(entry.RelativeDir)
+                        ? entry.FileName
+                        : $"{entry.FileName}   [{entry.RelativeDir}]";
+
+                    if (ImGui.Selectable($"{label}##{idPrefix}_{entry.FullPath}", isSelected))
+                    {
+                        RequestSwitchPresetFromExplorer(composerIpc, cfg, entry.FullPath, entry.FileName, saveConfig);
+                        ImGui.CloseCurrentPopup();
+                    }
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip(entry.FullPath);
+                    if (isSelected)
+                        ImGui.SetItemDefaultFocus();
+                    shown++;
+                }
+
+                if (shown == 0)
+                    ImGui.TextDisabled("No presets or folders match search.");
+            }
+            else
+            {
+                foreach (var root in snap.Roots)
+                {
+                    DrawPresetTreeNode(composerIpc, cfg, root, activePresetPath, isRoot: true, saveConfig);
+                }
+                _presetTreeExpandCmd = 0;
+            }
+        }
+        ImGui.EndChild();
+    }
+
+    /// <summary>
+    /// Compact Quick Preset Composer strip (&lt; Previous | Folder-Tree Explorer Dropdown | &gt; Next)
+    /// for the floating Mini Bar. Polls live Bridge snapshots so the displayed preset always matches ReShade.
+    /// </summary>
+    public void DrawMiniBarPresetSelector(
+        ReShadeComposerIpc? composerIpc,
+        StudioConfig cfg,
+        string reshadeBasePath,
+        float totalWidth,
+        Action saveConfig)
+    {
+        if (composerIpc != null)
+        {
+            if (!_requestedInitialRefresh)
+            {
+                _requestedInitialRefresh = true;
+                composerIpc.RequestRefresh();
+            }
+            composerIpc.PollSnapshot();
+        }
+
+        bool isCompanion = cfg.CompanionMode;
+        bool isConnected = composerIpc != null && composerIpc.IsConnected;
+        string activePresetPath = isConnected
+            ? composerIpc!.CurrentPresetPath
+            : (!string.IsNullOrWhiteSpace(cfg.LastCompanionPresetPath) ? cfg.LastCompanionPresetPath : string.Empty);
+        if (string.IsNullOrWhiteSpace(activePresetPath) && !string.IsNullOrWhiteSpace(reshadeBasePath))
+            activePresetPath = GetCachedFallbackPresetPath(reshadeBasePath);
+
+        if (isCompanion)
+            EnsurePresetListScannedAsync(activePresetPath, reshadeBasePath, force: false);
+
+        var entries = _scanSnapshot.Entries;
+        int curIdx = -1;
+        if (!string.IsNullOrWhiteSpace(activePresetPath) && entries.Count > 0)
+        {
+            for (int i = 0; i < entries.Count; i++)
+            {
+                if (string.Equals(entries[i].FullPath, activePresetPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    curIdx = i;
+                    break;
+                }
+            }
+        }
+
+        const float navBtnW = 24f;
+        const float rowH = 24f;
+        const float gap = 4f;
+        float comboW = MathF.Max(120f, totalWidth - (navBtnW * 2f + gap * 2f));
+        bool canStep = isCompanion && isConnected && entries.Count > 1;
+        bool canOpen = isCompanion && isConnected;
+
+        // Previous (<) button
+        ImGui.BeginDisabled(!canStep);
+        if (ImGui.Button("<##mb_preset_prev", new Vector2(navBtnW, rowH)) && entries.Count > 0)
+        {
+            int nextIdx = curIdx <= 0 ? entries.Count - 1 : curIdx - 1;
+            var target = entries[nextIdx];
+            ExecutePresetSwitch(composerIpc!, cfg, target.FullPath, target.FileName, saveConfig, saveCurrentFirst: false);
+        }
+        ImGui.EndDisabled();
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+        {
+            if (!isCompanion)
+                ImGui.SetTooltip("Switch to Companion Mode to step through external presets.");
+            else if (!isConnected)
+                ImGui.SetTooltip("Waiting for ReShade 6 Bridge connection.");
+            else if (entries.Count <= 1)
+                ImGui.SetTooltip("No other .ini presets found in the active folder.");
+            else
+            {
+                int prevIdx = curIdx <= 0 ? entries.Count - 1 : curIdx - 1;
+                ImGui.SetTooltip($"Previous Preset ({prevIdx + 1}/{entries.Count}):\n{entries[prevIdx].FileName}");
+            }
+        }
+
+        ImGui.SameLine(0, gap);
+
+        // Quick Preset Folder-Tree Explorer Dropdown (identical to Preset Composer tab)
+        string previewLabel = !isCompanion
+            ? "All-in-One (Lumia Master)"
+            : (!string.IsNullOrWhiteSpace(activePresetPath)
+                ? FormatActivePresetDisplay(activePresetPath)
+                : (Volatile.Read(ref _presetScanInFlight) != 0 ? "Scanning presets..." : "(Select Preset...)"));
+
+        float popupW = MathF.Max(360f, comboW);
+        ImGui.BeginDisabled(!canOpen);
+        ImGui.SetNextItemWidth(comboW);
+        ImGui.SetNextWindowSizeConstraints(new Vector2(popupW, 220f), new Vector2(popupW, 440f));
+        if (ImGui.BeginCombo("##mb_preset_dd", previewLabel, ImGuiComboFlags.HeightLargest))
+        {
+            DrawPresetExplorerComboBody(composerIpc!, cfg, activePresetPath, reshadeBasePath, saveConfig, "mb");
+            ImGui.EndCombo();
+        }
+        ImGui.EndDisabled();
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+        {
+            if (!isCompanion)
+                ImGui.SetTooltip("Quick Preset Composer is locked in All-in-One Studio mode.\nClick 'Companion' on the left to unlock.");
+            else if (!isConnected)
+                ImGui.SetTooltip("Waiting for ReShade 6 Bridge connection.");
+            else
+                ImGui.SetTooltip($"Active ReShade Preset:\n{activePresetPath}\nClick to open Folder-Tree Explorer or use < / > buttons.");
+        }
+
+        ImGui.SameLine(0, gap);
+
+        // Next (>) button
+        ImGui.BeginDisabled(!canStep);
+        if (ImGui.Button(">##mb_preset_next", new Vector2(navBtnW, rowH)) && entries.Count > 0)
+        {
+            int nextIdx = (curIdx < 0 || curIdx + 1 >= entries.Count) ? 0 : curIdx + 1;
+            var target = entries[nextIdx];
+            ExecutePresetSwitch(composerIpc!, cfg, target.FullPath, target.FileName, saveConfig, saveCurrentFirst: false);
+        }
+        ImGui.EndDisabled();
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+        {
+            if (!isCompanion)
+                ImGui.SetTooltip("Switch to Companion Mode to step through external presets.");
+            else if (!isConnected)
+                ImGui.SetTooltip("Waiting for ReShade 6 Bridge connection.");
+            else if (entries.Count <= 1)
+                ImGui.SetTooltip("No other .ini presets found in the active folder.");
+            else
+            {
+                int nextIdx = (curIdx < 0 || curIdx + 1 >= entries.Count) ? 0 : curIdx + 1;
+                ImGui.SetTooltip($"Next Preset ({nextIdx + 1}/{entries.Count}):\n{entries[nextIdx].FileName}");
+            }
+        }
     }
 
     private string FormatActivePresetDisplay(string activePresetPath)

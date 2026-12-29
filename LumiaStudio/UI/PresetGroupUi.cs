@@ -414,23 +414,8 @@ public static class PresetGroupUi
     {
         bool clicked = DrawIconBtnBase(id, true, null, tooltip, out var c, out uint col);
         var dl = ImGui.GetWindowDrawList();
-        // Open 285-degree circular arc + crisp arrowhead
-        const float r = 5.0f;
-        const int segs = 14;
-        float startA = -MathF.PI * 0.28f;
-        float endA   =  MathF.PI * 1.32f;
-        Vector2 prev = c + new Vector2(MathF.Cos(startA), MathF.Sin(startA)) * r;
-        for (int i = 1; i <= segs; i++)
-        {
-            float a = startA + (endA - startA) * (i / (float)segs);
-            Vector2 pt = c + new Vector2(MathF.Cos(a), MathF.Sin(a)) * r;
-            dl.AddLine(prev, pt, col, 1.5f);
-            prev = pt;
-        }
-        // Arrowhead at top-right tip
-        Vector2 tip = c + new Vector2(MathF.Cos(startA), MathF.Sin(startA)) * r;
-        dl.AddLine(tip, tip + new Vector2(0.4f, -3.4f), col, 1.5f);
-        dl.AddLine(tip, tip + new Vector2(-3.2f, -0.3f), col, 1.5f);
+        // Crisp dual-arc Sync / Refresh arrows
+        StudioTheme.DrawSyncArrowsIcon(dl, c, 5.0f, col, 1.5f);
         return clicked;
     }
 

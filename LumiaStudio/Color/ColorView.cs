@@ -176,15 +176,19 @@ public sealed partial class ColorView
         Vector2 p1 = new(p0.X + availW, p0.Y + rowH);
         var dl = ImGui.GetWindowDrawList();
 
-        // Soft tinted glass strip + 3px left accent bar
-        uint bgCol = ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.11f));
-        uint barCol = ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.92f));
-        uint txtCol = ImGui.ColorConvertFloat4ToU32(new Vector4(
-            MathF.Min(1f, accent.X * 0.95f + 0.08f),
-            MathF.Min(1f, accent.Y * 0.95f + 0.08f),
-            MathF.Min(1f, accent.Z * 0.95f + 0.08f),
-            1f));
-        uint lineCol = ImGui.ColorConvertFloat4ToU32(new Vector4(accent.X, accent.Y, accent.Z, 0.28f));
+        // Soft tinted glass strip + 3px left accent bar (contrast-adapted for Light & pastel themes)
+        bool isLight = StudioTheme.IsLightTheme;
+        Vector4 effAcc = isLight ? StudioTheme.AdaptText(accent) : accent;
+        uint bgCol = ImGui.ColorConvertFloat4ToU32(new Vector4(effAcc.X, effAcc.Y, effAcc.Z, isLight ? 0.14f : 0.11f));
+        uint barCol = ImGui.ColorConvertFloat4ToU32(new Vector4(effAcc.X, effAcc.Y, effAcc.Z, 0.92f));
+        uint txtCol = ImGui.ColorConvertFloat4ToU32(isLight
+            ? new Vector4(effAcc.X, effAcc.Y, effAcc.Z, 1f)
+            : new Vector4(
+                MathF.Min(1f, accent.X * 0.95f + 0.08f),
+                MathF.Min(1f, accent.Y * 0.95f + 0.08f),
+                MathF.Min(1f, accent.Z * 0.95f + 0.08f),
+                1f));
+        uint lineCol = ImGui.ColorConvertFloat4ToU32(new Vector4(effAcc.X, effAcc.Y, effAcc.Z, isLight ? 0.36f : 0.28f));
 
         dl.AddRectFilled(p0, p1, bgCol, 4f);
         dl.AddRectFilled(p0, new Vector2(p0.X + 3f, p1.Y), barCol, 2f);

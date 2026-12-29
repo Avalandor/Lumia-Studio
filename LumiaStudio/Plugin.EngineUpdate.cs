@@ -213,7 +213,13 @@ public sealed partial class Plugin
         _verticalPreviewer.SyncAutoCropper(_config, _cam, inGpose);
         _cameraViewfinder.SyncStamper(_config, _cam, _colorState, _verticalPreviewer, _stickerOverlay, inGpose, _lastEffectiveFocalMm, _lastEffectiveFocusUV);
 
-        // --- Channel 7: Stage Depth (Custom Backdrop & Studio Cyclorama) ---
+        // Shared Optical Stack sampling state for both Stage Depth (Channel 7) and 3D Particles (Channel 9)
+        bool isStackingOrHolding = _stackedDof?.IsStackingOrHolding ?? false;
+        bool isStackSampling = _stackedDof?.Phase is OpticalStackPhase.WarmUp or OpticalStackPhase.Run;
+        float stackShiftU = isStackSampling && _stackedDof != null ? _stackedDof.CurrentStackShiftU : 0f;
+        float stackShiftV = isStackSampling && _stackedDof != null ? _stackedDof.CurrentStackShiftV : 0f;
+
+        // --- Channel 7: Stage Depth (Custom Backdrop & Studio Cyclorama + Optical Stack Sync) ---
         bool stageDepthActive = !bypassAll && _stageDepthState.Enabled && (!_stageDepthState.GposeOnly || inGpose);
         if (_stageDepthIpc != null)
         {
@@ -228,7 +234,14 @@ public sealed partial class Plugin
                     rotDeg -= _cam.RollDeg;
             }
             float rotRad = rotDeg * (MathF.PI / 180f);
-            _stageDepthIpc.Publish(stageDepthActive, _stageDepthState, rotRad, _stageDepthEnableReqSeq);
+            _stageDepthIpc.Publish(
+                stageDepthActive,
+                _stageDepthState,
+                rotRad,
+                _stageDepthEnableReqSeq,
+                stackShiftU,
+                stackShiftV,
+                isStackSampling);
         }
 
         // --- Channel 9: 3D Depth-Aware Particles (Procedural & Custom PNG + Optical DoF & Stack Sync) ---
@@ -237,8 +250,6 @@ public sealed partial class Plugin
         {
             int pRot = _cameraViewfinder.ResolveEffectiveRotationMode(_config, _cam, _verticalPreviewer, inGpose);
             var pOpt = _colorState.ActiveLook.Optics;
-            bool isStackingOrHolding = _stackedDof?.IsStackingOrHolding ?? false;
-            bool isStackSampling = _stackedDof?.Phase is OpticalStackPhase.WarmUp or OpticalStackPhase.Run;
 
             if (isStackingOrHolding)
             {
@@ -261,9 +272,6 @@ public sealed partial class Plugin
             float dofCocScale = Math.Clamp(2.2f / MathF.Max(pOpt.FNumber, 0.85f), 0.15f, 2.5f);
             if (pOpt.PortraitAutoBlur)
                 dofCocScale = MathF.Max(dofCocScale, Math.Clamp(pOpt.MaxBlur / 16f, 0.6f, 2.5f));
-
-            float stackShiftU = isStackSampling && _stackedDof != null ? _stackedDof.CurrentStackShiftU : 0f;
-            float stackShiftV = isStackSampling && _stackedDof != null ? _stackedDof.CurrentStackShiftV : 0f;
 
             _particlesIpc.Publish(
                 particlesActive,

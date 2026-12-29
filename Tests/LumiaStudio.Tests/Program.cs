@@ -998,6 +998,41 @@ RunTest("PresetComposer: SafeCopy on *_Lumia.ini creates .bak, atomic write, and
     }
 });
 
+RunTest("StageDepth: Optical Stack parallax shift bypasses manual blur and sets edge-clamp metadata", () =>
+{
+    var s = new StageDepthState(string.Empty, string.Empty)
+    {
+        OffsetX = 0.10f,
+        OffsetY = -0.05f,
+        BlurRadius = 4.5f,
+        InvertMask = false,
+        DebugMask = false
+    };
+
+    // Normal mode (not stacking): preserve user Offset and BlurRadius, bit 3 cleared
+    var live = StageDepthBridgeIpc.ComputeEffectiveStackParams(s, 0.025f, -0.015f, isOpticalStack: false);
+    AssertClose(live.OffsetX, 0.10, 1e-5, "Live OffsetX must remain unshifted");
+    AssertClose(live.OffsetY, -0.05, 1e-5, "Live OffsetY must remain unshifted");
+    AssertClose(live.BlurRadius, 4.5, 1e-5, "Live BlurRadius must be preserved");
+    AssertClose(live.StackMargin, 0.0, 1e-5, "Live StackMargin must be 0");
+    Assert((live.Flags & 8) == 0, "Live flags bit 3 must be 0");
+
+    // Optical Stack mode (Behind Character): shift Offset, bypass manual BlurRadius to prevent double blur, set bit 3 & margin
+    var stack = StageDepthBridgeIpc.ComputeEffectiveStackParams(s, 0.025f, -0.015f, isOpticalStack: true);
+    AssertClose(stack.OffsetX, 0.125, 1e-5, "Stack OffsetX must include stackShiftU");
+    AssertClose(stack.OffsetY, -0.065, 1e-5, "Stack OffsetY must include stackShiftV");
+    AssertClose(stack.BlurRadius, 0.0, 1e-5, "Stack BlurRadius must be bypassed to 0");
+    AssertClose(stack.StackMargin, 0.025, 1e-5, "StackMargin must match max(|shiftU|, |shiftV|)");
+    Assert((stack.Flags & 8) == 8, "Stack flags bit 3 (IsOpticalStack) must be set");
+
+    // InvertMask foreground overlay: do not shift backdrop or bypass blur during stack
+    s.InvertMask = true;
+    var fg = StageDepthBridgeIpc.ComputeEffectiveStackParams(s, 0.025f, -0.015f, isOpticalStack: true);
+    AssertClose(fg.OffsetX, 0.10, 1e-5, "Foreground InvertMask OffsetX must stay unshifted");
+    AssertClose(fg.BlurRadius, 4.5, 1e-5, "Foreground InvertMask BlurRadius must be preserved");
+    Assert((fg.Flags & 1) == 1 && (fg.Flags & 8) == 0, "InvertMask must keep bit 0 set and bit 3 cleared");
+});
+
 LocalDevTestHooks.Invoke(RunTest, Assert);
 
 Console.WriteLine();

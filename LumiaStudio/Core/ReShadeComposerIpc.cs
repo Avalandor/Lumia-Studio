@@ -232,6 +232,7 @@ public sealed unsafe class ReShadeComposerIpc : IDisposable
 
     // External Parameter Inspector snapshot state
     public string InspectedEffectFile { get; private set; } = string.Empty;
+    public uint ParamEntriesVersion => _lastObservedEntriesVersion;
     public bool PerformanceModeEnabled { get; private set; }
     public int TotalUniformsFound { get; private set; }
     public uint LastParamHandledCmdSeq { get; private set; }
@@ -312,6 +313,7 @@ public sealed unsafe class ReShadeComposerIpc : IDisposable
         return SendCommand(CmdSetPreset, flags, unchecked((int)lumiaModuleMask), fullIniPath, null);
     }
     public uint RequestSavePreset() => SendCommand(CmdSavePreset, 0, 0, null, null);
+    public uint RequestSavePresetAs(string fullNewIniPath) => SendCommand(CmdSavePreset, 1, 0, fullNewIniPath, null);
     public uint RequestSetTechniqueState(string techName, int index, bool enabled, string? effectFile = null)
         => SendCommand(CmdSetTech, index, enabled ? 1 : 0, techName, effectFile);
     public uint RequestMoveTechnique(int index, int delta) => SendCommand(CmdMoveTech, index, delta < 0 ? -1 : 1, null, null);

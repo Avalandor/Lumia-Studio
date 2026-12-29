@@ -19,7 +19,7 @@ public sealed partial class LightingView
         ImGui.PushItemWidth(Math.Max(180f, ImGui.GetContentRegionAvail().X * 0.56f));
 
         bool steady = _cam.CameraMotionDelta < 0.04f;
-        ImGui.TextColored(steady ? new Vector4(0.25f, 0.95f, 0.55f, 1f) : new Vector4(1.00f, 0.78f, 0.28f, 1f),
+        ImGui.TextColored(steady ? StudioTheme.StatusGreen : StudioTheme.StatusAmber,
             $"Live FOV: {_cam.FovDeg:F1}°  |  Camera: {(steady ? "Steady (Clean Accumulation)" : "Moving (Anti-Ghosting Active)")}");
 
         int qm = s.QualityMode;

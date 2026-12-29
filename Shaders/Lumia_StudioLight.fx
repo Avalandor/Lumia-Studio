@@ -1,6 +1,6 @@
 // ============================================================================
-//  Lumia_StudioLight.fx  (v1.3.4)
-//  @version 1.3.4
+//  Lumia_StudioLight.fx  (v1.3.7)
+//  @version 1.3.7
 //  Pure Plugin-Driven 20-Light Studio Lighting, Contact-Hardening Shadows,
 //  and V-Ray Style Tube / Ring / 3D Curved Spline / Spiral / Sphere Lights
 //  + Visible 3D Neon & Volumetric Beams for FFXIV GPose
@@ -413,13 +413,18 @@ namespace LumiaStudioLight
         float3 rel = p - center;
         float3 inPlane = rel - ringN * dot(rel, ringN);
         float len = length(inPlane);
+        float3 result;
         if (len < 1e-4)
         {
             float3 u, v;
             BuildChordBasis(ringN, u, v);
-            return center + u * radius;
+            result = center + u * radius;
         }
-        return center + (inPlane / len) * radius;
+        else
+        {
+            result = center + (inPlane / len) * radius;
+        }
+        return result;
     }
 
     // Exact 2D closest point on normalized first-quadrant ellipse (k*cos(t), sin(t)), 0 <= k <= 1
@@ -948,13 +953,13 @@ namespace LumiaStudioLight
     // IES Photometric Light (Type 8) polar LUT lookup (4 slots x 32 samples over 0..180 deg)
     float GetIesSample(int slot, int k)
     {
-        int s = clamp(slot, 0, 3);
-        int idx = clamp(k, 0, 31);
-        float4 v = HSB_IesLUT[s * 8 + (idx / 4)];
-        int sub = idx - (idx / 4) * 4;
-        if (sub == 0) return v.x;
-        if (sub == 1) return v.y;
-        if (sub == 2) return v.z;
+        uint s = uint(clamp(slot, 0, 3));
+        uint idx = uint(clamp(k, 0, 31));
+        float4 v = HSB_IesLUT[s * 8u + (idx >> 2u)];
+        uint sub = idx & 3u;
+        if (sub == 0u) return v.x;
+        if (sub == 1u) return v.y;
+        if (sub == 2u) return v.z;
         return v.w;
     }
 
@@ -1965,10 +1970,16 @@ namespace LumiaStudioLight
             float outerCos = cos(radians(clampedSpotAngle));
             float innerCos = cos(radians(clampedSpotAngle * (1.0 - saturate(Lgt.spotSoftness) * 0.85)));
             float cone = smoothstep(outerCos, max(innerCos, outerCos + 1e-4), cosTheta);
-            float3 goboRgb = EvaluateGobo(lightToPixel, spotDir, Lgt.gobo, outerCos);
-            lightColor *= goboRgb;
-            float goboPeak = max(goboRgb.r, max(goboRgb.g, goboRgb.b));
-            attenuation *= cone * step(1e-4, goboPeak);
+            if (cone <= 1e-4)
+                return float3(0.0, 0.0, 0.0);
+            attenuation *= cone;
+            if (Lgt.gobo > 0)
+            {
+                float3 goboRgb = EvaluateGobo(lightToPixel, spotDir, Lgt.gobo, outerCos);
+                lightColor *= goboRgb;
+                float goboPeak = max(goboRgb.r, max(goboRgb.g, goboRgb.b));
+                attenuation *= step(1e-4, goboPeak);
+            }
         }
 
         if (attenuation <= 1e-4)
@@ -2034,7 +2045,6 @@ namespace LumiaStudioLight
         float3 H     = normalize(specL + viewDir + 1e-5);
         float  NdotH = saturate(dot(normal, H));
         float  VdotH = saturate(dot(viewDir, H));
-        float  LdotH = saturate(dot(specL, H));
         float  NdotL_spec = saturate(dot(normal, specL));
 
         // 1. GGX Microfacet Normal Distribution (D) with Karis Area-Light Normalization
@@ -2076,9 +2086,8 @@ namespace LumiaStudioLight
     // ========================================================================
     float4 SampleEffectiveNormal(float2 uv)
     {
-        if ((HSB_HasGBuffer != 0 && HSB_CamRight.w > 0.5) || GetNormalSmoothRadius() <= 0.01)
-            return tex2Dlod(sNormalRaw, float4(uv, 0, 0));
-        return tex2Dlod(sNormalV, float4(uv, 0, 0));
+        bool useRaw = (HSB_HasGBuffer != 0 && HSB_CamRight.w > 0.5) || GetNormalSmoothRadius() <= 0.01;
+        return useRaw ? tex2Dlod(sNormalRaw, float4(uv, 0, 0)) : tex2Dlod(sNormalV, float4(uv, 0, 0));
     }
 
     float4 PS_Normals(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
@@ -2102,14 +2111,13 @@ namespace LumiaStudioLight
         return float4(normal, centerDepth);
     }
 
+    bool ShouldSkipNormalAtrous()
+    {
+        return (HSB_Active != 1 || (HSB_HasGBuffer != 0 && HSB_CamRight.w > 0.5) || GetNormalSmoothRadius() <= 0.01);
+    }
+
     float4 AtrousNormalPass(sampler texSamp, float2 uv, float stridePx, float planeTightness)
     {
-        [branch]
-        if (HSB_Active != 1 || (HSB_HasGBuffer != 0 && HSB_CamRight.w > 0.5) || GetNormalSmoothRadius() <= 0.01)
-        {
-            discard;
-        }
-
         float4 center = tex2Dlod(texSamp, float4(uv, 0, 0));
         float skyCut = GetSkyCutoff();
         if (center.a >= skyCut)
@@ -2173,17 +2181,18 @@ namespace LumiaStudioLight
         return float4(normalize(nSum / max(wSum, 1e-5)), centerD);
     }
 
-    float4 PS_NormalAtrous1(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target { return AtrousNormalPass(sNormalRaw, uv, 1.4 * GetNormalSmoothRadius(), 14.0); }
-    float4 PS_NormalAtrous2(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target { return AtrousNormalPass(sNormalH,   uv, 3.0 * GetNormalSmoothRadius(), 10.0); }
-    float4 PS_NormalAtrous3(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target { return AtrousNormalPass(sNormalV,   uv, 6.0 * GetNormalSmoothRadius(),  7.0); }
-    float4 PS_NormalAtrous4(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target { return AtrousNormalPass(sNormalH,   uv, 11.0 * GetNormalSmoothRadius(), 4.5); }
+    float4 PS_NormalAtrous1(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target { [branch] if (ShouldSkipNormalAtrous()) discard; return AtrousNormalPass(sNormalRaw, uv, 1.4 * GetNormalSmoothRadius(), 14.0); }
+    float4 PS_NormalAtrous2(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target { [branch] if (ShouldSkipNormalAtrous()) discard; return AtrousNormalPass(sNormalH,   uv, 3.0 * GetNormalSmoothRadius(), 10.0); }
+    float4 PS_NormalAtrous3(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target { [branch] if (ShouldSkipNormalAtrous()) discard; return AtrousNormalPass(sNormalV,   uv, 6.0 * GetNormalSmoothRadius(),  7.0); }
+    float4 PS_NormalAtrous4(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target { [branch] if (ShouldSkipNormalAtrous()) discard; return AtrousNormalPass(sNormalH,   uv, 11.0 * GetNormalSmoothRadius(), 4.5); }
 
     // ========================================================================
     //  PASS 1 — 8-LIGHT STOCHASTIC CONTACT-HARDENING SHADOWS (MRT)
     // ========================================================================
     float2 SampleUnitDisk(float2 u)
     {
-        float r = sqrt(saturate(u.x));
+        // Clamp radius floor > 0 so downstream atan2(disk.y, disk.x) (e.g. Ring Light) never sees (0, 0) -> NaN
+        float r = sqrt(clamp(u.x, 1e-6, 1.0));
         float theta = u.y * (2.0 * HSL_PI);
         return float2(cos(theta), sin(theta)) * r;
     }
@@ -2293,9 +2302,11 @@ namespace LumiaStudioLight
         float blend      = (prevFrames / (prevFrames + 1.0)) * valid;
         float newConf    = min(prevFrames + 1.0, maxF) / maxF;
 
-        oShadA = lerp(currA, prevA, blend);
-        oShadB = lerp(currB, prevB, blend);
-        oMeta  = float4(currD, currLuma, newConf, curHash);
+        // Non-NaN finite check without isnan() (avoids FXC warning X3577 under non-/Gis ReShade DX11)
+        bool useHist = (valid > 0.001) && all(prevA >= 0.0) && all(prevB >= 0.0);
+        oShadA = useHist ? lerp(currA, prevA, blend) : currA;
+        oShadB = useHist ? lerp(currB, prevB, blend) : currB;
+        oMeta  = float4(currD, currLuma, useHist ? newConf : (1.0 / maxF), curHash);
     }
 
     void PS_ShadowSaveHistory(
@@ -2324,37 +2335,41 @@ namespace LumiaStudioLight
     // ========================================================================
     void ComputeLightBlurMasks(out float4 maskA, out float4 maskB)
     {
+        maskA = float4(0.0, 0.0, 0.0, 0.0);
+        maskB = float4(0.0, 0.0, 0.0, 0.0);
+
         // Fast-path: use CPU/Bridge precomputed masks when provided (HSB_ShadowBlurMaskA.x >= 0)
         [branch]
         if (HSB_ShadowBlurMaskA.x >= 0.0)
         {
             maskA = HSB_ShadowBlurMaskA;
             maskB = HSB_ShadowBlurMaskB;
-            return;
         }
-
-        // Single-pass fallback for older bridge versions (1 loop instead of 8)
-        float m[8]    = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
-        bool  seen[8] = { false, false, false, false, false, false, false, false };
-        float penScale = GetPenumbraScale();
-        int lightCount = clamp(HSB_LightCount, 0, HSL_MAX_LIGHTS);
-        [loop]
-        for (int i = 0; i < lightCount; ++i)
+        else
         {
-            int4 fl = HSB_Flags[i];
-            int slot = fl.w;
-            if (fl.x != 0 && slot >= 0 && slot < 8 && !seen[slot])
+            // Single-pass fallback for older bridge versions (1 loop instead of 8)
+            float m[8]    = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
+            bool  seen[8] = { false, false, false, false, false, false, false, false };
+            float penScale = GetPenumbraScale();
+            int lightCount = clamp(HSB_LightCount, 0, HSL_MAX_LIGHTS);
+            [loop]
+            for (int i = 0; i < lightCount; ++i)
             {
-                seen[slot] = true;
-                float sz   = max(HSB_TgtSize[i].w, 0.05);
-                float soft = clamp(HSB_ShadCfg[i].y, 0.0, 2.0);
-                float typeMult = (fl.y == 0 || (fl.y >= 4 && fl.y <= 7)) ? 1.0 : ((fl.y == 1 || fl.y == 8) ? 0.65 : 0.55);
-                float effPenumbra = max(sz, (fl.y >= 4 && fl.y <= 7) ? 0.45 : sz) * soft * typeMult * penScale;
-                m[slot] = smoothstep(0.06, 0.55, effPenumbra);
+                int4 fl = HSB_Flags[i];
+                int slot = fl.w;
+                if (fl.x != 0 && slot >= 0 && slot < 8 && !seen[slot])
+                {
+                    seen[slot] = true;
+                    float sz   = max(HSB_TgtSize[i].w, 0.05);
+                    float soft = clamp(HSB_ShadCfg[i].y, 0.0, 2.0);
+                    float typeMult = (fl.y == 0 || (fl.y >= 4 && fl.y <= 7)) ? 1.0 : ((fl.y == 1 || fl.y == 8) ? 0.65 : 0.55);
+                    float effPenumbra = max(sz, (fl.y >= 4 && fl.y <= 7) ? 0.45 : sz) * soft * typeMult * penScale;
+                    m[slot] = smoothstep(0.06, 0.55, effPenumbra);
+                }
             }
+            maskA = float4(m[0], m[1], m[2], m[3]);
+            maskB = float4(m[4], m[5], m[6], m[7]);
         }
-        maskA = float4(m[0], m[1], m[2], m[3]);
-        maskB = float4(m[4], m[5], m[6], m[7]);
     }
 
     void BilateralShadowBlurDual(
@@ -2365,36 +2380,23 @@ namespace LumiaStudioLight
         out float4 outA,
         out float4 outB)
     {
-        [branch]
-        if (HSB_Active != 1 || (HSB_FeatureMask & 1) == 0)
-        {
-            outA = float4(1.0, 1.0, 1.0, 1.0);
-            outB = float4(1.0, 1.0, 1.0, 1.0);
-            discard;
-        }
-
         float4 cA   = tex2Dlod(sampA, float4(uv, 0, 0));
         float4 cB   = tex2Dlod(sampB, float4(uv, 0, 0));
+        outA = cA;
+        outB = cB;
+
         float4 meta = tex2Dlod(sShadowMetaCur, float4(uv, 0, 0));
         float  cD   = meta.r;
         float  blurRad = GetShadowBlurRadius();
 
         if (blurRad <= 0.01 || cD >= GetSkyCutoff())
-        {
-            outA = cA;
-            outB = cB;
             return;
-        }
 
         float4 blurMaskA, blurMaskB;
         ComputeLightBlurMasks(blurMaskA, blurMaskB);
 
         if (all(blurMaskA < 0.01) && all(blurMaskB < 0.01))
-        {
-            outA = cA;
-            outB = cB;
             return;
-        }
 
         float conf = GetEnableProgShadows() ? meta.b : 0.0;
         float effRadius = blurRad * lerp(1.0, 0.48, conf);
@@ -2448,11 +2450,17 @@ namespace LumiaStudioLight
 
     void PS_ShadowBlurH(float4 pos : SV_Position, float2 uv : TEXCOORD, out float4 oA : SV_Target0, out float4 oB : SV_Target1)
     {
+        [branch]
+        if (HSB_Active != 1 || (HSB_FeatureMask & 1) == 0)
+            discard;
         BilateralShadowBlurDual(sShadowAccumA, sShadowAccumB, uv, float2(1.0, 0.0), oA, oB);
     }
 
     void PS_ShadowBlurV(float4 pos : SV_Position, float2 uv : TEXCOORD, out float4 oA : SV_Target0, out float4 oB : SV_Target1)
     {
+        [branch]
+        if (HSB_Active != 1 || (HSB_FeatureMask & 1) == 0)
+            discard;
         BilateralShadowBlurDual(sShadowHA, sShadowHB, uv, float2(0.0, 1.0), oA, oB);
     }
 
@@ -2503,7 +2511,7 @@ namespace LumiaStudioLight
                 float  tB   = max(dot(bCtr, rayDir), 0.0);
                 float3 dB   = rayDir * tB - bCtr;
                 if (dot(dB, dB) > bRad * bRad)
-                    continue;
+                    break;
 
                 float tRay, d2;
                 ClosestPointOnSegToRay(float3(0.0, 0.0, 0.0), rayDir, Lgt.viewPos, Lgt.viewTarget, tRay, d2);
@@ -2526,7 +2534,7 @@ namespace LumiaStudioLight
                 float  tB   = max(dot(ringC, rayDir), 0.0);
                 float3 dB   = rayDir * tB - ringC;
                 if (dot(dB, dB) > bRad * bRad)
-                    continue;
+                    break;
 
                 float3 uR, vR;
                 BuildChordBasis(ringN, uR, vR);
@@ -2551,7 +2559,7 @@ namespace LumiaStudioLight
                     float  tB   = max(dot(ctr, rayDir), 0.0);
                     float3 dB   = rayDir * tB - ctr;
                     if (dot(dB, dB) > bRad * bRad)
-                        continue;
+                        break;
 
                     ClosestPointOnEllipse3DToRay(rayDir, ctr, majorAx, minorAx, bestDist2, bestHitZ);
                 }
@@ -2562,7 +2570,7 @@ namespace LumiaStudioLight
                     float  tB   = max(dot(bCtr, rayDir), 0.0);
                     float3 dB   = rayDir * tB - bCtr;
                     if (dot(dB, dB) > bRad * bRad)
-                        continue;
+                        break;
 
                     float3 prevP = EvalSplinePoint(p0, p1, p2, Lgt.gobo, 0.0);
                     [loop]
@@ -2594,7 +2602,7 @@ namespace LumiaStudioLight
                 float  tB   = max(dot(planeC, rayDir), 0.0);
                 float3 dB   = rayDir * tB - planeC;
                 if (dot(dB, dB) > bRad * bRad)
-                    continue;
+                    break;
 
                 float denom = dot(rayDir, planeN);
                 if (abs(denom) > 0.025 && (Lgt.gobo == 1 || denom < 0.0))
@@ -2632,7 +2640,7 @@ namespace LumiaStudioLight
                 float  tB    = max(dot(bCtr, rayDir), 0.0);
                 float3 dB    = rayDir * tB - bCtr;
                 if (dot(dB, dB) > bRad * bRad)
-                    continue;
+                    break;
 
                 float occMargin = tubeR * 0.35 + max(tubeR * 0.70, 0.020);
                 ClosestPointOnHelixToRay(rayDir, sceneZ, occMargin, p0, p1, R0, taper, turns, Lgt.gobo, worldPhase, bestDist2, bestHitZ);
@@ -2649,7 +2657,7 @@ namespace LumiaStudioLight
                 float3 dVec = rayDir * tCtr - ctr;
                 float  d2   = dot(dVec, dVec);
                 if (d2 > bRad * bRad)
-                    continue;
+                    break;
 
                 float insideChord = (d2 < sphereR * sphereR) ? sqrt(max(sphereR * sphereR - d2, 0.0)) : 0.0;
                 float tHit        = max(tCtr - insideChord, 0.08);
@@ -2664,6 +2672,9 @@ namespace LumiaStudioLight
             default:
                 break;
             }
+
+            if (bestHitZ >= 1e5)
+                continue;
 
             bool  isPlane     = (Lgt.type == 7);
             bool  isSphere    = (Lgt.type == 10);
@@ -2887,6 +2898,7 @@ namespace LumiaStudioLight
             float stepLen = (tExit - tEnter) / (float)VOL_STEPS;
             float tCur = tEnter + stepLen * (0.15 + ign * 0.75);
             float nearRadius = max(Lgt.size * 0.75, 0.32);
+            float glowBlend = (Lgt.type == 1 || Lgt.type == 8) ? smoothstep(0.05, 0.25, Lgt.visibleGlow) : 0.0;
 
             float3 accum = float3(0.0, 0.0, 0.0);
 
@@ -2932,7 +2944,6 @@ namespace LumiaStudioLight
                     float rangeFade = saturate(1.0 - distL / R);
                     rangeFade *= rangeFade;
                     float baseNear = smoothstep(0.0, nearRadius, distL);
-                    float glowBlend = (Lgt.type == 1 || Lgt.type == 8) ? smoothstep(0.05, 0.25, Lgt.visibleGlow) : 0.0;
                     float nearFade = lerp(baseNear, lerp(0.38, 1.0, baseNear), glowBlend);
                     float att = (rangeFade * nearFade) / (0.90 + distL * distL * 0.22);
 
@@ -3148,7 +3159,6 @@ namespace LumiaStudioLight
             float3 viewPos    = GetViewPosFast(uv, centerDepth, tanHalfFov);
             float3 viewDir    = normalize(-viewPos);
             float3 normal     = normalize(SampleEffectiveNormal(uv).xyz + 1e-6);
-            float3 rawNormal  = normalize(tex2Dlod(sNormalRaw, float4(uv, 0, 0)).xyz + 1e-6);
 
             bool   hasGbPixel = false;
             float3 gb0Raw     = float3(0.0, 0.0, 0.0);
@@ -3159,8 +3169,14 @@ namespace LumiaStudioLight
                 hasGbPixel = (dot(gb0Raw, gb0Raw) > 1e-4);
             }
 
-            // When native G-Buffer normal is valid, skip depth-noise smoothing penalty so fine detail stays crisp
-            float  normalVar = hasGbPixel ? 0.0 : saturate((1.0 - saturate(dot(rawNormal, normal))) * 2.5);
+            // When native G-Buffer normal is valid, skip raw normal fetch & depth-noise smoothing penalty
+            float  normalVar = 0.0;
+            [branch]
+            if (!hasGbPixel)
+            {
+                float3 rawNormal = normalize(tex2Dlod(sNormalRaw, float4(uv, 0, 0)).xyz + 1e-6);
+                normalVar = saturate((1.0 - saturate(dot(rawNormal, normal))) * 2.5);
+            }
 
             float4 shadA = float4(1.0, 1.0, 1.0, 1.0);
             float4 shadB = float4(1.0, 1.0, 1.0, 1.0);
@@ -3453,8 +3469,8 @@ namespace LumiaStudioLight
     //  TECHNIQUE
     // ========================================================================
     technique Lumia_StudioLight <
-        ui_label = "Lumia Studio Light v1.3.3";
-        ui_tooltip = "v1.3.3 - Plugin-Driven 20-Light GPose Studio Renderer (/lumia — 8 Dynamic Shadow Slots, V-Ray Plane Light, Real IESNA LM-63 .ies Import, 3D Curved Spline/Tube/Ring/Spiral/Sphere Neon, Volumetric Beams & Hair-Safe PBR Lighting).";
+        ui_label = "Lumia Studio Light v1.3.7";
+        ui_tooltip = "v1.3.7 - Plugin-Driven 20-Light GPose Studio Renderer (/lumia — 8 Dynamic Shadow Slots, V-Ray Plane Light, Real IESNA LM-63 .ies Import, 3D Curved Spline/Tube/Ring/Spiral/Sphere Neon, Volumetric Beams & Hair-Safe PBR Lighting).";
     >
     {
         pass Normals

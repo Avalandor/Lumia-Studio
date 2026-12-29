@@ -64,9 +64,10 @@ function Strip-CommentsAndStrings([string]$src) {
 }
 
 function Test-UnrollBreakSafety([string]$cleanSrc, [string]$fileName) {
-    # Tokenize relevant keywords and braces to detect dynamic `break;` targeting an `[unroll]` loop
-    # while allowing `break;` inside a nested `switch` block or nested non-unrolled loop.
-    $pattern = '\[\s*unroll(?:\s*\([^)]*\))?\s*\]|\b(?:for|while|do|switch|break)\b|[{}]'
+    # Tokenize relevant keywords and braces to detect:
+    # 1. Dynamic `break;` targeting an `[unroll]` loop (FXC X3511), while allowing `break;` inside nested `switch` or non-unrolled loops.
+    # 2. `continue;` directly inside a `switch` block (FXC X3708), while allowing `continue;` inside a nested loop within a `switch`.
+    $pattern = '\[\s*unroll(?:\s*\([^)]*\))?\s*\]|\b(?:for|while|do|switch|break|continue)\b|[{}]'
     $matches = [regex]::Matches($cleanSrc, $pattern)
 
     $pendingUnroll = $false
@@ -110,6 +111,19 @@ function Test-UnrollBreakSafety([string]$cleanSrc, [string]$fileName) {
                 if ($frame -eq 'unroll_loop') {
                     $lineNo = ($cleanSrc.Substring(0, $m.Index) -split "`n").Count
                     Add-Failure "${fileName}:L${lineNo} contains 'break;' inside an [unroll] loop (triggers FXC X3511)."
+                    break
+                }
+            }
+        }
+        if ($tok -eq 'continue') {
+            # FXC X3708: `continue;` cannot jump out of a `switch` block
+            foreach ($frame in $braceStack.ToArray()) {
+                if ($frame -eq 'loop' -or $frame -eq 'unroll_loop') {
+                    break
+                }
+                if ($frame -eq 'switch') {
+                    $lineNo = ($cleanSrc.Substring(0, $m.Index) -split "`n").Count
+                    Add-Failure "${fileName}:L${lineNo} contains 'continue;' inside a 'switch' block (triggers FXC X3708)."
                     break
                 }
             }

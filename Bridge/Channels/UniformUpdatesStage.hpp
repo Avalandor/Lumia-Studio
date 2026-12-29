@@ -137,7 +137,7 @@ static void UpdateStageDepthChannel(effect_runtime *runtime, uint32_t frameTick)
     const bool hasTex = HasStageGpuTexture(texW, texH, loadedSeq);
     const float texAspect = (hasTex && texH > 0) ? (static_cast<float>(texW) / static_cast<float>(texH)) : 1.777778f;
 
-    int32_t flags = SafeInt(snap.modesInt[3], 0, 3);
+    int32_t flags = (snap.modesInt[3] & 11); // bits 0..1 + bit 3 (IsOpticalStack); bit 2 reserved for HasGpuTex
     if (hasTex)
         flags |= 4; // bit 2 = HasGpuTex
 
@@ -160,7 +160,7 @@ static void UpdateStageDepthChannel(effect_runtime *runtime, uint32_t frameTick)
         texAspect,
         SafeFloat(snap.color1[1], 0.0f, 10.0f, 0.0f),
         SafeFloat(snap.color1[2], 0.0f, 1.0f, 0.25f),
-        0.0f);
+        SafeFloat(snap.color1[3], 0.0f, 0.5f, 0.0f));
     SetFloat4(runtime, g_sdu.wrap0,
         SafeFloat(snap.wrap0[0], 0.0f, 1.0f, 0.0f),
         SafeFloat(snap.wrap0[1], 0.0f, 1.0f, 0.35f),

@@ -97,7 +97,9 @@ public sealed partial class Plugin : IDalamudPlugin
     private readonly PresetSelectionState _sceneSelection = new();
 
     // Live UI & Bridge Status
+    private bool _startupConfigApplied = false;
     private bool _windowOpen = false;
+    private bool _miniBarOpen = false;
     private bool _welcomePopupOpen = false;
     private bool _welcomePopupPending = false;
     private int _workspaceMode = 0; // 0 = Studio Hub, 1 = Lighting & GI, 2 = Camera & Color, 3 = Settings
@@ -329,6 +331,7 @@ public sealed partial class Plugin : IDalamudPlugin
         _prevGodRaysOn = _godRaysState.Enabled;
         _prevColorOn   = _colorState.GradingEnabled;
         _prevDofOn     = _colorState.DoFEnabled;
+        _startupConfigApplied = true;
     }
 
     private void PersistModuleStatesIfChanged()
@@ -416,14 +419,24 @@ public sealed partial class Plugin : IDalamudPlugin
                 _themeBuilder.ClearPreview();
             return;
         }
+        if (sub.Equals("mini", StringComparison.OrdinalIgnoreCase) ||
+            sub.Equals("minibar", StringComparison.OrdinalIgnoreCase))
+        {
+            _miniBarOpen = !_miniBarOpen;
+            if (_miniBarOpen)
+                _windowOpen = false;
+            return;
+        }
         _windowOpen = !_windowOpen;
+        if (_windowOpen)
+            _miniBarOpen = false;
     }
 
     private void RegisterCommands()
     {
         TryRegisterCommand(CmdStudio, new CommandInfo((_, args) => HandleMainCommand(args))
         {
-            HelpMessage = "Open Lumia Studio (use '/lumia welcome' to preview the Welcome Guide)."
+            HelpMessage = "Open Lumia Studio (use '/lumia mini' for Mini Bar, '/lumia welcome' for Welcome Guide)."
         });
         TryRegisterCommand(CmdAlt, new CommandInfo((_, args) => HandleMainCommand(args))
         {
@@ -432,7 +445,7 @@ public sealed partial class Plugin : IDalamudPlugin
         TryRegisterCommand(CmdLight, new CommandInfo((_, _) =>
         {
             if (_windowOpen && _workspaceMode == 1) _windowOpen = false;
-            else { _workspaceMode = 1; _windowOpen = true; }
+            else { _workspaceMode = 1; _windowOpen = true; _miniBarOpen = false; }
         })
         {
             HelpMessage = "Open Lumia Studio directly in Lighting & GI mode."
@@ -440,7 +453,7 @@ public sealed partial class Plugin : IDalamudPlugin
         TryRegisterCommand(CmdColor, new CommandInfo((_, _) =>
         {
             if (_windowOpen && _workspaceMode == 2) _windowOpen = false;
-            else { _workspaceMode = 2; _windowOpen = true; }
+            else { _workspaceMode = 2; _windowOpen = true; _miniBarOpen = false; }
         })
         {
             HelpMessage = "Open Lumia Studio directly in Camera & Color mode."
@@ -448,7 +461,7 @@ public sealed partial class Plugin : IDalamudPlugin
         TryRegisterCommand(CmdGrade, new CommandInfo((_, _) =>
         {
             if (_windowOpen && _workspaceMode == 2) _windowOpen = false;
-            else { _workspaceMode = 2; _windowOpen = true; }
+            else { _workspaceMode = 2; _windowOpen = true; _miniBarOpen = false; }
         })
         {
             HelpMessage = "Open Lumia Studio directly in Camera & Color mode."
@@ -473,7 +486,7 @@ public sealed partial class Plugin : IDalamudPlugin
 
         try
         {
-            if (_config != null)
+            if (_config != null && _startupConfigApplied)
             {
                 PersistModuleStatesIfChanged();
                 SaveConfig();

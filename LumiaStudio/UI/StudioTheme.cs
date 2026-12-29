@@ -391,31 +391,141 @@ public static partial class StudioTheme
         ? !_previewMultiAccent
         : (_useCustomAccent || _activeCustomPalette != null || _activeThemeId != 0);
 
-    public static Vector4 UnifiedThemeAccent => _useCustomAccent
-        ? (IsLightTheme ? AdaptText(_customAccent) : _customAccent)
-        : ActivePalette.AccentHub;
+    private static Vector4 _cachedCustomAccentInput;
+    private static Vector4 _cachedCustomAccentAdapted;
+    private static float   _cachedCustomAccentBgLum = -1f;
+
+    public static Vector4 UnifiedThemeAccent
+    {
+        get
+        {
+            if (!_useCustomAccent)
+                return ActivePalette.AccentHub;
+            if (!IsLightTheme)
+                return _customAccent;
+
+            var p = ActivePalette;
+            EnsureLightSurfaceCache(p);
+            if (_cachedCustomAccentBgLum != _cachedBgLum || _cachedCustomAccentInput != _customAccent)
+            {
+                _cachedCustomAccentBgLum = _cachedBgLum;
+                _cachedCustomAccentInput = _customAccent;
+                _cachedCustomAccentAdapted = AdaptTextForLightBackground(_customAccent, _cachedBgLum, p.Text);
+            }
+            return _cachedCustomAccentAdapted;
+        }
+    }
 
     public static Vector4 ResolveAccent(Vector4? requested = null)
         => UseUnifiedThemeAccent ? UnifiedThemeAccent : (requested ?? ActiveAccent);
 
     /// <summary>
-    /// Automatically deepens bright pastel text colors when Daylight Paper (Light Mode) is active
-    /// so headings, group labels, and notices stay razor-sharp while preserving their hue.
+    /// Computes WCAG 2.1 relative luminance for an sRGB color (0..1 per channel).
+    /// </summary>
+    public static float RelativeLuminance(float r, float g, float b)
+    {
+        static float Linearize(float c)
+        {
+            c = Math.Clamp(c, 0f, 1f);
+            return c <= 0.03928f ? c / 12.92f : MathF.Pow((c + 0.055f) / 1.055f, 2.4f);
+        }
+        return 0.2126f * Linearize(r) + 0.7152f * Linearize(g) + 0.0722f * Linearize(b);
+    }
+
+    public static float ContrastRatio(Vector3 bg, Vector4 fg)
+    {
+        float l1 = RelativeLuminance(bg.X, bg.Y, bg.Z);
+        float l2 = RelativeLuminance(fg.X, fg.Y, fg.Z);
+        float hi = MathF.Max(l1, l2);
+        float lo = MathF.Min(l1, l2);
+        return (hi + 0.05f) / (lo + 0.05f);
+    }
+
+    // Lightweight Light-Mode surface luminance & status color cache (avoids 30+ binary searches per frame)
+    private static Vector3 _cachedBgWin, _cachedBgChild, _cachedBgPopup;
+    private static Vector4 _cachedBgInk;
+    private static float   _cachedBgLum = -1f;
+    private static Vector4 _cachedLightGreen, _cachedLightAmber, _cachedLightRed;
+
+    private static void EnsureLightSurfaceCache(StudioPalette p)
+    {
+        if (_cachedBgLum >= 0f && _cachedBgWin == p.WinBg && _cachedBgChild == p.ChildBg &&
+            _cachedBgPopup == p.PopupBg && _cachedBgInk == p.Text)
+            return;
+
+        _cachedBgWin   = p.WinBg;
+        _cachedBgChild = p.ChildBg;
+        _cachedBgPopup = p.PopupBg;
+        _cachedBgInk   = p.Text;
+        _cachedBgLum   = MathF.Min(
+            RelativeLuminance(p.WinBg.X, p.WinBg.Y, p.WinBg.Z),
+            MathF.Min(
+                RelativeLuminance(p.ChildBg.X, p.ChildBg.Y, p.ChildBg.Z),
+                RelativeLuminance(p.PopupBg.X, p.PopupBg.Y, p.PopupBg.Z)));
+
+        _cachedLightGreen = AdaptTextForLightBackground(new(0.08f, 0.62f, 0.36f, 1f), _cachedBgLum, p.Text);
+        _cachedLightAmber = AdaptTextForLightBackground(new(0.78f, 0.50f, 0.02f, 1f), _cachedBgLum, p.Text);
+        _cachedLightRed   = AdaptTextForLightBackground(new(0.80f, 0.18f, 0.18f, 1f), _cachedBgLum, p.Text);
+    }
+
+    /// <summary>
+    /// Automatically deepens bright or pastel text colors in Light Mode against the ACTUAL active
+    /// surface luminance (WinBg / ChildBg / PopupBg) to guarantee WCAG AA readability (>= 4.8:1)
+    /// on both crisp white paper and saturated pastel themes (e.g. Sakura Pink, Peach, Mint, Lavender).
     /// </summary>
     public static Vector4 AdaptText(Vector4 col)
     {
         if (!IsLightTheme)
             return col;
-        float lum = 0.299f * col.X + 0.587f * col.Y + 0.114f * col.Z;
-        if (lum <= 0.42f)
-            return col;
-        float scale = 0.40f / MathF.Max(0.01f, lum);
-        return new Vector4(
-            Math.Clamp(col.X * scale, 0f, 1f),
-            Math.Clamp(col.Y * scale, 0f, 1f),
-            Math.Clamp(col.Z * scale, 0f, 1f),
-            col.W);
+        var p = ActivePalette;
+        EnsureLightSurfaceCache(p);
+        return AdaptTextForLightBackground(col, _cachedBgLum, p.Text);
     }
+
+    /// <summary>
+    /// Pure helper for contrast-aware text darkening on any light background luminance.
+    /// </summary>
+    public static Vector4 AdaptTextForLightBackground(Vector4 col, float bgRelLum, Vector4 inkFallback, float minContrast = 4.8f)
+    {
+        float effBgLum = Math.Clamp(bgRelLum, 0.22f, 1.0f);
+        float maxFgLum = MathF.Max(0.012f, (effBgLum + 0.05f) / MathF.Max(minContrast, 3.0f) - 0.05f);
+        float curLum = RelativeLuminance(col.X, col.Y, col.Z);
+        if (curLum <= maxFgLum)
+            return col;
+
+        // Binary-search a uniform sRGB darkening scale so hue stays vibrant and exact contrast is met
+        float lo = 0.0f, hi = 1.0f;
+        for (int i = 0; i < 12; i++)
+        {
+            float mid = (lo + hi) * 0.5f;
+            float l = RelativeLuminance(col.X * mid, col.Y * mid, col.Z * mid);
+            if (l > maxFgLum) hi = mid;
+            else lo = mid;
+        }
+
+        Vector4 darkened = new(
+            Math.Clamp(col.X * lo, 0f, 1f),
+            Math.Clamp(col.Y * lo, 0f, 1f),
+            Math.Clamp(col.Z * lo, 0f, 1f),
+            col.W);
+
+        // If the original color was very bright pastel (heavy darkening needed), blend slightly toward theme ink
+        // to avoid muddy brown/olive tones on yellow/amber while keeping rich hue identity.
+        if (lo < 0.45f)
+        {
+            float inkMix = Math.Clamp((0.45f - lo) * 0.35f, 0f, 0.22f);
+            darkened = new Vector4(
+                Math.Clamp(darkened.X + (inkFallback.X - darkened.X) * inkMix, 0f, 1f),
+                Math.Clamp(darkened.Y + (inkFallback.Y - darkened.Y) * inkMix, 0f, 1f),
+                Math.Clamp(darkened.Z + (inkFallback.Z - darkened.Z) * inkMix, 0f, 1f),
+                col.W);
+        }
+
+        return darkened;
+    }
+
+    private static CustomThemeDto? _cachedCustomThemeDto;
+    private static StudioPalette?  _cachedCustomThemePalette;
 
     public static void ApplyConfig(StudioConfig cfg)
     {
@@ -423,10 +533,25 @@ public static partial class StudioTheme
         _activeCustomPalette = null;
         if (!string.IsNullOrWhiteSpace(cfg.ActiveCustomThemeName) && cfg.CustomThemes != null)
         {
-            var match = cfg.CustomThemes.FirstOrDefault(t =>
-                string.Equals(t.Name, cfg.ActiveCustomThemeName, StringComparison.OrdinalIgnoreCase));
+            CustomThemeDto? match = null;
+            var themes = cfg.CustomThemes;
+            for (int i = 0; i < themes.Count; i++)
+            {
+                if (string.Equals(themes[i].Name, cfg.ActiveCustomThemeName, StringComparison.OrdinalIgnoreCase))
+                {
+                    match = themes[i];
+                    break;
+                }
+            }
             if (match != null)
-                _activeCustomPalette = FromCustomDto(match);
+            {
+                if (!ReferenceEquals(match, _cachedCustomThemeDto) || _cachedCustomThemePalette == null)
+                {
+                    _cachedCustomThemeDto = match;
+                    _cachedCustomThemePalette = FromCustomDto(match);
+                }
+                _activeCustomPalette = _cachedCustomThemePalette;
+            }
         }
         _useCustomAccent = cfg.UiUseCustomAccent;
         float r = float.IsFinite(cfg.UiCustomAccentR) ? Math.Clamp(cfg.UiCustomAccentR, 0.05f, 1f) : 1.00f;
@@ -494,10 +619,10 @@ public static partial class StudioTheme
     public static Vector4 AccentStage    => UseUnifiedThemeAccent ? UnifiedThemeAccent : ActivePalette.AccentStage;
     public static Vector4 AccentComposer => UseUnifiedThemeAccent ? UnifiedThemeAccent : ActivePalette.AccentComposer;
 
-    // Semantic Status Accents
-    public static Vector4 StatusGreen => IsLightTheme ? new(0.08f, 0.62f, 0.36f, 1f) : new(0.26f, 0.94f, 0.58f, 1f);
-    public static Vector4 StatusAmber => IsLightTheme ? new(0.78f, 0.52f, 0.02f, 1f) : new(1.00f, 0.78f, 0.26f, 1f);
-    public static Vector4 StatusRed   => IsLightTheme ? new(0.80f, 0.20f, 0.20f, 1f) : new(0.96f, 0.44f, 0.40f, 1f);
+    // Semantic Status Accents (cached per Light-Mode surface palette for 0-overhead crisp WCAG readability)
+    public static Vector4 StatusGreen { get { if (!IsLightTheme) return new(0.26f, 0.94f, 0.58f, 1f); EnsureLightSurfaceCache(ActivePalette); return _cachedLightGreen; } }
+    public static Vector4 StatusAmber { get { if (!IsLightTheme) return new(1.00f, 0.78f, 0.26f, 1f); EnsureLightSurfaceCache(ActivePalette); return _cachedLightAmber; } }
+    public static Vector4 StatusRed   { get { if (!IsLightTheme) return new(0.96f, 0.44f, 0.40f, 1f); EnsureLightSurfaceCache(ActivePalette); return _cachedLightRed; } }
 
     public static Vector4 ActiveAccent { get; private set; } = new(0.64f, 0.74f, 1.00f, 1f);
 
@@ -840,12 +965,14 @@ public static partial class StudioTheme
         Vector2 rMin = ImGui.GetItemRectMin();
         Vector2 rMax = ImGui.GetItemRectMax();
 
-        // GetItemRectMax().X includes the right-side visible label; subtract it to get the exact slider frame box
-        int hashIdx = label.IndexOf("##", StringComparison.Ordinal);
-        string visLabel = hashIdx >= 0 ? label[..hashIdx] : label;
+        // GetItemRectMax().X includes the right-side visible label; subtract it cleanly with zero substring allocations
         float frameMaxX = rMax.X;
-        if (visLabel.Length > 0)
-            frameMaxX -= ImGui.CalcTextSize(visLabel).X + ImGui.GetStyle().ItemInnerSpacing.X;
+        if (label.Length > 0 && !label.StartsWith("##", StringComparison.Ordinal))
+        {
+            float visW = ImGui.CalcTextSize(label, true).X;
+            if (visW > 0f)
+                frameMaxX -= visW + ImGui.GetStyle().ItemInnerSpacing.X;
+        }
 
         float w = frameMaxX - rMin.X;
         float h = rMax.Y - rMin.Y;
@@ -921,10 +1048,10 @@ public static partial class StudioTheme
     }
 
     /// <summary>
-    /// Compact frosted-glass status pill chip (supports hover highlight, tooltip & 1-click enable).
-    /// state: 2 = Enabled (green), 1 = Disabled clickable (amber), 0 = Missing (rose).
+    /// Low-allocation frosted-glass status pill primitive returning click &amp; hover state
+    /// so callers can build tooltips lazily on hover without allocating delegates or strings every frame.
     /// </summary>
-    public static void DrawStatusPill(string label, int state, string shaderDesc, Action onEnableClick)
+    public static bool DrawStatusPillInteractive(string label, int state, bool clickable, out bool hovered, string? idOverride = null)
     {
         Vector4 col = state switch
         {
@@ -947,9 +1074,9 @@ public static partial class StudioTheme
         Vector2 origin = ImGui.GetCursorScreenPos();
         Vector2 maxPos = origin + size;
 
-        bool clicked = ImGui.InvisibleButton($"##pill_{label}", size);
+        bool clicked = ImGui.InvisibleButton(idOverride ?? $"##pill_{label}", size);
         bool hov = ImGui.IsItemHovered();
-        bool clickable = state == 1;
+        hovered = hov;
 
         var dl = ImGui.GetWindowDrawList();
         float bgA = (hov && clickable) ? 0.24f : (state == 2 ? 0.13f : 0.11f);
@@ -971,18 +1098,32 @@ public static partial class StudioTheme
                 1.0f);
         dl.AddText(new Vector2(origin.X + padX + dotArea, origin.Y + (h - textSize.Y) * 0.5f), txtCol, display);
 
+        return clicked && clickable;
+    }
+
+    /// <summary>
+    /// Compact frosted-glass status pill chip (supports hover highlight, tooltip &amp; 1-click enable).
+    /// state: 2 = Enabled (green), 1 = Disabled clickable (amber), 0 = Missing (rose).
+    /// </summary>
+    public static void DrawStatusPill(string label, int state, string shaderDesc, Action onEnableClick, bool allowClickWhenMissing = false)
+    {
+        bool clickable = state == 1 || (allowClickWhenMissing && state == 0);
+        bool clicked = DrawStatusPillInteractive(label, state, clickable, out bool hov);
+
         if (hov)
         {
             string tip = state switch
             {
                 2 => $"{shaderDesc}\nStatus: ENABLED & READY",
                 1 => $"{shaderDesc}\nStatus: Disabled in ReShade.\nClick to 1-Click Enable!",
-                _ => $"{shaderDesc}\nStatus: Shader not loaded in active ReShade preset.",
+                _ => allowClickWhenMissing
+                    ? $"{shaderDesc}\nClick to open Settings."
+                    : $"{shaderDesc}\nStatus: Shader not loaded in active ReShade preset.",
             };
             ImGui.SetTooltip(tip);
         }
 
-        if (clicked && clickable)
+        if (clicked)
             onEnableClick();
     }
 
@@ -1015,6 +1156,76 @@ public static partial class StudioTheme
     }
 
     /// <summary>
+    /// Shared crisp tangential-arrowhead circular arrow icon (clockwise = Reload, counter-clockwise = Reset).
+    /// </summary>
+    public static void DrawCircularArrowIcon(ImDrawListPtr dl, Vector2 center, float radius, uint col, float thickness, bool clockwise, float spinRad = 0f)
+    {
+        float aStart, aEnd, tipAngle, dirSign;
+        if (clockwise)
+        {
+            aStart   = -MathF.PI * 0.72f + spinRad;
+            aEnd     =  MathF.PI * 0.85f + spinRad;
+            tipAngle = aEnd;
+            dirSign  = 1f;
+        }
+        else
+        {
+            aStart   = -MathF.PI * 0.72f + spinRad;
+            aEnd     =  MathF.PI * 0.85f + spinRad;
+            tipAngle = aStart;
+            dirSign  = -1f;
+        }
+
+        dl.PathClear();
+        dl.PathArcTo(center, radius, aStart, aEnd, 16);
+        dl.PathStroke(col, ImDrawFlags.None, thickness);
+
+        Vector2 radial  = new(MathF.Cos(tipAngle), MathF.Sin(tipAngle));
+        Vector2 tangent = new(-radial.Y * dirSign, radial.X * dirSign);
+        Vector2 tip     = center + radial * radius;
+        float headLen   = MathF.Max(2.6f, radius * 0.62f);
+        float headHalf  = MathF.Max(1.8f, radius * 0.42f);
+        Vector2 p1      = tip - tangent * headLen + radial * headHalf;
+        Vector2 p2      = tip - tangent * headLen - radial * headHalf;
+        dl.AddTriangleFilled(tip + tangent * (headLen * 0.32f), p1, p2, col);
+    }
+
+    /// <summary>
+    /// Shared crisp dual-arc Sync / Refresh icon (visually distinct from Reload &amp; Reset).
+    /// </summary>
+    public static void DrawSyncArrowsIcon(ImDrawListPtr dl, Vector2 center, float radius, uint col, float thickness)
+    {
+        float headLen  = MathF.Max(2.2f, radius * 0.50f);
+        float headHalf = MathF.Max(1.5f, radius * 0.35f);
+
+        // Top arc (clockwise from left to right)
+        float t0 = -MathF.PI * 0.88f;
+        float t1 = -MathF.PI * 0.14f;
+        dl.PathClear();
+        dl.PathArcTo(center, radius, t0, t1, 10);
+        dl.PathStroke(col, ImDrawFlags.None, thickness);
+        {
+            Vector2 rad = new(MathF.Cos(t1), MathF.Sin(t1));
+            Vector2 tan = new(-rad.Y, rad.X);
+            Vector2 tip = center + rad * radius;
+            dl.AddTriangleFilled(tip + tan * (headLen * 0.30f), tip - tan * headLen + rad * headHalf, tip - tan * headLen - rad * headHalf, col);
+        }
+
+        // Bottom arc (clockwise from right to left)
+        float b0 = MathF.PI * 0.12f;
+        float b1 = MathF.PI * 0.86f;
+        dl.PathClear();
+        dl.PathArcTo(center, radius, b0, b1, 10);
+        dl.PathStroke(col, ImDrawFlags.None, thickness);
+        {
+            Vector2 rad = new(MathF.Cos(b1), MathF.Sin(b1));
+            Vector2 tan = new(-rad.Y, rad.X);
+            Vector2 tip = center + rad * radius;
+            dl.AddTriangleFilled(tip + tan * (headLen * 0.30f), tip - tan * headLen + rad * headHalf, tip - tan * headLen - rad * headHalf, col);
+        }
+    }
+
+    /// <summary>
     /// Compact frosted-glass vector reload pill button (for 1-click ReShade/GShade reload on the status bar).
     /// </summary>
     public static bool DrawReloadPillButton(string id, bool enabled, bool isReloading, string tooltip)
@@ -1042,21 +1253,8 @@ public static partial class StudioTheme
         Vector2 c = (origin + maxPos) * 0.5f;
         float r = h * 0.26f;
         float spin = isReloading ? (float)(ImGui.GetTime() * 6.0) : 0f;
-        float aStart = -MathF.PI * 0.75f + spin;
-        float aEnd = MathF.PI * 0.85f + spin;
         uint iconCol = U32(accent.X, accent.Y, accent.Z, iconAlpha);
-
-        dl.PathClear();
-        dl.PathArcTo(c, r, aStart, aEnd, 14);
-        dl.PathStroke(iconCol, ImDrawFlags.None, 1.55f);
-
-        // Crisp vector arrowhead at arc end
-        Vector2 tip = c + new Vector2(MathF.Cos(aEnd), MathF.Sin(aEnd)) * r;
-        Vector2 tangent = new(-MathF.Sin(aEnd), MathF.Cos(aEnd));
-        Vector2 radial = new(MathF.Cos(aEnd), MathF.Sin(aEnd));
-        Vector2 p1 = tip - tangent * 3.2f + radial * 2.1f;
-        Vector2 p2 = tip - tangent * 3.2f - radial * 2.1f;
-        dl.AddTriangleFilled(tip + tangent * 1.1f, p1, p2, iconCol);
+        DrawCircularArrowIcon(dl, c, r, iconCol, 1.55f, clockwise: true, spinRad: spin);
 
         if (hov && !string.IsNullOrEmpty(tooltip))
         {
@@ -1066,6 +1264,45 @@ public static partial class StudioTheme
         }
 
         return clicked;
+    }
+
+    /// <summary>
+    /// Compact frosted-glass amber pill with a smooth spinning indicator for active ReShade shader compilation.
+    /// </summary>
+    public static void DrawCompilingPill(string label, string tooltip)
+    {
+        float h = MathF.Max(19f, ImGui.GetTextLineHeight() + 5f);
+        Vector2 txtSz = ImGui.CalcTextSize(label);
+        float spinZoneW = 16f;
+        Vector2 size = new(spinZoneW + txtSz.X + 14f, h);
+        Vector2 origin = ImGui.GetCursorScreenPos();
+        Vector2 maxPos = origin + size;
+
+        ImGui.Dummy(size);
+        bool hov = ImGui.IsItemHovered();
+
+        Vector4 amber = StatusAmber;
+        var dl = ImGui.GetWindowDrawList();
+        dl.AddRectFilled(origin, maxPos, U32(amber.X, amber.Y, amber.Z, IsLightTheme ? 0.16f : 0.20f), h * 0.5f);
+        dl.AddRect(origin, maxPos, U32(amber.X, amber.Y, amber.Z, 0.72f), h * 0.5f);
+
+        Vector2 spinC = new(origin.X + 11f, (origin.Y + maxPos.Y) * 0.5f);
+        float spinR = 4.4f;
+        float spinA = (float)(ImGui.GetTime() * 6.5);
+        uint col = U32(amber.X, amber.Y, amber.Z, 0.96f);
+
+        dl.PathClear();
+        dl.PathArcTo(spinC, spinR, spinA, spinA + MathF.PI * 1.35f, 12);
+        dl.PathStroke(col, ImDrawFlags.None, 1.6f);
+
+        dl.AddText(new Vector2(origin.X + spinZoneW + 4f, origin.Y + (h - txtSz.Y) * 0.5f), col, label);
+
+        if (hov && !string.IsNullOrEmpty(tooltip))
+        {
+            ImGui.BeginTooltip();
+            ImGui.TextUnformatted(tooltip);
+            ImGui.EndTooltip();
+        }
     }
 
     /// <summary>

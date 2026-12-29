@@ -28,7 +28,7 @@ uniform int    HSD_Active     < hidden = true; > = 0;
 uniform float4 HSD_Depth0     < hidden = true; > = float4(0.08, 0.005, 1.0, 0.0);    // depthPlane, feather, opacity, exposure
 uniform float4 HSD_Transform0 < hidden = true; > = float4(1.0, 0.0, 0.0, 0.0);      // scale, offsetX, offsetY, rotRad
 uniform float4 HSD_Color0     < hidden = true; > = float4(0.14, 0.15, 0.17, 0.35);  // solidR, solidG, solidB, gradientStrength
-uniform float4 HSD_Color1     < hidden = true; > = float4(1.7778, 0.0, 0.25, 0.0);  // texAspect, blurRadius, vignette, reserved
+uniform float4 HSD_Color1     < hidden = true; > = float4(1.7778, 0.0, 0.25, 0.0);  // texAspect, blurRadius, vignette, stackShiftMargin
 uniform float4 HSD_Wrap0      < hidden = true; > = float4(0.0, 0.35, 0.35, 0.0);    // wrapStrength, wrapRadius, bokehHighlight, showWrapPreview
 uniform int4   HSD_ModesInt   < hidden = true; > = int4(0, 0, 0, 0);                // backdropMode, fitMode, blendMode, flags
 
@@ -193,7 +193,9 @@ float4 EvaluateStageColor(
     bool hasGpuTex,
     float blurRadius,
     float bokehBoost,
-    float exposure)
+    float exposure,
+    bool isOpticalStack,
+    float stackMargin)
 {
     float3 stageRgb = float3(0.0, 0.0, 0.0);
     float  stageAlpha = 1.0;
@@ -216,12 +218,21 @@ float4 EvaluateStageColor(
 
         float padV = (blurRadius > 0.05) ? ((blurRadius * 2.2) * (1.0 / 1080.0)) : 0.0;
         float padU = padV / max(HSD_Color1.x, 0.1);
-        bool nearBounds = (stUV.x >= -padU && stUV.x <= 1.0 + padU && stUV.y >= -padV && stUV.y <= 1.0 + padV);
+
+        // During Optical Stack, clamp screen-border aperture shifts on Cover/Stretch so raw game background never leaks
+        bool  stackClamp = isOpticalStack && (fitMode != 1) && (stackMargin > 0.0001);
+        float stackPadU  = stackClamp ? (stackMargin * 1.25 / safeScale + uvStep.x * 2.0) : 0.0;
+        float stackPadV  = stackClamp ? (stackMargin * 1.25 / safeScale + uvStep.y * 2.0) : 0.0;
+
+        float boundU = max(padU, stackPadU);
+        float boundV = max(padV, stackPadV);
+        bool nearBounds = (stUV.x >= -boundU && stUV.x <= 1.0 + boundU && stUV.y >= -boundV && stUV.y <= 1.0 + boundV);
 
         if (nearBounds)
         {
-            float4 sampled = SampleStageTextureBokeh(stUV, HSD_Color1.x, blurRadius, bokehBoost, vposXY);
-            float  effA    = (blurRadius > 0.05) ? sampled.a : (sampled.a * edgeAA);
+            float2 sampleUV = stackClamp ? saturate(stUV) : stUV;
+            float4 sampled  = SampleStageTextureBokeh(sampleUV, HSD_Color1.x, blurRadius, bokehBoost, vposXY);
+            float  effA     = (blurRadius > 0.05 || stackClamp) ? sampled.a : (sampled.a * edgeAA);
             if (fitMode == 1)
             {
                 float3 barCol = EvaluateStudioCyclorama(texcoord, HSD_Color0.rgb, HSD_Color0.a, HSD_Color1.z);
@@ -338,8 +349,10 @@ float4 PS_LumiaStageDepth(float4 vpos : SV_Position, float2 texcoord : TEXCOORD)
     int fitMode      = HSD_ModesInt.y; // 0 = Cover, 1 = Contain, 2 = Stretch
     int blendMode    = HSD_ModesInt.z; // 0 = Normal, 1 = Screen, 2 = Multiply, 3 = SoftLight, 4 = Add
 
-    bool invertMask = (flags & 1) != 0;
-    bool hasGpuTex  = (flags & 4) != 0;
+    bool invertMask     = (flags & 1) != 0;
+    bool hasGpuTex      = (flags & 4) != 0;
+    bool isOpticalStack = (flags & 8) != 0;
+    float stackMargin   = saturate(HSD_Color1.w);
 
     float wrapStrength    = saturate(HSD_Wrap0.x);
     float wrapRadius      = saturate(HSD_Wrap0.y);
@@ -377,7 +390,9 @@ float4 PS_LumiaStageDepth(float4 vpos : SV_Position, float2 texcoord : TEXCOORD)
             hasGpuTex,
             HSD_Color1.y,
             bokehBoost,
-            exposure);
+            exposure,
+            isOpticalStack,
+            stackMargin);
 
         float3 blended = ApplyStageBlend(orig.rgb, cachedStage.rgb, blendMode);
         float finalW = saturate(mask * opacity * cachedStage.a);
@@ -411,7 +426,9 @@ float4 PS_LumiaStageDepth(float4 vpos : SV_Position, float2 texcoord : TEXCOORD)
                         hasGpuTex,
                         wrapBlur,
                         bokehBoost * 0.5,
-                        exposure);
+                        exposure,
+                        isOpticalStack,
+                        stackMargin);
 
                 float wrapLuma = dot(wrapStage.rgb, float3(0.2126, 0.7152, 0.0722));
                 float lumaGain = lerp(0.45, 1.35, saturate(wrapLuma * 1.35));

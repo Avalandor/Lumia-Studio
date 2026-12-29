@@ -152,6 +152,8 @@ public sealed class StudioConfig : IPluginConfiguration
     public string LastSeenPatchNotesVersion { get; set; } = string.Empty;
     public bool CompanionMode { get; set; } = false; // false = All-in-One, true = Companion (Mix & Match)
     public string LastCompanionPresetPath { get; set; } = string.Empty; // Remembers last external preset used in Companion Mode
+    public bool? SavedAllInOneNativePreUi { get; set; } = null; // Remembers Native Pre-UI preference in All-in-One Studio mode
+    public Dictionary<string, bool> CompanionPresetNativePreUi { get; set; } = new(StringComparer.OrdinalIgnoreCase); // Per-preset Native Pre-UI state in Companion Mode
     public List<string> FavoriteCameraProfiles { get; set; } = [];
     public List<string> FavoriteStarterLooks { get; set; } = [];
     public Dictionary<string, string> PresetGroupColors { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -212,10 +214,23 @@ public sealed class StudioConfig : IPluginConfiguration
         VerticalPreviewKeyShift = true;
         VerticalPreviewKeyCtrl = false;
         VerticalPreviewKeyAlt = false;
+        VerticalPreviewAutoCrop = false;
+        VerticalPreviewAutoCropOverwrite = false;
+        VerticalPreviewScreenshotDir = string.Empty;
 
         EnableNativePreUi = false;
         EnableGBufferCapture = false;
         GBufferUseSecondaryMrt = false;
+        EnablePreTonemapHdr = false;
+        HdrUsePostVfxCapture = false;
+        AutoRestackOnUpscale = false;
+
+        CompanionMode = false;
+        LastCompanionPresetPath = string.Empty;
+        CompactBarMode = false;
+        SavedAllInOneNativePreUi = null;
+        CompanionPresetNativePreUi ??= new(StringComparer.OrdinalIgnoreCase);
+        CompanionPresetNativePreUi.Clear();
 
         ViewfinderEnabled = false;
         ViewfinderGposeOnly = true;

@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <string>
+#include <vector>
 
 // ============================================================================
 //  CHANNEL 10: ON-DEMAND RESHADE PRESET COMPOSER CONTROL CHANNEL (ABI v2)
@@ -99,6 +100,7 @@ static bool             g_compPendingEnforceLumia = false;
 static uint32_t         g_compEnforceLumiaMask   = 0u; // 0 = all 8 core Lumia modules
 static uint64_t         g_compEnforceDeadlineMs  = 0ULL;
 static int              g_compPendingSnapDelay   = 0;
+static uint32_t         g_compPendingCmdResult   = 0u;
 static HCompStatusV1    g_compScratchSnap        = {};
 
 struct HCompOrderSnap
@@ -197,6 +199,7 @@ static void CloseComposerSharedMemory()
     g_compEnforceLumiaMask    = 0u;
     g_compEnforceDeadlineMs   = 0ULL;
     g_compPendingSnapDelay    = 0;
+    g_compPendingCmdResult    = 0u;
     ClearComposerOrderHistory();
 }
 
@@ -393,7 +396,7 @@ static int ComputeLumiaSortRank(const char *techName, const char *effectFile)
     // 0: Pre-pass optical flow / normal analysis (must read clean raw game frame)
     if (ContainsCaseInsensitive(techName, "LAUNCHPAD"))             return 0;
 
-    // 1-2: Lumia 3D Lighting & GI (matches LumiaStudio_Master.ini: SSGI -> StudioLight)
+    // 1-2: Lumia 3D Lighting & GI (matches LumiaStudio_Master.ini: SSGI -> StudioLight -> SSR)
     if (ContainsCaseInsensitive(techName, "LUMIA_SSGI_STUDIO"))     return 1;
     if (ContainsCaseInsensitive(techName, "LUMIA_STUDIOLIGHT"))     return 2;
 
@@ -455,16 +458,53 @@ static int ComputeLumiaSortRank(const char *techName, const char *effectFile)
     return 50;
 }
 
-static bool IsSafePresetIniPath(const char *path)
+static std::wstring ComposerUtf8ToWide(const char *s)
+{
+    if (s == nullptr || s[0] == '\0')
+        return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, nullptr, 0);
+    if (n <= 1)
+        return {};
+    std::wstring w(static_cast<size_t>(n - 1), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s, -1, w.data(), n);
+    return w;
+}
+
+static std::wstring NormalizeFullPathWide(const std::wstring &path)
+{
+    if (path.empty())
+        return {};
+    wchar_t buf[1024] = {};
+    const DWORD len = GetFullPathNameW(path.c_str(), static_cast<DWORD>(sizeof(buf) / sizeof(buf[0])), buf, nullptr);
+    if (len == 0u || len >= static_cast<DWORD>(sizeof(buf) / sizeof(buf[0])))
+        return path;
+    return std::wstring(buf, len);
+}
+
+static bool IsSafePresetIniPath(const char *path, bool requireExists = true)
 {
     if (path == nullptr || path[0] == '\0')
         return false;
+    // Reject UNC network paths (\\server\share or //server/share) so Present never blocks on network I/O
+    if ((path[0] == '\\' && path[1] == '\\') || (path[0] == '/' && path[1] == '/'))
+        return false;
+
     size_t len = 0u;
     while (path[len] != '\0')
     {
         const unsigned char c = static_cast<unsigned char>(path[len]);
-        if (c < 0x20u)
+        if (c < 0x20u || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|')
             return false;
+        // Reject NTFS Alternate Data Streams & malformed colons: ':' is only valid as a drive-letter prefix (X:\ or X:/)
+        if (c == ':')
+        {
+            const unsigned char d = static_cast<unsigned char>(path[0]);
+            const bool isDriveColon = (len == 1u) &&
+                ((d >= 'A' && d <= 'Z') || (d >= 'a' && d <= 'z')) &&
+                (path[2] == '\\' || path[2] == '/');
+            if (!isDriveColon)
+                return false;
+        }
         // Reject parent-directory traversal segments ("..\" or "../" or trailing "/..")
         if (c == '.' && path[len + 1u] == '.')
         {
@@ -479,13 +519,39 @@ static bool IsSafePresetIniPath(const char *path)
     if (len < 5u || _stricmp(path + (len - 4u), ".ini") != 0)
         return false;
 
-    // Verify the preset file actually exists on disk before handing it to ReShade
     wchar_t wPath[528] = {};
     if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wPath, static_cast<int>(sizeof(wPath) / sizeof(wPath[0]))) <= 0)
         return false;
     const DWORD attrs = GetFileAttributesW(wPath);
-    if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0u)
+    if (attrs != INVALID_FILE_ATTRIBUTES)
+    {
+        if ((attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0u)
+            return false;
+        return true;
+    }
+    if (requireExists)
         return false;
+
+    // Save As target (new file): verify parent folder exists and is a directory.
+    // Note: Do NOT reject FILE_ATTRIBUTE_REPARSE_POINT on parentDir so Directory Junctions
+    // and OneDrive-synced preset folders continue to work cleanly.
+    wchar_t parentDir[528] = {};
+    if (wcscpy_s(parentDir, wPath) != 0)
+        return false;
+    wchar_t *lastSlash = wcsrchr(parentDir, L'\\');
+    wchar_t *lastFwd   = wcsrchr(parentDir, L'/');
+    if (lastFwd > lastSlash)
+        lastSlash = lastFwd;
+    if (lastSlash != nullptr)
+    {
+        if (lastSlash == parentDir + 2 && parentDir[1] == L':')
+            *(lastSlash + 1) = L'\0';
+        else
+            *lastSlash = L'\0';
+        const DWORD dirAttrs = GetFileAttributesW(parentDir);
+        if (dirAttrs == INVALID_FILE_ATTRIBUTES || (dirAttrs & FILE_ATTRIBUTE_DIRECTORY) == 0u)
+            return false;
+    }
     return true;
 }
 
@@ -517,6 +583,14 @@ static void CollectPresetConfiguredEffects(effect_runtime *runtime, std::vector<
     char line[512] = {};
     while (std::fgets(line, static_cast<int>(sizeof(line)), fp) != nullptr)
     {
+        // If a very long line (e.g. Techniques= or PreprocessorDefinitions=) was truncated, discard the remainder up to '\n'
+        const size_t lineLen = std::strlen(line);
+        if (lineLen > 0u && line[lineLen - 1u] != '\n')
+        {
+            int ch = 0;
+            while ((ch = std::fgetc(fp)) != EOF && ch != '\n') {}
+        }
+
         const char *p = line;
         while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
             ++p;
@@ -645,8 +719,17 @@ static void UpdateComposerOnPresent(effect_runtime *runtime, uint32_t presentTic
         while (g_compCmdReadIdx != writeIdx && drained < HCOMP_CMD_QUEUE_CAP)
         {
             HCompCmdSlotV2 cmd = {};
-            const uint32_t slotIdx = g_compCmdReadIdx & (HCOMP_CMD_QUEUE_CAP - 1u);
+            const uint32_t slotReadIdx = g_compCmdReadIdx;
+            const uint32_t slotIdx = slotReadIdx & (HCOMP_CMD_QUEUE_CAP - 1u);
             std::memcpy(&cmd, &g_compCmdView->slots[slotIdx], sizeof(HCompCmdSlotV2));
+            std::atomic_thread_fence(std::memory_order_acquire);
+            const uint32_t postWriteIdx = *writeIdxPtr;
+            if ((postWriteIdx - slotReadIdx) > HCOMP_CMD_QUEUE_CAP)
+            {
+                // Producer lapped the ring buffer during memcpy; skip torn slot and resync
+                g_compCmdReadIdx = postWriteIdx - HCOMP_CMD_QUEUE_CAP;
+                continue;
+            }
             ++g_compCmdReadIdx;
             ++drained;
 
@@ -668,12 +751,21 @@ static void UpdateComposerOnPresent(effect_runtime *runtime, uint32_t presentTic
                 break;
 
             case HCOMP_CMD_SET_PRESET:
-                if (IsSafePresetIniPath(cmd.textArg))
+                if (IsSafePresetIniPath(cmd.textArg, true))
                 {
                     ClearComposerOrderHistory();
                     CancelPendingUiBindBackup();
                     if ((cmd.arg0 & HCOMP_PRESET_FLAG_SAVE_FIRST) != 0)
                         runtime->save_current_preset();
+
+                    char curPathUtf8[528] = {};
+                    size_t curLen = sizeof(curPathUtf8);
+                    runtime->get_current_preset_path(curPathUtf8, &curLen);
+                    curPathUtf8[sizeof(curPathUtf8) - 1] = '\0';
+                    const std::wstring wCurNorm = NormalizeFullPathWide(ComposerUtf8ToWide(curPathUtf8));
+                    const std::wstring wDstNorm = NormalizeFullPathWide(ComposerUtf8ToWide(cmd.textArg));
+                    const bool samePreset = !wCurNorm.empty() && !wDstNorm.empty() &&
+                                            (_wcsicmp(wCurNorm.c_str(), wDstNorm.c_str()) == 0);
 
                     if ((cmd.arg0 & HCOMP_PRESET_FLAG_ENFORCE_LUMIA_ONLY) != 0)
                     {
@@ -688,12 +780,20 @@ static void UpdateComposerOnPresent(effect_runtime *runtime, uint32_t presentTic
                         g_compEnforceDeadlineMs   = 0ULL;
                     }
 
-                    runtime->set_current_preset_path(cmd.textArg);
-                    // Wait for ReShade's OnComposerPresetChanged / OnComposerReloadedEffects callback
-                    // (with a short fallback delay in case ReShade skipped reload for an identical path).
-                    g_compPendingSnapDelay = 15;
-                    deferSnapshot = true;
-                    stopDrainThisFrame = true;
+                    if (samePreset)
+                    {
+                        // ReShade may skip OnComposerPresetChanged for an identical path — enforce immediately
+                        if (g_compPendingEnforceLumia)
+                            TryApplyPendingEnforceLumia(runtime);
+                        g_compDirtySnap = true;
+                    }
+                    else
+                    {
+                        runtime->set_current_preset_path(cmd.textArg);
+                        g_compPendingSnapDelay = 15;
+                        deferSnapshot = true;
+                        stopDrainThisFrame = true;
+                    }
                 }
                 else
                 {
@@ -703,8 +803,132 @@ static void UpdateComposerOnPresent(effect_runtime *runtime, uint32_t presentTic
                 break;
 
             case HCOMP_CMD_SAVE_PRESET:
-                runtime->save_current_preset();
-                g_compDirtySnap = true;
+                if (cmd.textArg[0] == '\0')
+                {
+                    runtime->save_current_preset();
+                    g_compDirtySnap = true;
+                }
+                else if (IsSafePresetIniPath(cmd.textArg, false))
+                {
+                    // Save As New Copy: preserve original creator preset byte-for-byte with atomic restore
+                    char origPathUtf8[528] = {};
+                    size_t origLen = sizeof(origPathUtf8);
+                    runtime->get_current_preset_path(origPathUtf8, &origLen);
+                    origPathUtf8[sizeof(origPathUtf8) - 1] = '\0';
+
+                    const std::wstring wOrig = NormalizeFullPathWide(ComposerUtf8ToWide(origPathUtf8));
+                    const std::wstring wNew  = NormalizeFullPathWide(ComposerUtf8ToWide(cmd.textArg));
+
+                    if (wOrig.empty() || _wcsicmp(wOrig.c_str(), wNew.c_str()) == 0)
+                    {
+                        runtime->save_current_preset();
+                        g_compDirtySnap = true;
+                    }
+                    else
+                    {
+                        // 1. Read original preset bytes into memory before saving; abort if file exists but backup fails
+                        std::vector<uint8_t> origBytes;
+                        const DWORD origAttrs = GetFileAttributesW(wOrig.c_str());
+                        const bool origExists = (origAttrs != INVALID_FILE_ATTRIBUTES) && ((origAttrs & FILE_ATTRIBUTE_DIRECTORY) == 0u);
+                        bool backupOk = !origExists;
+
+                        if (origExists)
+                        {
+                            HANDLE hRead = CreateFileW(wOrig.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+                            if (hRead != INVALID_HANDLE_VALUE)
+                            {
+                                LARGE_INTEGER fsz = {};
+                                if (GetFileSizeEx(hRead, &fsz) && fsz.QuadPart >= 0 && fsz.QuadPart <= 16LL * 1024LL * 1024LL)
+                                {
+                                    const size_t expected = static_cast<size_t>(fsz.QuadPart);
+                                    origBytes.resize(expected);
+                                    size_t offset = 0u;
+                                    bool readFailed = false;
+                                    while (offset < expected)
+                                    {
+                                        DWORD chunk = 0u;
+                                        const DWORD want = static_cast<DWORD>(expected - offset);
+                                        if (!ReadFile(hRead, origBytes.data() + offset, want, &chunk, nullptr) || chunk == 0u)
+                                        {
+                                            readFailed = true;
+                                            break;
+                                        }
+                                        offset += chunk;
+                                    }
+                                    backupOk = !readFailed && (offset == expected);
+                                }
+                                CloseHandle(hRead);
+                            }
+                        }
+
+                        if (!backupOk)
+                        {
+                            // Never clobber the original creator preset if we could not back it up safely
+                            thisResult = 1u;
+                            g_compDirtySnap = true;
+                            break;
+                        }
+
+                        // 2. Save live ReShade state cleanly, copy to new target path, then atomically restore original file
+                        runtime->save_current_preset();
+                        const bool copied = CopyFileW(wOrig.c_str(), wNew.c_str(), FALSE) != 0;
+
+                        bool restoredOk = true;
+                        if (origExists)
+                        {
+                            restoredOk = false;
+                            const std::wstring wTmp = wOrig + L".lumia.tmp";
+                            HANDLE hWrite = CreateFileW(wTmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+                            if (hWrite != INVALID_HANDLE_VALUE)
+                            {
+                                size_t offset = 0u;
+                                bool writeFailed = false;
+                                while (offset < origBytes.size())
+                                {
+                                    DWORD chunk = 0u;
+                                    const DWORD want = static_cast<DWORD>(origBytes.size() - offset);
+                                    if (!WriteFile(hWrite, origBytes.data() + offset, want, &chunk, nullptr) || chunk == 0u)
+                                    {
+                                        writeFailed = true;
+                                        break;
+                                    }
+                                    offset += chunk;
+                                }
+                                const bool flushed = !writeFailed && (FlushFileBuffers(hWrite) != 0);
+                                CloseHandle(hWrite);
+
+                                if (flushed && offset == origBytes.size())
+                                    restoredOk = MoveFileExW(wTmp.c_str(), wOrig.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+                                if (!restoredOk)
+                                    DeleteFileW(wTmp.c_str());
+                            }
+                        }
+
+                        if (!restoredOk)
+                            thisResult = 1u;
+
+                        if (copied)
+                        {
+                            // 3. Switch ReShade to the newly saved preset copy
+                            ClearComposerOrderHistory();
+                            CancelPendingUiBindBackup();
+                            runtime->set_current_preset_path(cmd.textArg);
+                            g_compPendingSnapDelay = 15;
+                            deferSnapshot = true;
+                            stopDrainThisFrame = true;
+                        }
+                        else
+                        {
+                            thisResult = 1u;
+                            g_compDirtySnap = true;
+                        }
+                    }
+                }
+                else
+                {
+                    thisResult = 1u;
+                    g_compDirtySnap = true;
+                }
                 break;
 
             case HCOMP_CMD_SET_TECH:
@@ -961,7 +1185,7 @@ static void UpdateComposerOnPresent(effect_runtime *runtime, uint32_t presentTic
             }
 
             if (thisResult != 0u)
-                cmdResult = thisResult;
+                g_compPendingCmdResult = thisResult;
             g_hasScannedConflicts = false;
 
             if (stopDrainThisFrame)
@@ -984,7 +1208,7 @@ static void UpdateComposerOnPresent(effect_runtime *runtime, uint32_t presentTic
             g_compDirtySnap = true;
     }
 
-    // Keep global FX ON/OFF synced when user toggles via ReShade hotkey (e.g. Shift+F3)
+    // Keep global FX ON/OFF synced when user toggles via ReShade hotkey
     if (!g_compDirtySnap && (presentTick % 10u) == 4u)
     {
         const int curFx = runtime->get_effects_state() ? 1 : 0;
@@ -995,6 +1219,8 @@ static void UpdateComposerOnPresent(effect_runtime *runtime, uint32_t presentTic
     if ((g_compDirtySnap || (handledNewCmd && !deferSnapshot)) && g_compPendingSnapDelay == 0)
     {
         g_compDirtySnap = false;
-        PublishComposerSnapshot(runtime, g_compLastCmdSeq, cmdResult);
+        const uint32_t publishResult = (g_compPendingCmdResult != 0u) ? g_compPendingCmdResult : cmdResult;
+        g_compPendingCmdResult = 0u;
+        PublishComposerSnapshot(runtime, g_compLastCmdSeq, publishResult);
     }
 }
