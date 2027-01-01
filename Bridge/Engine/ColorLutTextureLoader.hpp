@@ -258,8 +258,8 @@ static void SyncColorLutTextureForChannel2(effect_runtime *runtime, uint32_t fra
 static inline void MarkColorLutBindingsDirtyForReload()
 {
     std::lock_guard<std::mutex> lock(g_lutTexMutex);
+    // Keep g_lutTexBound intact so single-effect reloads never skip unbind before destroy_resource_view().
     g_lutTexDirty = true;
-    g_lutTexBound = false;
 }
 
 static inline void OnColorLutDestroyRuntimeOrSwapchain(effect_runtime *runtime, device *dev)

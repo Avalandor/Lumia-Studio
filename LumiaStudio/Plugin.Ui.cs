@@ -51,18 +51,100 @@ public sealed partial class Plugin
         SyncPerPresetNativePreUi();
 
         _holdCompareOriginal = false;
-        if (_windowOpen)
+        AdvanceWindowMorph();
+
+        bool showMain = _windowOpen;
+        float mainAlpha = 1f;
+        bool mainSuppress = false;
+        bool mainProxy = false;
+
+        bool showMini = _miniBarOpen;
+        float miniAlpha = 1f;
+        bool miniSuppress = false;
+        bool miniProxy = false;
+
+        if (_windowMorph.IsActive)
+        {
+            if (_windowMorph.Direction == WindowMorphDirection.MainToMini)
+            {
+                float outA = _windowMorph.GetOutgoingAlpha();
+                showMain = outA > 0.005f;
+                mainAlpha = outA;
+                mainSuppress = true;
+                mainProxy = true;
+
+                float inA = _windowMorph.GetIncomingAlpha();
+                if (_windowMorph.DestinationRectPending)
+                {
+                    // Single invisible probe frame to read exact imgui.ini saved Mini Bar rect before shell lands
+                    showMini = true;
+                    miniAlpha = 0f;
+                    miniSuppress = true;
+                    miniProxy = true;
+                }
+                else
+                {
+                    showMini = inA > 0.005f;
+                    miniAlpha = inA;
+                    miniSuppress = inA < 0.90f;
+                    miniProxy = false;
+                }
+            }
+            else if (_windowMorph.Direction == WindowMorphDirection.MiniToMain)
+            {
+                float outA = _windowMorph.GetOutgoingAlpha();
+                showMini = outA > 0.005f;
+                miniAlpha = outA;
+                miniSuppress = true;
+                miniProxy = true;
+
+                float inA = _windowMorph.GetIncomingAlpha();
+                if (_windowMorph.DestinationRectPending)
+                {
+                    // Single invisible probe frame to read exact imgui.ini saved Main Window rect before shell lands
+                    showMain = true;
+                    mainAlpha = 0f;
+                    mainSuppress = true;
+                    mainProxy = true;
+                }
+                else
+                {
+                    showMain = inA > 0.005f;
+                    mainAlpha = inA;
+                    mainSuppress = inA < 0.90f;
+                    mainProxy = false;
+                }
+            }
+        }
+
+        if (showMain)
         {
             using var theme = StudioTheme.Push(_workspaceMode, _config.WindowBgAlpha);
 
             ImGui.SetNextWindowSizeConstraints(new Vector2(460, 420), new Vector2(1400, 1400));
             ImGui.SetNextWindowSize(new Vector2(580, 790), ImGuiCond.FirstUseEver);
+            ImGui.PushStyleVar(ImGuiStyleVar.Alpha, Math.Clamp(mainAlpha, 0f, 1f));
             var winFlags = ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse;
-            bool open = ImGui.Begin(MainWindowTitle, ref _windowOpen, winFlags);
+            if (mainSuppress)
+                winFlags |= ImGuiWindowFlags.NoInputs | ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoBringToFrontOnFocus;
+            bool dummyMainOpen = true;
+            bool open = mainProxy
+                ? ImGui.Begin(MainWindowTitle, ref dummyMainOpen, winFlags)
+                : ImGui.Begin(MainWindowTitle, ref _windowOpen, winFlags);
             try
             {
                 if (open)
                 {
+                    Vector2 mainPos = ImGui.GetWindowPos();
+                    Vector2 mainSz = ImGui.GetWindowSize();
+                    if (mainSz.X > 100f && mainSz.Y > 100f)
+                    {
+                        _lastMainWinRect = new MorphWindowRect(mainPos, mainSz, 8f);
+                        _hasMainWinRect = true;
+                        if (_windowMorph.IsActive && _windowMorph.Direction == WindowMorphDirection.MiniToMain && _windowMorph.DestinationRectPending)
+                            _windowMorph.RefineDestination(_lastMainWinRect);
+                    }
+
                     StudioTheme.DrawWindowGlassChrome(_workspaceMode);
 
                     // Persistent Top Mode Switcher (always locked at very top!)
@@ -245,6 +327,7 @@ public sealed partial class Plugin
             finally
             {
                 ImGui.End();
+                ImGui.PopStyleVar();
             }
         }
 
@@ -302,8 +385,11 @@ public sealed partial class Plugin
         }
 
         // Floating Mini Bar (Option 3 — Frameless Split-Row Glass Capsule)
-        if (_miniBarOpen)
-            DrawMiniBarWindow();
+        if (showMini)
+            DrawMiniBarWindow(miniAlpha, miniSuppress, miniProxy);
+
+        // Spatial Glass Morph foreground shell (240 ms Main Window <-> Mini Bar transition)
+        DrawWindowMorphShell();
 
         // Floating Live Histogram (Option 1 — Obsidian Glass / Light Theme Studio Scope; 0% overhead when closed)
         try
@@ -407,6 +493,7 @@ public sealed partial class Plugin
                         if (_composerIpc == null || !_composerIpc.IsConnected)
                             return (false, "ReShade Bridge is not connected yet.");
 
+                        PresetComposer.TrySanitizeMasterPresetHotkeys(path, out _);
                         _composerIpc.RequestSetPreset(path, saveCurrentFirst: true, enforceLumiaOnly: true);
                         return (true, "Activated LumiaStudio_Master.ini in ReShade!");
                     },
@@ -435,25 +522,9 @@ public sealed partial class Plugin
 
                         return false;
                     },
-                    onOpenGuidedSetup: () =>
-                    {
-                        _workspaceMode = 3;
-                        _windowOpen = true;
-                        _miniBarOpen = false;
-                    },
-                    onOpenHub: () =>
-                    {
-                        _workspaceMode = _config.CompanionMode ? 5 : 0;
-                        if (_workspaceMode == 5)
-                            _composerView.OnEnteredWorkspace(_composerIpc);
-                        _windowOpen = true;
-                        _miniBarOpen = false;
-                    },
-                    onOpenMiniBar: () =>
-                    {
-                        _miniBarOpen = true;
-                        _windowOpen = false;
-                    },
+                    onOpenGuidedSetup: () => TransitionToMainWindow(targetWorkspace: 3),
+                    onOpenHub: () => TransitionToMainWindow(targetWorkspace: _config.CompanionMode ? 5 : 0),
+                    onOpenMiniBar: () => TransitionToMiniBar(),
                     onDismissed: () =>
                     {
                         if (!_config.HasSeenWelcomePopup)
@@ -1392,8 +1463,7 @@ public sealed partial class Plugin
 
         if (DrawMiniBarLaunchPill("##hub_mini_bar_btn"))
         {
-            _miniBarOpen = true;
-            _windowOpen = false;
+            TransitionToMiniBar();
         }
     }
 
@@ -1788,7 +1858,10 @@ public sealed partial class Plugin
 
         string masterPath = FindMasterPresetIniPath();
         if (!string.IsNullOrWhiteSpace(masterPath))
+        {
+            PresetComposer.TrySanitizeMasterPresetHotkeys(masterPath, out _);
             _composerIpc?.RequestSetPreset(masterPath, saveCurrentFirst: isExternalPreset, enforceLumiaOnly: true);
+        }
 
         SaveConfig();
     }

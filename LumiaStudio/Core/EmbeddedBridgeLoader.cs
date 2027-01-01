@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace LumiaStudio;
@@ -67,12 +68,12 @@ public sealed class EmbeddedBridgeLoader : IDisposable
 
         ReShadeBasePath = DetectGameDir();
         IsGShadeDetected = DetectGShade(ReShadeBasePath);
-        CleanupStaleCacheFiles();
 
         // 1. Check if a legacy manual LumiaStudioBridge.addon64 is already loaded (e.g. from game\)
         nint existingMod = GetModuleHandleW(BridgeFileName);
         if (existingMod != 0)
         {
+            PruneStaleCacheFiles(_cacheDir, keepFileName: null);
             HasLegacyManualBridge = true;
             LegacyManualBridgePath = TryGetModulePath(BridgeFileName);
             uint legacyVer = 0;
@@ -111,16 +112,22 @@ public sealed class EmbeddedBridgeLoader : IDisposable
             return;
         }
 
-        // 3. Copy to a unique shadow path inside pluginConfigs\LumiaStudio\bridge_cache\
-        //    (avoids locking plugin folder on reload/update and avoids %TEMP% AV heuristics)
+        // 3. Prepare deterministic content-hashed shadow path inside pluginConfigs\LumiaStudio\bridge_cache\
+        //    (prevents accumulating duplicate DLLs across dev hot-reloads, avoids locking plugin folder,
+        //    and auto-prunes any older hashes so at most 1 active .addon64 remains in bridge_cache\).
+        string ver = typeof(EmbeddedBridgeLoader).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
+        string contentHash;
+        string shadowFileName;
         string shadowPath;
         try
         {
             Directory.CreateDirectory(_cacheDir);
-            string ver = typeof(EmbeddedBridgeLoader).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
-            string tag = Guid.NewGuid().ToString("N")[..8];
-            shadowPath = Path.Combine(_cacheDir, $"lumiabridge_{ver}_{tag}.addon64");
-            File.Copy(bundledPath, shadowPath, overwrite: true);
+            contentHash    = ComputeShortContentHash(bundledPath);
+            shadowFileName = BuildShadowFileName(ver, contentHash);
+            shadowPath     = Path.Combine(_cacheDir, shadowFileName);
+
+            // Auto-prune all stale bridge cache files except the active target hash
+            PruneStaleCacheFiles(_cacheDir, shadowFileName);
         }
         catch (Exception ex)
         {
@@ -129,40 +136,78 @@ public sealed class EmbeddedBridgeLoader : IDisposable
             return;
         }
 
-        // 4. Load native bridge DLL and invoke explicit HSBridge_Init() outside Windows Loader Lock
+        // 4. Reuse already-mapped identical module on hot-reload, or copy & load fresh outside Loader Lock
         try
         {
-            if (!NativeLibrary.TryLoad(shadowPath, out _loadedHandle) || _loadedHandle == 0)
+            bool reusedExistingModule = false;
+            nint existingShadow = GetModuleHandleW(shadowFileName);
+            if (existingShadow != 0)
             {
-                State = BridgeHostState.LoadFailed;
-                DetailMessage = "NativeLibrary.TryLoad failed for embedded bridge.";
-                return;
+                _loadedHandle = existingShadow;
+                reusedExistingModule = true;
+            }
+            else
+            {
+                if (!File.Exists(shadowPath) || !string.Equals(ComputeShortContentHash(shadowPath), contentHash, StringComparison.OrdinalIgnoreCase))
+                    File.Copy(bundledPath, shadowPath, overwrite: true);
+
+                if (!NativeLibrary.TryLoad(shadowPath, out _loadedHandle) || _loadedHandle == 0)
+                {
+                    State = BridgeHostState.LoadFailed;
+                    DetailMessage = "NativeLibrary.TryLoad failed for embedded bridge.";
+                    return;
+                }
             }
 
-            if (!NativeLibrary.TryGetExport(_loadedHandle, "HSBridge_Init", out nint initPtr) ||
-                !NativeLibrary.TryGetExport(_loadedHandle, "HSBridge_Shutdown", out nint shutdownPtr))
+            if (!TryBindAndInitBridge(_loadedHandle, out int rc))
             {
                 State = BridgeHostState.LoadFailed;
                 DetailMessage = "Embedded bridge binary is missing HSBridge_Init/Shutdown exports.";
-                SafeFreeUnattachedHandle();
+                if (!reusedExistingModule)
+                    SafeFreeUnattachedHandle();
+                else
+                    _loadedHandle = 0;
                 return;
             }
 
-            var initFn = Marshal.GetDelegateForFunctionPointer<InitBridgeDelegate>(initPtr);
-            _shutdownFn = Marshal.GetDelegateForFunctionPointer<ShutdownBridgeDelegate>(shutdownPtr);
-
-            if (NativeLibrary.TryGetExport(_loadedHandle, "HSBridge_GetVersion", out nint verPtr))
+            // If a previously mapped instance entered abandoned state (stalled callback during prior unload),
+            // fall back to a fresh unique shadow file so this reload gets a clean module instance.
+            if (rc == 4 && reusedExistingModule)
             {
-                var verFn = Marshal.GetDelegateForFunctionPointer<GetVersionDelegate>(verPtr);
-                EmbeddedBridgeVersion = verFn();
+                _shutdownFn = null;
+                _loadedHandle = 0;
+                string fallbackName = BuildShadowFileName(ver, $"{contentHash}_{Guid.NewGuid().ToString("N")[..4]}");
+                string fallbackPath = Path.Combine(_cacheDir, fallbackName);
+                File.Copy(bundledPath, fallbackPath, overwrite: true);
+                if (!NativeLibrary.TryLoad(fallbackPath, out _loadedHandle) || _loadedHandle == 0 ||
+                    !TryBindAndInitBridge(_loadedHandle, out rc))
+                {
+                    State = BridgeHostState.LoadFailed;
+                    DetailMessage = "Fallback embedded bridge load failed after prior abandoned shutdown.";
+                    SafeFreeUnattachedHandle();
+                    return;
+                }
+                reusedExistingModule = false;
             }
 
-            int rc = initFn();
             if (rc == 0 || rc == 3)
             {
                 State = BridgeHostState.Ready;
                 TryQueryReShadeBasePath();
-                DetailMessage = $"Embedded Bridge {FormatVersion(EmbeddedBridgeVersion)} attached to ReShade automatically.";
+                DetailMessage = reusedExistingModule
+                    ? $"Embedded Bridge {FormatVersion(EmbeddedBridgeVersion)} reattached cleanly (reused module)."
+                    : $"Embedded Bridge {FormatVersion(EmbeddedBridgeVersion)} attached to ReShade automatically.";
+            }
+            else if (rc == 5)
+            {
+                // Per-PID single-instance mutex blocked duplicate registration (another bridge instance is already active)
+                State = BridgeHostState.UsingLegacyManualBridge;
+                DetailMessage = $"Another active LumiaStudioBridge instance already holds the per-PID lock in this FFXIV session.";
+                _shutdownFn = null;
+                if (!reusedExistingModule)
+                    SafeFreeUnattachedHandle();
+                else
+                    _loadedHandle = 0;
             }
             else if (rc == 1)
             {
@@ -171,7 +216,10 @@ public sealed class EmbeddedBridgeLoader : IDisposable
                     ? "GShade detected without compatible ReShade 6 Add-on API. Install ReShade 6.0+ (with full add-on support)."
                     : "ReShade is not loaded in FFXIV. Install ReShade 6.0+ (with full add-on support).";
                 _shutdownFn = null;
-                SafeFreeUnattachedHandle();
+                if (!reusedExistingModule)
+                    SafeFreeUnattachedHandle();
+                else
+                    _loadedHandle = 0;
             }
             else
             {
@@ -180,7 +228,10 @@ public sealed class EmbeddedBridgeLoader : IDisposable
                     ? "GShade detected, but ReShadeRegisterAddon was rejected (add-on support disabled or API version too old)."
                     : "ReShade detected without Add-on Support (or older than ReShade 6.0 / API v10). Install ReShade 6.0+ with full add-on support.";
                 _shutdownFn = null;
-                SafeFreeUnattachedHandle();
+                if (!reusedExistingModule)
+                    SafeFreeUnattachedHandle();
+                else
+                    _loadedHandle = 0;
             }
         }
         catch (Exception ex)
@@ -189,6 +240,71 @@ public sealed class EmbeddedBridgeLoader : IDisposable
             DetailMessage = $"Embedded bridge initialization error: {ex.Message}";
             _shutdownFn = null;
         }
+    }
+
+    private bool TryBindAndInitBridge(nint handle, out int rc)
+    {
+        rc = -1;
+        if (handle == 0 ||
+            !NativeLibrary.TryGetExport(handle, "HSBridge_Init", out nint initPtr) ||
+            !NativeLibrary.TryGetExport(handle, "HSBridge_Shutdown", out nint shutdownPtr))
+        {
+            return false;
+        }
+
+        var initFn = Marshal.GetDelegateForFunctionPointer<InitBridgeDelegate>(initPtr);
+        _shutdownFn = Marshal.GetDelegateForFunctionPointer<ShutdownBridgeDelegate>(shutdownPtr);
+
+        if (NativeLibrary.TryGetExport(handle, "HSBridge_GetVersion", out nint verPtr))
+        {
+            var verFn = Marshal.GetDelegateForFunctionPointer<GetVersionDelegate>(verPtr);
+            EmbeddedBridgeVersion = verFn();
+        }
+
+        rc = initFn();
+        return true;
+    }
+
+    public static string BuildShadowFileName(string version, string shortHash)
+        => $"lumiabridge_{version}_{shortHash}.addon64";
+
+    public static string ComputeShortContentHash(string filePath)
+    {
+        using var fs = File.OpenRead(filePath);
+        byte[] hash = SHA256.HashData(fs);
+        return Convert.ToHexString(hash.AsSpan(0, 4)).ToLowerInvariant();
+    }
+
+    public static int PruneStaleCacheFiles(string cacheDir, string? keepFileName)
+    {
+        int deleted = 0;
+        try
+        {
+            if (string.IsNullOrEmpty(cacheDir) || !Directory.Exists(cacheDir))
+                return 0;
+
+            foreach (string file in Directory.GetFiles(cacheDir, "*bridge_*.addon64"))
+            {
+                string name = Path.GetFileName(file);
+                if (!string.IsNullOrEmpty(keepFileName) &&
+                    string.Equals(name, keepFileName, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    File.Delete(file);
+                    deleted++;
+                }
+                catch
+                {
+                    // Still mapped from an earlier build in this game session — cleaned on next launch
+                }
+            }
+        }
+        catch { }
+        return deleted;
     }
 
     private void SafeFreeUnattachedHandle()
@@ -233,20 +349,6 @@ public sealed class EmbeddedBridgeLoader : IDisposable
                     if (Directory.Exists(p))
                         ReShadeBasePath = p;
                 }
-            }
-        }
-        catch { }
-    }
-
-    private void CleanupStaleCacheFiles()
-    {
-        try
-        {
-            if (!Directory.Exists(_cacheDir)) return;
-            foreach (string file in Directory.GetFiles(_cacheDir, "*bridge_*.addon64"))
-            {
-                try { File.Delete(file); }
-                catch { /* Still mapped from an earlier reload in this game session — cleaned on next launch */ }
             }
         }
         catch { }

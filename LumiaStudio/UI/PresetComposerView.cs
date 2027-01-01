@@ -85,6 +85,176 @@ public sealed partial class PresetComposerView : IDisposable
         }
     }
 
+    // Passive Hotkey Conflict Guard cache (zero per-frame disk I/O; re-checks on preset/file change)
+    private string _hkGuardPresetPath = string.Empty;
+    private string _hkGuardReShadeBase = string.Empty;
+    private long   _hkGuardLastCheckMs = 0;
+    private long   _hkGuardPresetWriteTicks = 0;
+    private long   _hkGuardIniWriteTicks = 0;
+    private List<PresetHotkeyConflict> _hkGuardConflicts = [];
+
+    private void InvalidateHotkeyConflictCache()
+    {
+        _hkGuardLastCheckMs = 0;
+        _hkGuardPresetWriteTicks = 0;
+        _hkGuardIniWriteTicks = 0;
+    }
+
+    private void RefreshHotkeyConflictsIfNeeded(string activePresetPath, string reshadeBasePath)
+    {
+        if (string.IsNullOrWhiteSpace(activePresetPath) || PresetComposer.IsMasterPresetPath(activePresetPath))
+        {
+            if (_hkGuardConflicts.Count > 0)
+                _hkGuardConflicts = [];
+            _hkGuardPresetPath = activePresetPath ?? string.Empty;
+            return;
+        }
+
+        long nowMs = Environment.TickCount64;
+        bool pathChanged = !string.Equals(activePresetPath, _hkGuardPresetPath, StringComparison.OrdinalIgnoreCase)
+                        || !string.Equals(reshadeBasePath, _hkGuardReShadeBase, StringComparison.OrdinalIgnoreCase);
+
+        if (!pathChanged && nowMs - _hkGuardLastCheckMs < 1500)
+            return;
+
+        _hkGuardLastCheckMs = nowMs;
+
+        long presetTicks = 0;
+        try { if (File.Exists(activePresetPath)) presetTicks = File.GetLastWriteTimeUtc(activePresetPath).Ticks; } catch { }
+
+        string? rsIni = PresetHotkeyGuard.ResolveActiveReShadeIniPath(reshadeBasePath);
+        long iniTicks = 0;
+        try { if (!string.IsNullOrEmpty(rsIni) && File.Exists(rsIni)) iniTicks = File.GetLastWriteTimeUtc(rsIni).Ticks; } catch { }
+
+        if (!pathChanged && presetTicks == _hkGuardPresetWriteTicks && iniTicks == _hkGuardIniWriteTicks)
+            return;
+
+        _hkGuardPresetPath = activePresetPath;
+        _hkGuardReShadeBase = reshadeBasePath;
+        _hkGuardPresetWriteTicks = presetTicks;
+        _hkGuardIniWriteTicks = iniTicks;
+
+        if (presetTicks == 0 || iniTicks == 0)
+        {
+            _hkGuardConflicts = [];
+            return;
+        }
+
+        var globals = PresetHotkeyGuard.ReadReShadeGlobalHotkeys(reshadeBasePath);
+        _hkGuardConflicts = PresetHotkeyGuard.FindHotkeyConflicts(activePresetPath, globals);
+    }
+
+    private void DrawHotkeyConflictBanner(
+        ReShadeComposerIpc composerIpc,
+        string activePresetPath,
+        string reshadeBasePath)
+    {
+        RefreshHotkeyConflictsIfNeeded(activePresetPath, reshadeBasePath);
+        if (_hkGuardConflicts.Count == 0)
+            return;
+
+        float availW = MathF.Max(260f, ImGui.GetContentRegionAvail().X);
+        const float bannerH = 30f;
+        const float padX = 10f;
+        const float btnW = 148f;
+        const float btnH = 22f;
+        const float iconSize = 14f;
+
+        Vector2 p0 = ImGui.GetCursorScreenPos();
+        Vector2 p1 = p0 + new Vector2(availW, bannerH);
+        var dl = ImGui.GetWindowDrawList();
+        var pal = StudioTheme.ActivePalette;
+        bool light = StudioTheme.IsLightTheme;
+        Vector4 amber = StudioTheme.StatusAmber;
+
+        // Slim Glass Amber Banner background & crisp border (Opsi 1)
+        uint bgCol = ImGui.ColorConvertFloat4ToU32(new Vector4(amber.X, amber.Y, amber.Z, light ? 0.12f : 0.13f));
+        uint bdCol = ImGui.ColorConvertFloat4ToU32(new Vector4(amber.X, amber.Y, amber.Z, light ? 0.42f : 0.48f));
+        uint amberU32 = ImGui.ColorConvertFloat4ToU32(amber);
+
+        dl.AddRectFilled(p0, p1, bgCol, 5f);
+        dl.AddRect(p0, p1, bdCol, 5f, ImDrawFlags.None, 1f);
+
+        // Vector warning triangle icon on left
+        float ix = p0.X + padX;
+        float iy = p0.Y + (bannerH - iconSize) * 0.5f;
+        Vector2 tTop = new(ix + iconSize * 0.5f, iy + 1f);
+        Vector2 tBL  = new(ix + 1f, iy + iconSize - 1f);
+        Vector2 tBR  = new(ix + iconSize - 1f, iy + iconSize - 1f);
+        dl.AddTriangle(tTop, tBR, tBL, amberU32, 1.4f);
+        dl.AddLine(new Vector2(ix + iconSize * 0.5f, iy + 5f), new Vector2(ix + iconSize * 0.5f, iy + 9.2f), amberU32, 1.4f);
+        dl.AddCircleFilled(new Vector2(ix + iconSize * 0.5f, iy + 11.4f), 0.9f, amberU32);
+
+        // Truncated conflict message (full breakdown on hover tooltip)
+        float textX = ix + iconSize + 7f;
+        float maxTextW = MathF.Max(80f, availW - (textX - p0.X) - btnW - padX * 2f);
+        string summary = PresetHotkeyGuard.FormatConflictSummary(_hkGuardConflicts);
+        string shownText = StudioTheme.TruncateTextWithEllipsis(summary, maxTextW);
+        float textY = p0.Y + (bannerH - ImGui.GetTextLineHeight()) * 0.5f;
+        dl.AddText(new Vector2(textX, textY), ImGui.ColorConvertFloat4ToU32(pal.Text), shownText);
+
+        // Invisible hover hit area over text region for full multi-conflict tooltip
+        ImGui.SetCursorScreenPos(p0);
+        ImGui.InvisibleButton("##pc_hk_warn_tip", new Vector2(MathF.Max(40f, availW - btnW - padX - 4f), bannerH));
+        if (ImGui.IsItemHovered())
+        {
+            ImGui.BeginTooltip();
+            ImGui.TextColored(amber, $"External Preset Hotkey Conflict ({_hkGuardConflicts.Count})");
+            ImGui.Separator();
+            foreach (var c in _hkGuardConflicts)
+                ImGui.BulletText($"{c.HotkeyLabel}: {c.GlobalActionLabel} <-> {c.Technique} [{c.EffectFile}]");
+            ImGui.Spacing();
+            ImGui.TextDisabled("Lumia Studio never edits external presets silently.\nClick 'Clear Conflicting Keys' to remove only the conflicting Key...= lines.");
+            ImGui.EndTooltip();
+        }
+
+        // Right-aligned 1-click "Clear Conflicting Keys" glass amber button
+        Vector2 btnPos = new(p1.X - padX - btnW, p0.Y + (bannerH - btnH) * 0.5f);
+        ImGui.SetCursorScreenPos(btnPos);
+        if (DrawGlassPillButton(
+            "##pc_clear_hk_conflicts",
+            "Clear Conflicting Keys",
+            new Vector2(btnW, btnH),
+            VectorIconKind.None,
+            amber,
+            active: true,
+            enabled: true,
+            "Removes only the conflicting Key<Technique>@<File.fx>= lines from this preset .ini and reloads cleanly if active."))
+        {
+            var snapshot = new List<PresetHotkeyConflict>(_hkGuardConflicts);
+            if (PresetHotkeyGuard.TryClearConflictingHotkeys(activePresetPath, snapshot, out int removed, out string err))
+            {
+                InvalidateHotkeyConflictCache();
+                _hkGuardConflicts = [];
+
+                bool isPresetActiveInReShade = composerIpc.IsConnected
+                    && !string.IsNullOrWhiteSpace(composerIpc.CurrentPresetPath)
+                    && string.Equals(
+                        Path.GetFullPath(composerIpc.CurrentPresetPath),
+                        Path.GetFullPath(activePresetPath),
+                        StringComparison.OrdinalIgnoreCase);
+
+                if (isPresetActiveInReShade)
+                {
+                    BeginComposerCompiling(composerIpc);
+                    composerIpc.RequestReloadAll();
+                    SetToast($"Cleared {removed} conflicting hotkey(s) & reloaded cleanly.");
+                }
+                else
+                {
+                    SetToast($"Cleared {removed} conflicting hotkey(s) from {Path.GetFileName(activePresetPath)}.");
+                }
+            }
+            else
+            {
+                SetToast($"Could not clear hotkeys: {err}");
+            }
+        }
+
+        // Advance layout cursor cleanly below banner
+        ImGui.SetCursorScreenPos(new Vector2(p0.X, p1.Y + 4f));
+    }
+
     // Live ReShade compiling tracker (preset switch / Save As / Reload All / native ReShade reload)
     private bool _composerCompiling = false;
     private bool _everSawTechniques = false;
@@ -475,6 +645,9 @@ public sealed partial class PresetComposerView : IDisposable
             _lastRequestedInspectFx = string.Empty;
             _pendingReinspectFx = string.Empty;
             ResetOrderHistory();
+            InvalidateHotkeyConflictCache();
+            if (PresetComposer.IsMasterPresetPath(activePresetPath))
+                PresetComposer.TrySanitizeMasterPresetHotkeys(activePresetPath, out _);
         }
 
         EnsurePresetListScannedAsync(activePresetPath, reshadeBasePath, force: false);
@@ -484,6 +657,7 @@ public sealed partial class PresetComposerView : IDisposable
         DrawUnsavedChangesModal(composerIpc, cfg, saveConfig);
         DrawGpuBakeModal(composerIpc, lutBakeIpc, activePresetPath);
         DrawSavePresetModal(composerIpc, cfg, activePresetPath, reshadeBasePath, saveConfig);
+        DrawHotkeyConflictBanner(composerIpc, activePresetPath, reshadeBasePath);
 
         ImGui.Spacing();
 

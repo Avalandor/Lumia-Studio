@@ -268,8 +268,15 @@ static void FlushPendingHdrCopy(command_list *cmd_list, device *dev)
     if (!g_hdrPendingDirty || g_hdrPendingRes.handle == 0 || cmd_list == nullptr || dev == nullptr)
         return;
 
-    std::lock_guard<std::mutex> lock(g_hdrResMutex);
-    if (EnsureHdrCopySlotLocked(dev, g_hdrPendingRes, g_hdrPendingFmt))
+    if (g_shuttingDown.load(std::memory_order_acquire) ||
+        g_puiReloadCooldownFrames.load(std::memory_order_acquire) > 0)
+    {
+        g_hdrPendingDirty = false;
+        return;
+    }
+
+    std::unique_lock<std::mutex> lock(g_hdrResMutex, std::try_to_lock);
+    if (lock.owns_lock() && EnsureHdrCopySlotLocked(dev, g_hdrPendingRes, g_hdrPendingFmt))
     {
         cmd_list->copy_resource(g_hdrPendingRes, g_hdrSlot.tex);
         g_hdrCapturedThisFrame = true;

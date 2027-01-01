@@ -109,12 +109,28 @@ static inline int32_t SafeInt(int32_t v, int32_t lo, int32_t hi)
     return (v < lo) ? lo : ((v > hi) ? hi : v);
 }
 
+// Lock-free Pre-UI reload/preset-switch cooldown (prevents RenderThread from calling
+// rt->render_effects() while Main Thread is reloading/rebuilding ReShade effects & SRVs).
+static std::atomic<int32_t> g_puiReloadCooldownFrames{ 0 };
+
+static inline void RequestPreUiReloadCooldown(int32_t frames = 15)
+{
+    int32_t cur = g_puiReloadCooldownFrames.load(std::memory_order_relaxed);
+    while (cur < frames)
+    {
+        if (g_puiReloadCooldownFrames.compare_exchange_weak(
+                cur, frames, std::memory_order_release, std::memory_order_relaxed))
+            break;
+    }
+}
+
 // Triggers a clean ReShade effect reload without leaving a persistent LUMIA_RELOAD
 // preprocessor definition in user presets or permanently mutating the shader cache hash.
 static void TriggerCleanFullEffectReload(effect_runtime *runtime)
 {
     if (runtime == nullptr)
         return;
+    RequestPreUiReloadCooldown(18);
     char curVal[16] = {};
     size_t curSize = sizeof(curVal);
     const bool hasVal = runtime->get_preprocessor_definition("LUMIA_RELOAD", curVal, &curSize);
@@ -127,6 +143,7 @@ static void TriggerCleanScopedEffectReload(effect_runtime *runtime, const char *
 {
     if (runtime == nullptr || effectFile == nullptr || effectFile[0] == '\0')
         return;
+    RequestPreUiReloadCooldown(15);
     char curVal[16] = {};
     size_t curSize = sizeof(curVal);
     const bool hasVal = runtime->get_preprocessor_definition_for_effect(effectFile, "LUMIA_RELOAD", curVal, &curSize);

@@ -125,8 +125,8 @@ static void SyncParticleTextureForChannel9(effect_runtime *runtime, uint32_t req
 static inline void MarkParticleTextureBindingsDirtyForReload()
 {
     std::lock_guard<std::mutex> lock(g_ptTexMutex);
+    // Keep g_ptTexBound intact so single-effect reloads never skip unbind before destroy_resource_view().
     g_ptTexDirty = true;
-    g_ptTexBound = false;
 }
 
 static inline void OnParticleTextureDestroyRuntimeOrSwapchain(effect_runtime *runtime, device *dev)

@@ -17,9 +17,3 @@ public sealed class SharedCameraTracker
     public Vector3 CamUp { get; set; } = Vector3.UnitY;
     public Vector3 CamForward { get; set; } = Vector3.UnitZ;
 }
-
-public static class EmbeddedBridgeLoader
-{
-    public static string FormatVersion(uint ver) =>
-        ver == 0 ? "unknown" : $"v{ver / 10000}.{(ver / 100) % 100}.{ver % 100}";
-}

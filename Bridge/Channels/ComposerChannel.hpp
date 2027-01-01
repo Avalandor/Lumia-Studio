@@ -789,6 +789,7 @@ static void UpdateComposerOnPresent(effect_runtime *runtime, uint32_t presentTic
                     }
                     else
                     {
+                        RequestPreUiReloadCooldown(18);
                         runtime->set_current_preset_path(cmd.textArg);
                         g_compPendingSnapDelay = 15;
                         deferSnapshot = true;
@@ -912,6 +913,7 @@ static void UpdateComposerOnPresent(effect_runtime *runtime, uint32_t presentTic
                             // 3. Switch ReShade to the newly saved preset copy
                             ClearComposerOrderHistory();
                             CancelPendingUiBindBackup();
+                            RequestPreUiReloadCooldown(18);
                             runtime->set_current_preset_path(cmd.textArg);
                             g_compPendingSnapDelay = 15;
                             deferSnapshot = true;

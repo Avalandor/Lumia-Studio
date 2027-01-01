@@ -425,6 +425,9 @@ public sealed class ShaderInstaller
             out int upToDate,
             out string msg);
 
+        // Strip any stray root Key<Tech>@<File.fx>= lines from LumiaStudio_Master.ini even if skipped as user-modified
+        PresetComposer.TrySanitizeMasterPresetHotkeys(Path.Combine(presetDir, "LumiaStudio_Master.ini"), out _);
+
         return (installed, updated, skippedMod, upToDate, msg);
     }
 

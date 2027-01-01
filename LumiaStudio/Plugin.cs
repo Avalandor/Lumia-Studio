@@ -455,9 +455,15 @@ public sealed partial class Plugin : IDalamudPlugin
         if (sub.Equals("mini", StringComparison.OrdinalIgnoreCase) ||
             sub.Equals("minibar", StringComparison.OrdinalIgnoreCase))
         {
-            _miniBarOpen = !_miniBarOpen;
             if (_miniBarOpen)
-                _windowOpen = false;
+            {
+                _windowMorph.Cancel();
+                _miniBarOpen = false;
+            }
+            else
+            {
+                TransitionToMiniBar();
+            }
             return;
         }
         if (!_config.HasSeenWelcomePopup && !_windowOpen)
@@ -468,9 +474,15 @@ public sealed partial class Plugin : IDalamudPlugin
                 OpenWelcomePopup();
             return;
         }
-        _windowOpen = !_windowOpen;
         if (_windowOpen)
-            _miniBarOpen = false;
+        {
+            _windowMorph.Cancel();
+            _windowOpen = false;
+        }
+        else
+        {
+            TransitionToMainWindow();
+        }
     }
 
     private string TriggerHdrExrCapture(bool notifyChat)
@@ -505,24 +517,24 @@ public sealed partial class Plugin : IDalamudPlugin
         });
         TryRegisterCommand(CmdLight, new CommandInfo((_, _) =>
         {
-            if (_windowOpen && _workspaceMode == 1) _windowOpen = false;
-            else { _workspaceMode = 1; _windowOpen = true; _miniBarOpen = false; }
+            if (_windowOpen && _workspaceMode == 1) { _windowMorph.Cancel(); _windowOpen = false; }
+            else TransitionToMainWindow(targetWorkspace: 1);
         })
         {
             HelpMessage = "Open Lumia Studio directly in Lighting & GI mode."
         });
         TryRegisterCommand(CmdColor, new CommandInfo((_, _) =>
         {
-            if (_windowOpen && _workspaceMode == 2) _windowOpen = false;
-            else { _workspaceMode = 2; _windowOpen = true; _miniBarOpen = false; }
+            if (_windowOpen && _workspaceMode == 2) { _windowMorph.Cancel(); _windowOpen = false; }
+            else TransitionToMainWindow(targetWorkspace: 2);
         })
         {
             HelpMessage = "Open Lumia Studio directly in Camera & Color mode."
         });
         TryRegisterCommand(CmdGrade, new CommandInfo((_, _) =>
         {
-            if (_windowOpen && _workspaceMode == 2) _windowOpen = false;
-            else { _workspaceMode = 2; _windowOpen = true; _miniBarOpen = false; }
+            if (_windowOpen && _workspaceMode == 2) { _windowMorph.Cancel(); _windowOpen = false; }
+            else TransitionToMainWindow(targetWorkspace: 2);
         })
         {
             HelpMessage = "Open Lumia Studio directly in Camera & Color mode."
@@ -536,8 +548,7 @@ public sealed partial class Plugin : IDalamudPlugin
             OpenWelcomePopup();
             return;
         }
-        _windowOpen = true;
-        _miniBarOpen = false;
+        TransitionToMainWindow();
     }
     private void OnOpenConfigUi()
     {

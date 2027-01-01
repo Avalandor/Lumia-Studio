@@ -8,7 +8,7 @@ public sealed partial class Plugin
 {
     // ========================================================================
     //  HUB SUB-TAB 2 — OVERHAULED PATCH NOTES (OPTION 1: 2-COLUMN RELEASE TIMELINE)
-    //  Top search bar · Left version sidebar (v1.3.8..v1.1.0) · Right structured cards
+    //  Top search bar · Left version sidebar (v1.3.9..v1.1.0) · Right structured cards
     // ========================================================================
     private int _patchSelectedIdx = 0;
     private string _patchSearch = string.Empty;
@@ -18,6 +18,19 @@ public sealed partial class Plugin
 
     private static readonly PatchRelease[] PatchReleases =
     [
+        new(
+            "v1.3.9",
+            "Hotfix: Preset Reload Crash Fix, Hotkey Conflict Guard & Glass Morph Polish",
+            true,
+            "A quick stability hotfix to keep long GPose sessions smooth and crash-free when switching presets, toggling Companion Mode, or reloading shaders.",
+            [
+                new("FIXED", 2, "Crash Fix During Preset Switches & Shader Reloads",
+                    "Fixed an intermittent crash that could happen when switching presets, jumping between All-in-One Studio and Companion Mode, or reloading ReShade while Native Pre-UI was active — alongside cleaner handling of live LUT, backdrop, and particle texture reloads."),
+                new("FIXED", 2, "Cleaner Master Preset & Passive Hotkey Conflict Guard",
+                    "LumiaStudio_Master.ini now automatically strips stray external shader toggle keys so pressing Shift+F3 never accidentally enables outside effects. When browsing external presets in Preset Composer, a slim amber banner warns you if a shader hotkey clashes with your ReShade global keys and offers a 1-click 'Clear Conflicting Keys' button — without ever modifying external presets behind your back."),
+                new("POLISH", 1, "Smooth Glass Morph Transition & Cleaner Bridge Housekeeping",
+                    "Switching between the full Lumia Studio Hub and the Floating Mini Bar now animates with a smooth frosted-glass morph, and the built-in ReShade Bridge automatically prunes older cache files and guards against duplicate loading."),
+            ]),
         new(
             "v1.3.8",
             "New Year Edition: Pixel-Shift Super-Res, Optical PSF Bloom, Live Histogram & LUT Hub",

@@ -191,8 +191,8 @@ static void SyncStageTextureForChannel7(effect_runtime *runtime, uint32_t reqSeq
 static inline void MarkStageTextureBindingsDirtyForReload()
 {
     std::lock_guard<std::mutex> lock(g_sdTexMutex);
+    // Keep g_sdTexBound intact so single-effect reloads never skip unbind before destroy_resource_view().
     g_sdTexDirty = true;
-    g_sdTexBound = false;
 }
 
 static inline void OnStageTextureDestroyRuntimeOrSwapchain(effect_runtime *runtime, device *dev)

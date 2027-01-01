@@ -383,6 +383,97 @@ public static class PresetComposer
         return string.Join(newline, outLines);
     }
 
+    public static bool IsMasterPresetPath(string? path) =>
+        !string.IsNullOrWhiteSpace(path)
+        && Path.GetFileName(path.Trim()).Equals("LumiaStudio_Master.ini", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Returns true if a trimmed INI root line matches ReShade's per-technique hotkey pattern:
+    /// <c>Key&lt;Technique&gt;@&lt;Effect.fx&gt;=...</c>.
+    /// </summary>
+    public static bool IsRootTechniqueHotkeyLine(string trimmedLine)
+    {
+        if (string.IsNullOrEmpty(trimmedLine) || trimmedLine.Length < 7)
+            return false;
+        if (!trimmedLine.StartsWith("Key", StringComparison.OrdinalIgnoreCase))
+            return false;
+        int eqIdx = trimmedLine.IndexOf('=');
+        if (eqIdx <= 4)
+            return false;
+        int atIdx = trimmedLine.IndexOf('@', 3, eqIdx - 3);
+        // Must have non-empty technique name after "Key" and non-empty effect name after '@'
+        return atIdx > 3 && atIdx < eqIdx - 1;
+    }
+
+    /// <summary>
+    /// Removes all <c>Key&lt;Technique&gt;@&lt;Effect.fx&gt;=...</c> lines strictly in the root INI header
+    /// (before the first <c>[section]</c>), leaving Techniques=, TechniqueSorting=, PreprocessorDefinitions=,
+    /// and all <c>[*.fx]</c> sections completely untouched.
+    /// </summary>
+    public static string StripRootTechniqueHotkeys(string iniContent, out int removedCount)
+    {
+        removedCount = 0;
+        if (string.IsNullOrEmpty(iniContent))
+            return iniContent;
+
+        string newline = iniContent.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        string[] lines = iniContent.Replace("\r\n", "\n").Split('\n');
+        var outLines = new List<string>(lines.Length);
+        bool inRoot = true;
+
+        foreach (string line in lines)
+        {
+            string trimmed = line.Trim();
+            if (trimmed.StartsWith('[') && trimmed.EndsWith(']'))
+                inRoot = false;
+
+            if (inRoot && IsRootTechniqueHotkeyLine(trimmed))
+            {
+                removedCount++;
+                continue;
+            }
+
+            outLines.Add(line);
+        }
+
+        return removedCount > 0 ? string.Join(newline, outLines) : iniContent;
+    }
+
+    /// <summary>
+    /// Sanitizes <c>LumiaStudio_Master.ini</c> in place (atomic .tmp swap, UTF-8 no BOM) by stripping
+    /// any stray root-level <c>Key&lt;Tech&gt;@&lt;Effect.fx&gt;=</c> lines. Refuses non-Master preset paths.
+    /// </summary>
+    public static bool TrySanitizeMasterPresetHotkeys(string? iniPath, out int removedCount)
+    {
+        removedCount = 0;
+        if (string.IsNullOrWhiteSpace(iniPath) || !IsMasterPresetPath(iniPath) || !File.Exists(iniPath))
+            return false;
+
+        string tmpPath = string.Empty;
+        try
+        {
+            string fullPath = Path.GetFullPath(iniPath);
+            string original = File.ReadAllText(fullPath, Encoding.UTF8);
+            string cleaned  = StripRootTechniqueHotkeys(original, out removedCount);
+            if (removedCount <= 0)
+                return true;
+
+            tmpPath = fullPath + ".tmp";
+            File.WriteAllText(tmpPath, cleaned, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            File.Move(tmpPath, fullPath, overwrite: true);
+            tmpPath = string.Empty;
+            return true;
+        }
+        catch
+        {
+            if (!string.IsNullOrEmpty(tmpPath) && File.Exists(tmpPath))
+            {
+                try { File.Delete(tmpPath); } catch { }
+            }
+            return false;
+        }
+    }
+
     public static bool TryComposePresetFile(
         string sourceIniPath,
         PresetComposeOptions opts,
@@ -428,6 +519,8 @@ public static class PresetComposer
 
             string original = File.ReadAllText(srcFull, Encoding.UTF8);
             string composed = ComposePresetContent(original, opts, out summary);
+            if (IsMasterPresetPath(outputPath))
+                composed = StripRootTechniqueHotkeys(composed, out _);
 
             // Atomic write (.tmp -> move) to prevent partial writes racing with GShade AutoSavePreset
             tmpPath = outputPath + ".tmp";

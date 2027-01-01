@@ -45,7 +45,44 @@ struct EngineV2UniformCache
     float   camF[4]    = {};
 };
 static EngineV2UniformCache g_e2UniformCache = {};
-static std::atomic<DWORD>   g_renderThreadId{ 0 };
+static std::atomic<DWORD>   g_presentThreadId{ 0 };
+static HANDLE               g_singleInstanceMutex = nullptr;
+
+// Per-PID existence-only named mutex (bInitialOwner = FALSE):
+// - Blocks same-thread AND cross-thread duplicate bridge instances in the same FFXIV PID.
+// - CloseHandle() works cleanly from any thread without ReleaseMutex ownership issues,
+//   keeping Dalamud dev hot-reloads working seamlessly.
+static bool AcquireBridgeSingleInstanceLock()
+{
+    if (g_singleInstanceMutex != nullptr)
+        return true;
+
+    wchar_t mutexName[96] = {};
+    if (!MakePidMapName(mutexName, L"Local\\LumiaStudioBridgeActive"))
+        return false;
+
+    HANDLE h = CreateMutexW(nullptr, FALSE, mutexName);
+    if (h == nullptr)
+        return false;
+
+    if (GetLastError() == ERROR_ALREADY_EXISTS)
+    {
+        CloseHandle(h);
+        return false;
+    }
+
+    g_singleInstanceMutex = h;
+    return true;
+}
+
+static void ReleaseBridgeSingleInstanceLock()
+{
+    if (g_singleInstanceMutex != nullptr)
+    {
+        CloseHandle(g_singleInstanceMutex);
+        g_singleInstanceMutex = nullptr;
+    }
+}
 
 static void InvalidateEngineV2UniformCache()
 {
@@ -54,6 +91,7 @@ static void InvalidateEngineV2UniformCache()
 
 static void HandleRuntimeSwitch(effect_runtime *runtime)
 {
+    RequestPreUiReloadCooldown(12);
     ResetUniformCachesForRuntime(runtime);
     InvalidateEngineV2UniformCache();
     MarkGBufferBindingsDirtyForReload();
@@ -100,6 +138,8 @@ static void OnBridgeReloadedEffects(effect_runtime *runtime)
     CallbackGuard guard;
     if (!guard.entered) return;
 
+    // Pause Pre-UI injection briefly after any ReShade reload (manual overlay or Lumia Composer)
+    RequestPreUiReloadCooldown(12);
     OnReloadedEffects(runtime);
     OnPreUiReloadedEffects(runtime);
     OnComposerReloadedEffects(runtime);
@@ -116,6 +156,8 @@ static void OnBridgeSetCurrentPresetPath(effect_runtime *runtime, const char *)
 {
     CallbackGuard guard;
     if (!guard.entered || runtime == nullptr) return;
+    // Pause Pre-UI injection during manual ReShade overlay or Composer preset switches
+    RequestPreUiReloadCooldown(15);
     OnComposerPresetChanged(runtime);
 }
 
@@ -179,13 +221,8 @@ static void OnBeginEffects(effect_runtime *runtime, command_list *cmdList, resou
     CallbackGuard guard;
     if (!guard.entered || runtime == nullptr) return;
 
-    g_renderThreadId.store(GetCurrentThreadId(), std::memory_order_release);
-
     if (g_shuttingDown.load(std::memory_order_acquire))
-    {
-        PerformRenderThreadTeardown(runtime);
         return;
-    }
 
     if (runtime != g_lastRuntime)
         HandleRuntimeSwitch(runtime);
@@ -302,13 +339,10 @@ static void OnPresent(effect_runtime *runtime)
     CallbackGuard guard;
     if (!guard.entered || runtime == nullptr) return;
 
-    g_renderThreadId.store(GetCurrentThreadId(), std::memory_order_release);
+    g_presentThreadId.store(GetCurrentThreadId(), std::memory_order_release);
 
     if (g_shuttingDown.load(std::memory_order_acquire))
-    {
-        PerformRenderThreadTeardown(runtime);
         return;
-    }
 
     if (runtime != g_lastRuntime)
         HandleRuntimeSwitch(runtime);
@@ -333,6 +367,12 @@ static int32_t InitBridgeInternal(HMODULE addonMod, HMODULE reshadeMod)
         return 4; // Previous shutdown could not drain stalled render callback; refuse duplicate registration
     if (g_initialized.exchange(true, std::memory_order_seq_cst))
         return 3; // Already initialized
+
+    if (!AcquireBridgeSingleInstanceLock())
+    {
+        g_initialized.store(false, std::memory_order_seq_cst);
+        return 5; // Another LumiaStudioBridge instance is already active in this PID
+    }
 
     if (reshadeMod == nullptr)
     {
@@ -362,6 +402,7 @@ static int32_t InitBridgeInternal(HMODULE addonMod, HMODULE reshadeMod)
         }
         if (reshadeMod == nullptr)
         {
+            ReleaseBridgeSingleInstanceLock();
             g_initialized.store(false, std::memory_order_seq_cst);
             return foundAnyReshade ? 2 : 1; // 2 = ReShade without add-on support, 1 = No ReShade
         }
@@ -369,6 +410,7 @@ static int32_t InitBridgeInternal(HMODULE addonMod, HMODULE reshadeMod)
 
     if (!reshade::register_addon(addonMod, reshadeMod))
     {
+        ReleaseBridgeSingleInstanceLock();
         g_initialized.store(false, std::memory_order_seq_cst);
         return 2; // Add-on support disabled or ReShade API version older than required
     }
@@ -397,7 +439,8 @@ static int32_t InitBridgeInternal(HMODULE addonMod, HMODULE reshadeMod)
 
     g_shuttingDown.store(false, std::memory_order_seq_cst);
     g_renderTeardownDone.store(false, std::memory_order_seq_cst);
-    g_renderThreadId.store(0, std::memory_order_seq_cst);
+    g_presentThreadId.store(0, std::memory_order_seq_cst);
+    g_puiReloadCooldownFrames.store(0, std::memory_order_release);
     InvalidateEngineV2UniformCache();
     g_active.store(true, std::memory_order_seq_cst);
 
@@ -423,27 +466,14 @@ static void ShutdownBridgeInternal()
     if (g_shuttingDown.exchange(true, std::memory_order_seq_cst))
         return; // Already shutting down
 
-    // 1. Disable Engine v2.0 features & safely reset uniforms / detach ReShade SRVs on the render thread.
-    //    Dalamud calls Plugin.Dispose() -> HSBridge_Shutdown() directly on the game/render thread,
-    //    so waiting for OnPresent on the same thread would stall and skip SRV unbinding (causing a
-    //    dangling-SRV Access Violation on the next SwapChain::Present!).
+    // 1. Immediately disable Engine v2.0 features, block new callback entries (seq_cst Dekker barrier),
+    //    and detach all ReShade events BEFORE touching effect_runtime* so RenderThread cannot race us.
     g_hdrEnabled.store(false, std::memory_order_release);
     g_gbEnabled.store(false, std::memory_order_release);
     g_puiEnabled.store(false, std::memory_order_release);
     g_e2CaptureState.store(0, std::memory_order_release);
+    RequestPreUiReloadCooldown(30);
 
-    const DWORD renderTid = g_renderThreadId.load(std::memory_order_acquire);
-    if (renderTid != 0 && renderTid == GetCurrentThreadId())
-    {
-        PerformRenderThreadTeardown(g_lastRuntime);
-    }
-    else
-    {
-        for (int i = 0; i < 100 && !g_renderTeardownDone.load(std::memory_order_acquire); ++i)
-            Sleep(1);
-    }
-
-    // 2. Block new callback entries (seq_cst Dekker barrier) & detach all ReShade events
     g_active.store(false, std::memory_order_seq_cst);
 
     SyncEngineV2OnDemandHooks(false, false);
@@ -458,21 +488,31 @@ static void ShutdownBridgeInternal()
     reshade::unregister_event<reshade::addon_event::reshade_set_current_preset_path>(OnBridgeSetCurrentPresetPath);
     reshade::unregister_event<reshade::addon_event::reshade_reloaded_effects>(OnBridgeReloadedEffects);
 
-    // 3. Drain any in-flight render-thread callbacks BEFORE unregistering addon or unmapping SHM
-    for (int i = 0; i < 1000 && g_inCallback.load(std::memory_order_seq_cst) > 0; ++i)
+    // 2. Bounded drain (max 100 ms) of any in-flight RenderThread / Present callbacks.
+    //    Never wait unbounded here: in FFXIV, Main Thread (PostTick) and RenderThread synchronize per-frame.
+    for (int i = 0; i < 100 && g_inCallback.load(std::memory_order_seq_cst) > 0; ++i)
         Sleep(1);
 
     const bool drained = (g_inCallback.load(std::memory_order_seq_cst) == 0);
     if (!drained)
     {
         // A render-thread callback is stalled (e.g. heavy shader compile / GPU hang).
-        // Mark abandoned & keep g_initialized=true so a subsequent HSBridge_Init() cannot
-        // double-register the addon or race with the still-mapped shared memory.
+        // Mark abandoned, keep g_initialized=true and keep the single-instance lock held so
+        // no new instance collides with the still-active callback / live SRVs / mapped SHM.
         g_abandoned.store(true, std::memory_order_seq_cst);
         return;
     }
 
-    // 4. Destroy GPU views/textures (no effect_runtime* access from shutdown thread) & unregister addon
+    // 3. Zero callbacks are in flight now. If we are on the Present/Main thread (normal Dalamud
+    //    Plugin.Dispose() path), safely unbind all ReShade SRVs and zero Engine v2 uniforms before
+    //    destroying GPU resources. Off-thread callers skip effect_runtime* access and keep bound SRVs alive.
+    const DWORD presentTid = g_presentThreadId.load(std::memory_order_acquire);
+    if (g_lastRuntime != nullptr && presentTid != 0 && presentTid == GetCurrentThreadId())
+    {
+        PerformRenderThreadTeardown(g_lastRuntime);
+    }
+
+    // 4. Destroy GPU views/textures (guarded by !bound flags if teardown was skipped) & unregister addon
     ShutdownHdrExrExporter();
     ShutdownColorLutLiveBaker();
     ShutdownLiveHistogramCapture();
@@ -528,9 +568,10 @@ static void ShutdownBridgeInternal()
     CloseComposerSharedMemory();
     CloseComposerParamSharedMemory();
 
-    g_renderThreadId.store(0, std::memory_order_seq_cst);
+    g_presentThreadId.store(0, std::memory_order_seq_cst);
     g_shuttingDown.store(false, std::memory_order_seq_cst);
     g_initialized.store(false, std::memory_order_seq_cst);
+    ReleaseBridgeSingleInstanceLock();
 }
 
 // Explicit exports used by Lumia Studio Dalamud plugin (safe outside Loader Lock)
@@ -599,6 +640,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID)
         g_puiEnabled.store(false, std::memory_order_release);
         g_e2CaptureState.store(0, std::memory_order_release);
         g_active.store(false, std::memory_order_seq_cst);
+        ReleaseBridgeSingleInstanceLock();
         break;
     }
     return TRUE;

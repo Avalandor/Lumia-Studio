@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using LumiaStudio.UI;
@@ -7,11 +8,175 @@ namespace LumiaStudio;
 public sealed partial class Plugin
 {
     // ========================================================================
+    //  SPATIAL GLASS MORPH TRANSITION (MAIN WINDOW <-> FLOATING MINI BAR)
+    //  Option 1: 240 ms EaseInOutCubic frosted-glass morph shell (zero reflow!)
+    // ========================================================================
+    private readonly WindowMorphState _windowMorph = new();
+    private long _lastMorphTimestamp;
+    private bool _hasMainWinRect;
+    private MorphWindowRect _lastMainWinRect;
+    private bool _hasMiniBarRect;
+    private MorphWindowRect _lastMiniBarRect;
+
+    private MorphWindowRect GetFallbackMainWinRect()
+    {
+        var vp = ImGui.GetMainViewport();
+        Vector2 sz = new(580f, 790f);
+        Vector2 pos = new(vp.Pos.X + (vp.Size.X - sz.X) * 0.5f, vp.Pos.Y + MathF.Max(40f, (vp.Size.Y - sz.Y) * 0.5f));
+        return new MorphWindowRect(pos, sz, 8f);
+    }
+
+    private MorphWindowRect GetFallbackMiniBarRect()
+    {
+        var vp = ImGui.GetMainViewport();
+        Vector2 sz = new(590f, 70f);
+        Vector2 pos = new(vp.Pos.X + (vp.Size.X - sz.X) * 0.5f, vp.Pos.Y + 42f);
+        return new MorphWindowRect(pos, sz, 11f);
+    }
+
+    private void TransitionToMiniBar()
+    {
+        bool shouldMorph = (_windowOpen && !_miniBarOpen) || _windowMorph.IsActive;
+        _miniBarOpen = true;
+        _windowOpen = false;
+        if (shouldMorph)
+        {
+            MorphWindowRect src = _hasMainWinRect ? _lastMainWinRect : GetFallbackMainWinRect();
+            MorphWindowRect dst = _hasMiniBarRect ? _lastMiniBarRect : GetFallbackMiniBarRect();
+            _windowMorph.Start(WindowMorphDirection.MainToMini, src, dst, destinationRectPending: !_hasMiniBarRect);
+            _lastMorphTimestamp = Stopwatch.GetTimestamp();
+        }
+        else
+        {
+            _windowMorph.Cancel();
+        }
+    }
+
+    private void TransitionToMainWindow(int? targetWorkspace = null)
+    {
+        if (targetWorkspace.HasValue)
+        {
+            _workspaceMode = targetWorkspace.Value;
+            if (_workspaceMode == 5)
+                _composerView.OnEnteredWorkspace(_composerIpc);
+        }
+
+        bool shouldMorph = (_miniBarOpen && !_windowOpen) || _windowMorph.IsActive;
+        _windowOpen = true;
+        _miniBarOpen = false;
+        if (shouldMorph)
+        {
+            MorphWindowRect src = _hasMiniBarRect ? _lastMiniBarRect : GetFallbackMiniBarRect();
+            MorphWindowRect dst = _hasMainWinRect ? _lastMainWinRect : GetFallbackMainWinRect();
+            _windowMorph.Start(WindowMorphDirection.MiniToMain, src, dst, destinationRectPending: !_hasMainWinRect);
+            _lastMorphTimestamp = Stopwatch.GetTimestamp();
+        }
+        else
+        {
+            _windowMorph.Cancel();
+        }
+    }
+
+    private void AdvanceWindowMorph()
+    {
+        long now = Stopwatch.GetTimestamp();
+        double dt = _lastMorphTimestamp > 0
+            ? (double)(now - _lastMorphTimestamp) / Stopwatch.Frequency
+            : 0.0;
+        _lastMorphTimestamp = now;
+
+        if (_windowMorph.IsActive)
+            _windowMorph.Advance(dt);
+    }
+
+    private void DrawWindowMorphShell()
+    {
+        if (!_windowMorph.IsActive)
+            return;
+
+        float shellAlpha = _windowMorph.GetShellAlpha();
+        if (shellAlpha <= 0.005f)
+            return;
+
+        MorphWindowRect cur = _windowMorph.GetCurrentShellRect();
+        Vector2 p0 = cur.Pos;
+        Vector2 p1 = cur.Pos + cur.Size;
+        float r = MathF.Max(2f, cur.Rounding);
+
+        var dl = ImGui.GetForegroundDrawList();
+        var pal = StudioTheme.ActivePalette;
+        int accentMode = _windowMorph.Direction == WindowMorphDirection.MainToMini
+            ? (_config.CompanionMode ? 5 : _workspaceMode)
+            : _workspaceMode;
+        Vector4 acc = StudioTheme.GetWorkspaceAccent(accentMode);
+
+        // Soft layered drop shadow behind the morphing glass card
+        float shadowAlpha = (pal.IsLight ? 0.18f : 0.34f) * shellAlpha;
+        dl.AddRectFilled(
+            p0 + new Vector2(-2f, 4f),
+            p1 + new Vector2(2f, 10f),
+            ImGui.ColorConvertFloat4ToU32(new Vector4(0f, 0f, 0f, shadowAlpha * 0.55f)),
+            r + 3f);
+        dl.AddRectFilled(
+            p0 + new Vector2(0f, 2f),
+            p1 + new Vector2(0f, 5f),
+            ImGui.ColorConvertFloat4ToU32(new Vector4(0f, 0f, 0f, shadowAlpha)),
+            r + 1f);
+
+        // Frosted glass body matching active Dark/Light theme and user WindowBgAlpha
+        float bgAlpha = Math.Clamp(_config.WindowBgAlpha, 0.72f, 0.98f) * shellAlpha;
+        Vector3 bg = pal.WinBg;
+        dl.AddRectFilled(
+            p0,
+            p1,
+            ImGui.ColorConvertFloat4ToU32(new Vector4(bg.X, bg.Y, bg.Z, bgAlpha)),
+            r);
+
+        // Subtle ambient accent wash across top strip (clipped cleanly inside rounded bounds)
+        float washH = MathF.Min(cur.Size.Y * 0.45f, 54f);
+        if (washH > 6f)
+        {
+            uint topTint = ImGui.ColorConvertFloat4ToU32(new Vector4(acc.X, acc.Y, acc.Z, (pal.IsLight ? 0.14f : 0.16f) * shellAlpha));
+            uint botTint = ImGui.ColorConvertFloat4ToU32(new Vector4(acc.X, acc.Y, acc.Z, 0f));
+            dl.PushClipRect(p0 + new Vector2(1f, 1f), p1 - new Vector2(1f, 1f), true);
+            dl.AddRectFilledMultiColor(
+                p0 + new Vector2(1f, 1f),
+                new Vector2(p1.X - 1f, p0.Y + washH),
+                topTint, topTint, botTint, botTint);
+            dl.PopClipRect();
+        }
+
+        // Crisp 1px top specular glass highlight
+        float specPad = MathF.Min(r + 2f, cur.Size.X * 0.25f);
+        dl.AddLine(
+            new Vector2(p0.X + specPad, p0.Y + 1.5f),
+            new Vector2(p1.X - specPad, p0.Y + 1.5f),
+            ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 1f, 1f, (pal.IsLight ? 0.65f : 0.24f) * shellAlpha)),
+            1.0f);
+
+        // Soft outer accent halo + crisp glowing border
+        dl.AddRect(
+            p0 - new Vector2(1f, 1f),
+            p1 + new Vector2(1f, 1f),
+            ImGui.ColorConvertFloat4ToU32(new Vector4(acc.X, acc.Y, acc.Z, (pal.IsLight ? 0.22f : 0.26f) * shellAlpha)),
+            r + 1f,
+            ImDrawFlags.None,
+            3.0f);
+        dl.AddRect(
+            p0,
+            p1,
+            ImGui.ColorConvertFloat4ToU32(new Vector4(acc.X, acc.Y, acc.Z, (pal.IsLight ? 0.78f : 0.85f) * shellAlpha)),
+            r,
+            ImDrawFlags.None,
+            1.5f);
+    }
+
+    // ========================================================================
     //  FLOATING MINI BAR (OPTION 3 — FRAMELESS SPLIT-ROW GLASS CAPSULE)
     //  Row 1: Drag Grip · All Module Toggles · Shaders & Bridge Pills · Expand/Close
     //  Row 2: Studio <-> Companion Mode Switch · Quick Preset Composer (< / Dropdown / >) · Reload
     // ========================================================================
-    private void DrawMiniBarWindow()
+    private void DrawMiniBarWindow(float alphaOverride = 1f, bool suppressInputs = false, bool isMorphProxy = false)
     {
         using var theme = StudioTheme.Push(_config.CompanionMode ? 5 : 0, _config.WindowBgAlpha);
 
@@ -19,6 +184,7 @@ public sealed partial class Plugin
         Vector2 defaultPos = new(vp.Pos.X + (vp.Size.X - 580f) * 0.5f, vp.Pos.Y + 42f);
         ImGui.SetNextWindowPos(defaultPos, ImGuiCond.FirstUseEver);
 
+        ImGui.PushStyleVar(ImGuiStyleVar.Alpha, Math.Clamp(alphaOverride, 0f, 1f));
         ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 11f);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(10f, 8f));
         ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 1.0f);
@@ -29,8 +195,13 @@ public sealed partial class Plugin
                   | ImGuiWindowFlags.AlwaysAutoResize
                   | ImGuiWindowFlags.NoScrollbar
                   | ImGuiWindowFlags.NoScrollWithMouse;
+        if (suppressInputs)
+            flags |= ImGuiWindowFlags.NoInputs | ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoBringToFrontOnFocus;
 
-        bool open = ImGui.Begin("###LumiaStudioMiniBar", ref _miniBarOpen, flags);
+        bool dummyOpen = true;
+        bool open = isMorphProxy
+            ? ImGui.Begin("###LumiaStudioMiniBar", ref dummyOpen, flags)
+            : ImGui.Begin("###LumiaStudioMiniBar", ref _miniBarOpen, flags);
         try
         {
             if (open)
@@ -43,7 +214,18 @@ public sealed partial class Plugin
                 float clampedX = Math.Clamp(winPos.X, vp.Pos.X + 4f, MathF.Max(vp.Pos.X + 4f, vp.Pos.X + vp.Size.X - winSize.X - 4f));
                 float clampedY = Math.Clamp(winPos.Y, vp.Pos.Y + 4f, MathF.Max(vp.Pos.Y + 4f, vp.Pos.Y + vp.Size.Y - winSize.Y - 4f));
                 if (MathF.Abs(clampedX - winPos.X) > 1f || MathF.Abs(clampedY - winPos.Y) > 1f)
-                    ImGui.SetWindowPos(new Vector2(clampedX, clampedY), ImGuiCond.Always);
+                {
+                    winPos = new Vector2(clampedX, clampedY);
+                    ImGui.SetWindowPos(winPos, ImGuiCond.Always);
+                }
+
+                if (winSize.X > 40f && winSize.Y > 20f)
+                {
+                    _lastMiniBarRect = new MorphWindowRect(winPos, winSize, 11f);
+                    _hasMiniBarRect = true;
+                    if (_windowMorph.IsActive && _windowMorph.Direction == WindowMorphDirection.MainToMini && _windowMorph.DestinationRectPending)
+                        _windowMorph.RefineDestination(_lastMiniBarRect);
+                }
 
                 var dl = ImGui.GetWindowDrawList();
                 var pal = StudioTheme.ActivePalette;
@@ -157,13 +339,13 @@ public sealed partial class Plugin
                 ImGui.SameLine(0, 6);
                 if (DrawMiniBarExpandButton("##mb_expand", btnSize))
                 {
-                    _miniBarOpen = false;
-                    _windowOpen = true;
+                    TransitionToMainWindow();
                 }
 
                 ImGui.SameLine(0, 3);
                 if (DrawMiniBarCloseButton("##mb_close", new Vector2(20f, 24f)))
                 {
+                    _windowMorph.Cancel();
                     _miniBarOpen = false;
                 }
 
@@ -224,7 +406,7 @@ public sealed partial class Plugin
         finally
         {
             ImGui.End();
-            ImGui.PopStyleVar(3);
+            ImGui.PopStyleVar(4);
         }
     }
 
@@ -276,10 +458,7 @@ public sealed partial class Plugin
                 break;
             case MixMatchConflictFlags.VerticalPreviewNotLast:
                 if (!_config.CompanionMode) SwitchToCompanionMode();
-                _composerView.OnEnteredWorkspace(_composerIpc);
-                _miniBarOpen = false;
-                _windowOpen = true;
-                _workspaceMode = 5;
+                TransitionToMainWindow(targetWorkspace: 5);
                 break;
         }
     }
@@ -550,9 +729,7 @@ public sealed partial class Plugin
 
         if (bridgeClicked && !bridgeReady)
         {
-            _miniBarOpen = false;
-            _windowOpen = true;
-            _workspaceMode = 3;
+            TransitionToMainWindow(targetWorkspace: 3);
         }
     }
 

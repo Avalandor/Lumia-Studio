@@ -1,5 +1,7 @@
 using System.IO.MemoryMappedFiles;
 using System.Numerics;
+using System.Runtime.InteropServices;
+using System.Threading;
 using LumiaStudio;
 using LumiaStudio.Optics;
 
@@ -1206,6 +1208,50 @@ RunTest("Optics: Star Trails RejectMoonGlow & TimeLapseConflictDetector midnight
     Assert(!det.HasConflict && string.IsNullOrEmpty(det.ConflictReason), "Reset must clear conflict state");
 });
 
+RunTest("UI: WindowMorphState Spatial Glass Morph easing, alpha & mid-flight reversal", () =>
+{
+    var m = new WindowMorphState();
+    Assert(!m.IsActive && m.GetIncomingAlpha() == 1f && m.GetShellAlpha() == 0f, "Idle morph state must be transparent");
+
+    var mainRect = new MorphWindowRect(new Vector2(600f, 120f), new Vector2(580f, 790f), 8f);
+    var miniRect = new MorphWindowRect(new Vector2(400f, 42f), new Vector2(590f, 70f), 11f);
+    m.Start(WindowMorphDirection.MainToMini, mainRect, miniRect, destinationRectPending: true, durationSeconds: 0.240);
+
+    Assert(m.IsActive && m.Direction == WindowMorphDirection.MainToMini && m.DestinationRectPending, "Start must initialize MainToMini");
+    AssertClose(m.GetOutgoingAlpha(), 1.0, 0.01, "t=0 outgoing must be opaque");
+    AssertClose(m.GetIncomingAlpha(), 0.0, 0.01, "t=0 incoming must be hidden");
+
+    // Refine exact imgui.ini destination on first probe frame
+    var exactMini = new MorphWindowRect(new Vector2(420f, 36f), new Vector2(602f, 72f), 11f);
+    m.RefineDestination(exactMini);
+    Assert(!m.DestinationRectPending && m.Destination == exactMini, "RefineDestination must lock exact rect");
+
+    // Mid-flight at 50% (two 60 ms ticks = 0.120s): outgoing gone, shell opaque, incoming not yet started
+    Assert(m.Advance(0.060), "Morph must remain active at 25%");
+    Assert(m.Advance(0.060), "Morph must remain active at 50%");
+    AssertClose(m.GetOutgoingAlpha(), 0.0, 0.001, "Outgoing must be fully faded by 50%");
+    AssertClose(m.GetShellAlpha(), 1.0, 0.001, "Glass shell must be fully visible at 50%");
+    AssertClose(m.GetIncomingAlpha(), 0.0, 0.001, "Incoming must still be hidden at 50%");
+    var midRect = m.GetCurrentShellRect();
+    AssertClose(midRect.Pos.X, (600f + 420f) * 0.5f, 0.5, "EaseInOutCubic(0.5) must be centered");
+
+    // Mid-flight reversal back to Main Window starts seamlessly from current live shell rect!
+    m.Start(WindowMorphDirection.MiniToMain, miniRect, mainRect, durationSeconds: 0.240);
+    Assert(m.Direction == WindowMorphDirection.MiniToMain, "Reversal must switch to MiniToMain");
+    AssertClose(m.Source.Pos.X, midRect.Pos.X, 0.5, "Reversal must start from live interpolated shell pos");
+    AssertClose(m.Source.Size.Y, midRect.Size.Y, 0.5, "Reversal must start from live interpolated shell height");
+
+    // Near end (85% = three 68 ms ticks = 0.204s): incoming fading in, shell melting out
+    Assert(m.Advance(0.068), "Morph must stay active at 28%");
+    Assert(m.Advance(0.068), "Morph must stay active at 57%");
+    Assert(m.Advance(0.068), "Morph must stay active at 85%");
+    Assert(m.GetIncomingAlpha() > 0.5f && m.GetShellAlpha() < 0.75f, "At 85% incoming fades in while shell melts out");
+
+    // Finish cleanly
+    Assert(!m.Advance(0.050), "Morph must complete past duration");
+    Assert(!m.IsActive && m.GetShellAlpha() == 0f && m.GetIncomingAlpha() == 1f, "Completed morph must clean up");
+});
+
 RunTest("IPC & Preset: ColorBridgeIpc Optical Convolution PSF zero-ABI-break packing & JSON roundtrip", () =>
 {
     var state = new ColorState();
@@ -1427,6 +1473,140 @@ RunTest("IPC: LiveHistogramBridgeIpc Enabled gate, bin poll & Dispose", () =>
     Assert(raw.Enabled == 0u && !ipc.HasLiveData, "SetEnabled(false) must clear Enabled=0 and HasLiveData");
 });
 
+// ----------------------------------------------------------------------------
+// 31. EmbeddedBridgeLoader (Content-Hash Auto-Prune & Native Per-PID Single-Instance Guard)
+// ----------------------------------------------------------------------------
+RunTest("Bridge: EmbeddedBridgeLoader SHA-256 auto-prune & per-PID single-instance guard", () =>
+{
+    string tmpDir = Path.Combine(Path.GetTempPath(), $"lumia_bridge_test_{Guid.NewGuid():N}");
+    Directory.CreateDirectory(tmpDir);
+    try
+    {
+        string activeBin = Path.Combine(tmpDir, "source.addon64");
+        File.WriteAllBytes(activeBin, [0x4C, 0x55, 0x4D, 0x49, 0x41, 0x01, 0x03, 0x08]);
+        string hash1 = EmbeddedBridgeLoader.ComputeShortContentHash(activeBin);
+        string hash2 = EmbeddedBridgeLoader.ComputeShortContentHash(activeBin);
+        Assert(hash1.Length == 8 && hash1 == hash2, $"Deterministic 8-hex SHA-256 expected, got '{hash1}'");
+
+        string activeName = EmbeddedBridgeLoader.BuildShadowFileName("1.3.8", hash1);
+        string cacheDir   = Path.Combine(tmpDir, "bridge_cache");
+        Directory.CreateDirectory(cacheDir);
+
+        string activePath = Path.Combine(cacheDir, activeName);
+        string stale1     = Path.Combine(cacheDir, "lumiabridge_1.3.8_deadbeef.addon64");
+        string stale2     = Path.Combine(cacheDir, "lumiabridge_1.3.7_cafebabe.addon64");
+        File.Copy(activeBin, activePath, overwrite: true);
+        File.WriteAllBytes(stale1, [1, 2, 3]);
+        File.WriteAllBytes(stale2, [4, 5, 6]);
+
+        int deleted = EmbeddedBridgeLoader.PruneStaleCacheFiles(cacheDir, activeName);
+        Assert(deleted == 2, $"Expected 2 stale cache files pruned, got {deleted}");
+        Assert(File.Exists(activePath), "Active hashed bridge file must be preserved");
+        Assert(!File.Exists(stale1) && !File.Exists(stale2), "All stale bridge cache files must be deleted");
+
+        // Verify native C++ Bridge per-PID single-instance mutex when binary is available
+        string bridgeBin = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "Bridge", "out", "LumiaStudioBridge.addon64"));
+        if (File.Exists(bridgeBin))
+        {
+            string shadowCopy = Path.Combine(cacheDir, "lumiabridge_test_guard.addon64");
+            File.Copy(bridgeBin, shadowCopy, overwrite: true);
+            nint handle = NativeLibrary.Load(shadowCopy);
+            try
+            {
+                nint initPtr = NativeLibrary.GetExport(handle, "HSBridge_Init");
+                var initFn   = Marshal.GetDelegateForFunctionPointer<NativeInitBridgeFn>(initPtr);
+
+                string mutexName = $@"Local\LumiaStudioBridgeActive_{Environment.ProcessId}";
+                using (var holder = new Mutex(initiallyOwned: false, name: mutexName, out bool createdNew))
+                {
+                    Assert(createdNew, "Test holder must create fresh per-PID mutex");
+                    int rcBlocked = initFn();
+                    Assert(rcBlocked == 5, $"Expected HSBridge_Init() == 5 while per-PID mutex is held, got {rcBlocked}");
+                }
+
+                // After holder closes the mutex, HSBridge_Init must acquire lock, detect NoReShade (rc==1),
+                // and cleanly release the lock on failure so a second call also returns 1 (not 5).
+                int rcAfterRelease = initFn();
+                Assert(rcAfterRelease == 1, $"Expected HSBridge_Init() == 1 (NoReShade) after mutex released, got {rcAfterRelease}");
+                int rcRetry = initFn();
+                Assert(rcRetry == 1, $"Expected failure path to release per-PID mutex cleanly, got {rcRetry}");
+            }
+            finally
+            {
+                NativeLibrary.Free(handle);
+            }
+        }
+    }
+    finally
+    {
+        try { Directory.Delete(tmpDir, recursive: true); } catch { }
+    }
+});
+
+// ----------------------------------------------------------------------------
+// 32. PresetComposer (Master INI Root Hotkey Auto-Strip) & PresetHotkeyGuard
+// ----------------------------------------------------------------------------
+RunTest("Composer: Auto-strip root Key<Tech>@<Fx>= in LumiaStudio_Master.ini & Passive Hotkey Conflict Guard", () =>
+{
+    string masterSample =
+        "PreprocessorDefinitions=LUMIA_SSGI_RES_SCALE=1\r\n" +
+        "KeyBloomAndLensFlares@Bloom.fx=114,0,1,0\r\n" +
+        "KeyADOF@qUINT_dof.fx=118,0,0,0\r\n" +
+        "KeyCinematicDOF@CinematicDOF.fx=119,1,0,0\r\n" +
+        "Techniques=Lumia_StudioLight@Lumia_StudioLight.fx,Lumia_ColorStudio@Lumia_ColorStudio.fx\r\n" +
+        "TechniqueSorting=Lumia_StudioLight@Lumia_StudioLight.fx,Lumia_ColorStudio@Lumia_ColorStudio.fx\r\n" +
+        "\r\n" +
+        "[Bloom.fx]\r\n" +
+        "KeyInsideSection@Bloom.fx=114,0,1,0\r\n" +
+        "fBloomAmount=1.250000\r\n";
+
+    string stripped = PresetComposer.StripRootTechniqueHotkeys(masterSample, out int removedMaster);
+    Assert(removedMaster == 3, $"Expected 3 root technique hotkeys stripped, got {removedMaster}");
+    Assert(!stripped.Contains("KeyBloomAndLensFlares@Bloom.fx"), "Root KeyBloomAndLensFlares must be stripped");
+    Assert(!stripped.Contains("KeyADOF@qUINT_dof.fx"), "Root KeyADOF must be stripped");
+    Assert(!stripped.Contains("KeyCinematicDOF@CinematicDOF.fx"), "Root KeyCinematicDOF must be stripped");
+    Assert(stripped.Contains("PreprocessorDefinitions=LUMIA_SSGI_RES_SCALE=1"), "PreprocessorDefinitions must be preserved");
+    Assert(stripped.Contains("Techniques=Lumia_StudioLight@Lumia_StudioLight.fx"), "Techniques= must be preserved");
+    Assert(stripped.Contains("TechniqueSorting=Lumia_StudioLight@Lumia_StudioLight.fx"), "TechniqueSorting= must be preserved");
+    Assert(stripped.Contains("KeyInsideSection@Bloom.fx=114,0,1,0"), "Section [*.fx] body must never be modified");
+
+    // ReShade.ini [INPUT] parsing (handles both 1 and 16 modifier flags, ignores vk == 0)
+    string reshadeIni =
+        "[GENERAL]\r\nPresetPath=.\\gshade-presets\\Test.ini\r\n" +
+        "[INPUT]\r\n" +
+        "KeyEffects=114,0,1,0\r\n" +
+        "KeyOverlay=113,0,16,0\r\n" +
+        "KeyReload=0,0,0,0\r\n";
+
+    var globals = PresetHotkeyGuard.ParseReShadeGlobalHotkeys(reshadeIni);
+    Assert(globals.KeyEffects == new ReShadeHotkey(114, 0, 1, 0), "KeyEffects must parse to Shift+F3");
+    Assert(globals.KeyOverlay == new ReShadeHotkey(113, 0, 1, 0), "KeyOverlay with flag 16 must normalize to Shift+F2");
+    Assert(!globals.KeyReload.IsValid, "KeyReload with vk=0 must be ignored");
+    Assert(PresetHotkeyGuard.FormatHotkeyLabel(globals.KeyEffects) == "Shift+F3", "Shift+F3 formatting mismatch");
+
+    // External preset passive conflict detection & selective removal
+    string extPreset =
+        "KeyBloomAndLensFlares@Bloom.fx=114,0,1,0\r\n" +
+        "KeySafeToggle@Other.fx=120,0,0,0\r\n" +
+        "KeyOverlayClash@Overlay.fx=113,0,1,0\r\n" +
+        "Techniques=BloomAndLensFlares@Bloom.fx\r\n" +
+        "[Bloom.fx]\r\n" +
+        "fBloomAmount=1.340000\r\n";
+
+    var conflicts = PresetHotkeyGuard.FindHotkeyConflictsInContent(extPreset, globals);
+    Assert(conflicts.Count == 2, $"Expected 2 conflicts, got {conflicts.Count}");
+    Assert(conflicts[0].Technique == "BloomAndLensFlares" && conflicts[0].EffectFile == "Bloom.fx", "First conflict metadata mismatch");
+    Assert(conflicts[0].GlobalActionLabel == "Global Effect Toggle", "First conflict global label mismatch");
+    Assert(PresetHotkeyGuard.FormatConflictSummary(conflicts).Contains("Shift+F3 is bound to Global Effect Toggle and BloomAndLensFlares [Bloom.fx]"), "Conflict summary text mismatch");
+
+    string cleared = PresetHotkeyGuard.RemoveConflictingHotkeysFromContent(extPreset, conflicts, out int clearedCount);
+    Assert(clearedCount == 2, $"Expected 2 conflicting keys removed, got {clearedCount}");
+    Assert(!cleared.Contains("KeyBloomAndLensFlares@Bloom.fx"), "Conflicting Bloom hotkey must be removed");
+    Assert(!cleared.Contains("KeyOverlayClash@Overlay.fx"), "Conflicting Overlay hotkey must be removed");
+    Assert(cleared.Contains("KeySafeToggle@Other.fx=120,0,0,0"), "Non-conflicting hotkey must be preserved");
+    Assert(cleared.Contains("fBloomAmount=1.340000"), "Shader parameters must remain untouched");
+});
+
 LocalDevTestHooks.Invoke(RunTest, Assert);
 
 Console.WriteLine();
@@ -1440,3 +1620,6 @@ internal static partial class LocalDevTestHooks
 
     static partial void RunLocalDevTests(Action<string, Action> runTest, Action<bool, string> assert);
 }
+
+[UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+internal delegate int NativeInitBridgeFn();

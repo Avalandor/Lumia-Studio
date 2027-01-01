@@ -118,6 +118,10 @@ static void InvalidatePreUiKeepUiTechCache()
 
 static void OnPreUiReloadedEffects(effect_runtime *runtime)
 {
+    // Yield Pre-UI for ~12 Present frames after any ReShade reload (manual or Composer)
+    // so all textures, pipelines, and bound SRVs settle cleanly on the Present thread.
+    RequestPreUiReloadCooldown(12);
+    ResetPreUiPerFrameState();
     InvalidatePreUiKeepUiTechCache();
     if (runtime != nullptr)
     {
@@ -168,6 +172,7 @@ static void RefreshPreUiBackbuffers(effect_runtime *runtime)
 static void ShutdownPreUiInjector()
 {
     g_puiEnabled.store(false, std::memory_order_release);
+    g_puiReloadCooldownFrames.store(0, std::memory_order_release);
     std::lock_guard<std::mutex> lock(g_puiRuntimeMutex);
     DestroyPreUiCachedViewsLocked();
     InvalidatePreUiKeepUiTechCache();
@@ -232,7 +237,10 @@ static bool GetOrCreatePreUiBackbufferViews(
     if (dev == nullptr || backbuffer.handle == 0)
         return false;
 
-    std::lock_guard<std::mutex> lock(g_puiRuntimeMutex);
+    // Non-blocking lock on RenderThread: never stall behind Present-thread refresh/teardown
+    std::unique_lock<std::mutex> lock(g_puiRuntimeMutex, std::try_to_lock);
+    if (!lock.owns_lock())
+        return false;
     if (g_puiDevice != dev)
     {
         DestroyPreUiCachedViewsLocked();
@@ -339,7 +347,11 @@ static void NotifyPreUiDraw()
 static void ProcessPreUiBindRenderTargets(
     command_list *cmd_list, uint32_t count, const resource_view *rtvs, resource_view dsv)
 {
-    if (!g_puiEnabled.load(std::memory_order_relaxed) || g_e2InReShadeRender || g_puiInjectedThisFrame)
+    if (!g_puiEnabled.load(std::memory_order_relaxed) ||
+        g_shuttingDown.load(std::memory_order_acquire) ||
+        g_puiReloadCooldownFrames.load(std::memory_order_acquire) > 0 ||
+        g_e2InReShadeRender ||
+        g_puiInjectedThisFrame)
         return;
     if (cmd_list == nullptr)
         return;
@@ -359,11 +371,17 @@ static void ProcessPreUiBindRenderTargets(
 
         effect_runtime *rt = nullptr;
         {
-            std::lock_guard<std::mutex> lock(g_puiRuntimeMutex);
+            // Non-blocking lock on RenderThread: yield to Present if runtime is currently transitioning
+            std::unique_lock<std::mutex> lock(g_puiRuntimeMutex, std::try_to_lock);
+            if (!lock.owns_lock())
+                return;
             rt = g_puiRuntime;
         }
 
-        if (rt != nullptr && rt->get_effects_state())
+        if (rt != nullptr &&
+            !g_shuttingDown.load(std::memory_order_acquire) &&
+            g_puiReloadCooldownFrames.load(std::memory_order_acquire) <= 0 &&
+            rt->get_effects_state())
         {
             resource_view rtvNonSrgb = { 0 };
             resource_view rtvSrgb    = { 0 };
@@ -491,8 +509,22 @@ static uint32_t FinalizePreUiOnPresent(
             g_puiKeepUiConflict = DetectKeepUiTechniqueEnabledCached(runtime);
     }
 
+    // Tick down reload/preset-switch cooldown once per Present frame (CAS preserves fresh triggers)
+    int32_t cooldownBefore = g_puiReloadCooldownFrames.load(std::memory_order_acquire);
+    if (cooldownBefore > 0)
+    {
+        int32_t cur = cooldownBefore;
+        while (cur > 0 && !g_puiReloadCooldownFrames.compare_exchange_weak(
+            cur, cur - 1, std::memory_order_acq_rel, std::memory_order_acquire)) {}
+    }
+
     // Evaluate status of the frame that just finished
-    if (g_puiInjectedThisFrame)
+    if (cooldownBefore > 0)
+    {
+        // Keep status steady while gracefully falling back to Present during effect reload/preset switch
+        g_puiConsecutiveMisses = 0;
+    }
+    else if (g_puiInjectedThisFrame)
     {
         g_puiConsecutiveMisses = 0;
         g_puiReportedState = g_puiKeepUiConflict ? HSE2_STATE_ACTIVE_KEEPUI_CONFLICT : HSE2_STATE_ACTIVE;

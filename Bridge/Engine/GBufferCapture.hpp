@@ -280,28 +280,33 @@ static void ProcessGBufferBindRenderTargets(
 
         g_gbInMrtPass = false;
 
-        if (g_gbCurrentMrtDraws >= 5u)
+        if (g_gbCurrentMrtDraws >= 5u &&
+            !g_shuttingDown.load(std::memory_order_acquire) &&
+            g_puiReloadCooldownFrames.load(std::memory_order_acquire) <= 0)
         {
             ++g_gbCompletedMrtCount;
             const uint32_t targetMrtIdx = g_gbUseSecondaryMrt.load(std::memory_order_relaxed) ? 2u : 1u;
             if (g_gbCompletedMrtCount == targetMrtIdx)
             {
-                std::lock_guard<std::mutex> lock(g_gbResMutex);
-                bool allCopied = true;
-                for (uint32_t i = 0; i < HSE2_GBUF_SLOTS; ++i)
+                std::unique_lock<std::mutex> lock(g_gbResMutex, std::try_to_lock);
+                if (lock.owns_lock())
                 {
-                    if (g_gbCurrentMrtRes[i].handle != 0 &&
-                        EnsureGBufferCopySlotLocked(dev, i, g_gbCurrentMrtRes[i]))
+                    bool allCopied = true;
+                    for (uint32_t i = 0; i < HSE2_GBUF_SLOTS; ++i)
                     {
-                        cmd_list->copy_resource(g_gbCurrentMrtRes[i], g_gbSlots[i].tex);
+                        if (g_gbCurrentMrtRes[i].handle != 0 &&
+                            EnsureGBufferCopySlotLocked(dev, i, g_gbCurrentMrtRes[i]))
+                        {
+                            cmd_list->copy_resource(g_gbCurrentMrtRes[i], g_gbSlots[i].tex);
+                        }
+                        else
+                        {
+                            allCopied = false;
+                        }
                     }
-                    else
-                    {
-                        allCopied = false;
-                    }
+                    if (allCopied)
+                        g_gbCapturedThisFrame = true;
                 }
-                if (allCopied)
-                    g_gbCapturedThisFrame = true;
             }
         }
 
