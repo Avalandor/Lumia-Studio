@@ -36,12 +36,12 @@ void AssertClose(double actual, double expected, double tol, string label)
 Console.WriteLine("=== Lumia Studio Automated Unit & ABI Test Suite ===");
 
 // ----------------------------------------------------------------------------
-// 1. ABI Contract Parity (28 structs, exact byte sizes & header offsets)
+// 1. ABI Contract Parity (32 structs, exact byte sizes & header offsets)
 // ----------------------------------------------------------------------------
-RunTest("ABI: BridgeAbiContract.VerifyAll (28 structs)", () =>
+RunTest("ABI: BridgeAbiContract.VerifyAll (32 structs)", () =>
 {
     int verified = BridgeAbiContract.VerifyAll();
-    Assert(verified == 28, $"Expected 28 verified structs, got {verified}");
+    Assert(verified == 32, $"Expected 32 verified structs, got {verified}");
 });
 
 // ----------------------------------------------------------------------------
@@ -1031,6 +1031,400 @@ RunTest("StageDepth: Optical Stack parallax shift bypasses manual blur and sets 
     AssertClose(fg.OffsetX, 0.10, 1e-5, "Foreground InvertMask OffsetX must stay unshifted");
     AssertClose(fg.BlurRadius, 4.5, 1e-5, "Foreground InvertMask BlurRadius must be preserved");
     Assert((fg.Flags & 1) == 1 && (fg.Flags & 8) == 0, "InvertMask must keep bit 0 set and bit 3 cleared");
+});
+
+RunTest("Optics: LongExposureController Timed Shutter, BULB, Light Painting & Camera Guard", () =>
+{
+    var ctrl = new LongExposureController
+    {
+        Mode = LongExposureMode.SmoothMotion,
+        SelectedShutterIndex = 0, // 0.5s
+        AutoResetOnCameraMove = true,
+    };
+
+    var p0 = new Vector3(0f, 1.5f, 3.0f);
+    var l0 = new Vector3(0f, 1.4f, 0.0f);
+
+    // Idle returns 0
+    Assert(ctrl.Update(true, 0.016, true, p0, l0, 45f, 1920, 1080) == 0u, "Idle must return stackMode 0");
+
+    // Timed 0.5s capture -> Accumulate (1) then Hold (2)
+    uint ep0 = ctrl.Epoch;
+    ctrl.StartCapture();
+    Assert(ctrl.Epoch != ep0, "StartCapture must advance epoch");
+    Assert(ctrl.Phase == LongExposurePhase.Capturing, "Phase must enter Capturing");
+    Assert(ctrl.Update(true, 0.25, true, p0, l0, 45f, 1920, 1080) == 1u, "Mid-shutter must return 1");
+    Assert(ctrl.Update(true, 0.30, true, p0, l0, 45f, 1920, 1080) == 2u, "Completing shutter must transition to Hold (2)");
+    Assert(ctrl.Phase == LongExposurePhase.Hold, "Phase must be Hold");
+    Assert(ctrl.Update(true, 0.016, true, p0, l0, 45f, 1920, 1080) == 2u, "Hold must persist when camera still");
+
+    // Moving camera clears Hold when AutoResetOnCameraMove is ON
+    var pMoved = new Vector3(0.5f, 1.5f, 3.0f);
+    Assert(ctrl.Update(true, 0.016, true, pMoved, l0, 45f, 1920, 1080) == 0u, "Camera move must clear Hold");
+    Assert(ctrl.Phase == LongExposurePhase.Idle, "Phase must return to Idle on camera move");
+
+    // BULB + Light Painting + ICM (AutoResetOnCameraMove = false)
+    ctrl.Mode = LongExposureMode.LightPainting;
+    ctrl.LightPaintThreshold = 0.25f;
+    ctrl.SelectedShutterIndex = LongExposureController.ShutterPresetsSec.Length - 1; // BULB
+    ctrl.AutoResetOnCameraMove = false;
+    ctrl.StartCapture();
+    Assert(ctrl.IsBulbMode, "Last shutter preset must be BULB");
+    Assert(ctrl.Update(true, 0.25, true, pMoved, l0, 45f, 1920, 1080) == 1u, "BULB must stay in Accumulate");
+    Assert(ctrl.Update(true, 0.25, true, p0, l0, 45f, 1920, 1080) == 1u, "BULB with AutoReset OFF must allow camera pan");
+    ctrl.CloseShutterAndHold();
+    Assert(ctrl.Phase == LongExposurePhase.Hold, "CloseShutterAndHold must freeze BULB exposure");
+    Assert(ctrl.Update(true, 0.016, true, p0, l0, 45f, 1920, 1080) == 2u, "Frozen BULB must return Hold (2)");
+
+    // Resolution resize clears Hold cleanly
+    Assert(ctrl.Update(true, 0.016, true, p0, l0, 45f, 3840, 2160) == 0u, "Swapchain resize must clear Hold");
+    Assert(ctrl.Phase == LongExposurePhase.Idle, "Resize must return to Idle");
+
+    // Star Trail Time-Lapse preset + Frame-Locked Smooth Sweep + Live Sky Preview + 6-tick WarmUp
+    ctrl.ApplyStarTrailPreset();
+    Assert(ctrl.Mode == LongExposureMode.LightPainting && ctrl.EnableTimeLapse && ctrl.UseCustomStartTime && ctrl.ForceClearSkiesDuringCapture && ctrl.LiveSkyPreview,
+        "ApplyStarTrailPreset must configure LightPainting + TimeLapse + 23:30 ET + Clear Skies + Live Sky Preview");
+    Assert(ctrl.ComputeRequiredTimeLapseFrames() == 450, "1.5h ET @ Ultra Smooth 4K (300 fr/h) must require 450 frames");
+    long daytimeEt = 86400L * 10L + 13L * 3600L; // Day 10, 13:00 ET
+    long nightStart = ctrl.ComputeStartEorzeaTime(daytimeEt);
+    Assert(LongExposureController.FormatEorzeaTime(nightStart) == "23:30 ET", "Custom start must snap to 23:30 ET");
+    Assert(LongExposureController.FormatEorzeaTime(nightStart + 2L * 3600L) == "01:30 ET", "Eorzea time must wrap past midnight");
+    Assert(!LongExposureController.DoesSweepCrossDaylight(nightStart, 1.5), "23:30 -> 01:00 ET must not flag daylight");
+    Assert(LongExposureController.DoesSweepCrossDaylight(86400L + 3L * 3600L, 4.0), "03:00 -> 07:00 ET must flag dawn crossing");
+
+    ctrl.StartCapture();
+    Assert(ctrl.Phase == LongExposurePhase.WarmUp, "Time-Lapse with CustomStartTime must enter WarmUp to settle sky");
+    Assert(ctrl.IsFrameLockedTimeLapse && ctrl.TargetFrames == 450, "Timed Time-Lapse must be frame-locked to 450 frames");
+    for (int w = 0; w < 6; w++)
+        Assert(ctrl.Update(true, 0.05, true, p0, l0, 45f, 3840, 2160) == 0u, "WarmUp ticks must not accumulate daytime frames");
+    Assert(ctrl.Phase == LongExposurePhase.Capturing, "After 6 WarmUp ticks, must enter Capturing");
+    // Advance exactly half of 450 frames (= 225 frames) at slow 20fps (0.05s) — must stay frame-locked regardless of elapsed wall-clock time!
+    for (int f = 0; f < 225; f++)
+        Assert(ctrl.Update(true, 0.05, true, p0, l0, 45f, 3840, 2160) == 1u, "Frame-locked sweep must stay Capturing until TargetFrames");
+    AssertClose(ctrl.ComputeTimeLapseDeltaEorzeaSeconds(), 0.75 * 3600.0, 5.0, "Halfway through +1.5h ET frame-locked sweep should advance +0.75h ET");
+    // Early freeze works cleanly mid-sweep
+    ctrl.CloseShutterAndHold();
+    Assert(ctrl.Phase == LongExposurePhase.Hold, "Freeze Early must transition frame-locked sweep to Hold");
+});
+
+RunTest("IPC: OpticsBridgeIpc zero-ABI-break Long Exposure bit-packing", () =>
+{
+    using var ipc = new OpticsBridgeIpc();
+    Assert(ipc.IsReady, "OpticsBridgeIpc should initialize MMF cleanly.");
+
+    var opt = new OpticsDofSettings
+    {
+        PortraitAutoBlur = true,
+        PortraitSubjectZone = 0.85f,
+        PortraitBgFalloff = 0.70f,
+        PortraitFNumber = 2.0f,
+        SwirlStrength = 0.42f,
+        SwirlSafeZone = 0.50f,
+    };
+
+    ipc.Publish(
+        opt,
+        active: true,
+        effectiveFocalMm: 50f,
+        effectiveFocusUV: new Vector2(0.5f, 0.45f),
+        debugMode: 0,
+        requestEnableSeq: 1u,
+        stackMode: 1u,
+        stackEpoch: 1234u,
+        stackBlendMode: (uint)LongExposureMode.LightPainting,
+        longExpParam: 0.50f,
+        longExpIncludeDof: true,
+        longExpRejectMoon: true);
+
+    using var mmf = MemoryMappedFile.OpenExisting(OpticsBridgeIpc.IpcMapName, MemoryMappedFileRights.Read);
+    using var view = mmf.CreateViewAccessor(0, BridgeAbiContract.HOBridgeDataV1Size, MemoryMappedFileAccess.Read);
+    view.Read(0, out HOBridgeDataV1 raw);
+
+    uint packedStack;
+    unsafe { packedStack = (uint)raw.BokehInt[3]; }
+    Assert((packedStack & 3u) == 1u, "stackMode bits 0..1 must be 1");
+    Assert(((packedStack >> 2) & 3u) == 2u, "stackBlendMode bits 2..3 must be 2 (LightPainting)");
+    Assert(((packedStack >> 4) & 0x3FFFu) == 1234u, "stackEpoch bits 4..17 must be 1234");
+    Assert(((packedStack >> 18) & 0x7Fu) == 42u, "SwirlStrength bits 18..24 must be preserved");
+    Assert((packedStack & (1u << 31)) == 0u, "Sign bit 31 must stay 0 for FXC-safe uint unpack");
+
+    uint pad0 = raw.Pad0;
+    uint leParamQ = (pad0 >> 26) & 0x1Fu;
+    bool leDof = (pad0 & (1u << 31)) != 0u;
+    bool leRejectMoon = (pad0 & (1u << 15)) != 0u;
+    AssertClose(leParamQ / 31.0, 0.50, 0.04, "LongExposureParam bits 26..30");
+    Assert(leDof, "LongExposureIncludeDof bit 31 must be set");
+    Assert(leRejectMoon, "LongExposureRejectMoon bit 15 must be set");
+    Assert((pad0 & 0x7FFFu) == 700u, "PortraitBgFalloff bits 0..14 must be preserved");
+});
+
+RunTest("Optics: Star Trails RejectMoonGlow & TimeLapseConflictDetector midnight-safe debounce", () =>
+{
+    var ctrl = new LongExposureController();
+    ctrl.ApplyStarTrailPreset();
+    Assert(ctrl.RejectMoonGlow, "Star Trails preset must enable RejectMoonGlow by default");
+    ctrl.ApplySilkyWaterPreset();
+    Assert(!ctrl.RejectMoonGlow, "Silky Water preset must disable RejectMoonGlow");
+    ctrl.ApplyCloudSweepPreset();
+    Assert(!ctrl.RejectMoonGlow, "Cloud Sweep preset must disable RejectMoonGlow");
+
+    // Circular midnight wrap-around: 23:59:50 (86390) -> 00:00:15 (15) = +25s forward (NOT a conflict!)
+    AssertClose(TimeLapseConflictDetector.ComputeCircularDaySecondsDelta(15f, 86390f), 25f, 0.01, "Midnight forward wrap");
+    AssertClose(TimeLapseConflictDetector.ComputeCircularDaySecondsDelta(86380f, 10f), -30f, 0.01, "Midnight backward wrap");
+
+    var det = new TimeLapseConflictDetector();
+    det.RecordWrite(wroteTime: true, writtenEt: 86390L, checkDaySec: true, writtenDaySec: 86390f, wroteWeather: true, writtenWeather: 1);
+    // Natural forward tick across midnight with Clear Skies intact -> zero conflict
+    det.ObserveBeforeWrite(true, 86390L, true, 15f, true, 1, true, 1, 0f);
+    Assert(!det.HasConflict && det.ConflictStreakFrames == 0, "Midnight wrap must not trigger conflict");
+
+    // Simulate Brio/Ktisis pulling time backward for 4 frames (below 5-frame debounce)
+    for (int i = 0; i < TimeLapseConflictDetector.DebounceFrames - 1; i++)
+    {
+        det.RecordWrite(true, 1000L, true, 1000f, true, 1);
+        det.ObserveBeforeWrite(true, 4000L, true, 4000f, true, 1, true, 1, 0f);
+        Assert(!det.HasConflict, "Conflict must stay debounced below 5 frames");
+    }
+
+    // 5th consecutive conflict frame triggers live warning
+    det.RecordWrite(true, 1000L, true, 1000f, true, 1);
+    det.ObserveBeforeWrite(true, 4000L, true, 4000f, true, 1, true, 1, 0f);
+    Assert(det.HasConflict && det.ConflictReason == "Time Override", $"Expected Time Override conflict, got '{det.ConflictReason}'");
+
+    // Both Time & Weather overwritten
+    det.RecordWrite(true, 1000L, true, 1000f, true, 1);
+    det.ObserveBeforeWrite(true, 4000L, true, 4000f, true, 7, true, 7, 0f);
+    Assert(det.HasConflict && det.ConflictReason == "Time & Weather", $"Expected Time & Weather conflict, got '{det.ConflictReason}'");
+
+    // Clean frame clears immediately
+    det.RecordWrite(true, 1000L, true, 1000f, true, 1);
+    det.ObserveBeforeWrite(true, 1000L, true, 1015f, true, 1, true, 1, 0f);
+    Assert(!det.HasConflict && det.ConflictStreakFrames == 0, "Clean frame must clear conflict immediately");
+
+    // Reset clears everything
+    det.Reset();
+    Assert(!det.HasConflict && string.IsNullOrEmpty(det.ConflictReason), "Reset must clear conflict state");
+});
+
+RunTest("IPC & Preset: ColorBridgeIpc Optical Convolution PSF zero-ABI-break packing & JSON roundtrip", () =>
+{
+    var state = new ColorState();
+    var look = state.ActiveLook;
+    look.BloomIntensity = 0.60f;
+    look.BloomBlendMode = 2; // Optical Convolution PSF
+    look.BloomConvCore = 0.72f;
+    look.BloomStarStrength = 0.35f;
+    look.BloomStarBlades = 3; // 12-Blade Luxury Sunstar
+    look.BloomChromaDispersion = 0.44f;
+
+    // JSON roundtrip preserves all 4 Optical PSF properties cleanly
+    var clone = look.DeepClone();
+    Assert(clone.BloomBlendMode == 2, "Clone must preserve BloomBlendMode=2");
+    AssertClose(clone.BloomConvCore, 0.72, 1e-4, "Clone BloomConvCore");
+    AssertClose(clone.BloomStarStrength, 0.35, 1e-4, "Clone BloomStarStrength");
+    Assert(clone.BloomStarBlades == 3, "Clone BloomStarBlades");
+    AssertClose(clone.BloomChromaDispersion, 0.44, 1e-4, "Clone BloomChromaDispersion");
+
+    using var ipc = new ColorBridgeIpc();
+    Assert(ipc.IsReady, "ColorBridgeIpc should initialize MMF cleanly.");
+    ipc.Publish(state, active: true, requestEnableSeq: 1u);
+
+    using var mmf = MemoryMappedFile.OpenExisting(ColorBridgeIpc.IpcMapName, MemoryMappedFileRights.Read);
+    using var view = mmf.CreateViewAccessor(0, BridgeAbiContract.HCBridgeDataV1Size, MemoryMappedFileAccess.Read);
+    view.Read(0, out HCBridgeDataV1 raw);
+
+    float rawBlend, rawPack;
+    unsafe
+    {
+        rawBlend = raw.Bloom1[2];
+        rawPack  = raw.CamCalib[5 * 4 + 3];
+    }
+    AssertClose(rawBlend, 2.0, 1e-5, "Bloom1[2] must publish BlendMode=2");
+    uint bits = (uint)Math.Round((double)rawPack);
+    Assert((bits & (1u << 23)) != 0u, "Bit 23 sentinel must be set");
+    Assert((bits & 0x7Fu) == 72u, "PSF Core Focus bits 0..6 must unpack to 72");
+    Assert(((bits >> 7) & 0x7Fu) == 35u, "Starburst Strength bits 7..13 must unpack to 35");
+    Assert(((bits >> 14) & 0x3u) == 3u, "Starburst Blades bits 14..15 must unpack to 3");
+    Assert(((bits >> 16) & 0x7Fu) == 44u, "Spectral Dispersion bits 16..22 must unpack to 44");
+});
+
+RunTest("IPC: HdrExrBridgeIpc path security, output resolution & MMF request/response", () =>
+{
+    var ts = new DateTime(2027, 1, 1, 5, 30, 45);
+    Assert(HdrExrBridgeIpc.TryBuildSafeExrFilePath(@"C:\Shots\RAW_EXR", ts, out string okPath),
+        "Valid local path must be accepted");
+    Assert(okPath.EndsWith("Lumia_HDR_20270101_053045.exr", StringComparison.OrdinalIgnoreCase),
+        $"Unexpected EXR filename: {okPath}");
+
+    // Security rejections: UNC, traversal, NTFS ADS, wildcards, over-length
+    Assert(!HdrExrBridgeIpc.TryBuildSafeExrFilePath(@"\\server\share\shots", ts, out _), "UNC path must be rejected");
+    Assert(!HdrExrBridgeIpc.TryBuildSafeExrFilePath(@"C:\Shots\..\Evil", ts, out _), "Traversal '..' must be rejected");
+    Assert(!HdrExrBridgeIpc.TryBuildSafeExrFilePath(@"C:\Shots\stream:ads", ts, out _), "NTFS ADS must be rejected");
+    Assert(!HdrExrBridgeIpc.TryBuildSafeExrFilePath(@"C:\Shots\bad*dir", ts, out _), "Wildcard chars must be rejected");
+    Assert(!HdrExrBridgeIpc.TryBuildSafeExrFilePath(@"C:\" + new string('a', 250), ts, out _), "Path >= 259 chars must be rejected");
+
+    string tmpDir = Path.Combine(Path.GetTempPath(), $"lumia_exr_test_{Guid.NewGuid():N}");
+    try
+    {
+        using var ipc = new HdrExrBridgeIpc(tmpDir);
+        Assert(ipc.IsReady, "HdrExrBridgeIpc MMF must initialize cleanly");
+        Assert(ipc.ResolveOutputDirectory(null, @"C:\FFXIV\Screenshots").EndsWith(@"Screenshots\RAW_EXR", StringComparison.OrdinalIgnoreCase),
+            "Auto-detected screenshots folder should append RAW_EXR");
+        Assert(ipc.ResolveOutputDirectory(@"D:\CustomRaw", @"C:\FFXIV\Screenshots") == @"D:\CustomRaw",
+            "Explicit configured directory should take priority");
+
+        bool reqOk = ipc.RequestCapture(tmpDir, notifyChat: false, out string reqMsg);
+        Assert(reqOk && ipc.IsCapturePending, $"RequestCapture failed: {reqMsg}");
+
+        // Simulate Bridge reading request & writing OK completion into PID-scoped MMF
+        using (var mmf = MemoryMappedFile.OpenExisting(HdrExrBridgeIpc.IpcMapName, MemoryMappedFileRights.ReadWrite))
+        using (var view = mmf.CreateViewAccessor(0, BridgeAbiContract.HSHdrExrIpcV1Size, MemoryMappedFileAccess.ReadWrite))
+        {
+            view.Read(0, out HSHdrExrIpcV1 raw);
+            Assert(raw.Magic == HdrExrBridgeIpc.IpcMagic && raw.Version == HdrExrBridgeIpc.IpcVersion, "Header magic/version mismatch");
+            Assert(raw.RequestSeq == 1u, $"Expected RequestSeq=1, got {raw.RequestSeq}");
+
+            raw.StatusCode = (uint)HdrExrStatusCode.Ok;
+            raw.Width = 3840u;
+            raw.Height = 2160u;
+            raw.PeakHdr = 8.42f;
+            raw.CompletedSeq = raw.RequestSeq;
+            view.Write(0, ref raw);
+        }
+
+        ipc.Poll();
+        Assert(!ipc.IsCapturePending && ipc.LastCaptureSucceeded, $"Poll should complete cleanly, status={ipc.LastStatus}");
+        Assert(ipc.LastWidth == 3840u && ipc.LastHeight == 2160u, "Width/Height telemetry must match");
+        AssertClose(ipc.LastPeakHdr, 8.42, 1e-2, "PeakHdr telemetry must match");
+        Assert(ipc.ExportCount == 1, "ExportCount must increment to 1");
+    }
+    finally
+    {
+        try { if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true); } catch { }
+    }
+});
+
+RunTest("Optics: ApertureSampler Halton(2,3) Pixel-Shift sub-pixel jitter & projection shear", () =>
+{
+    AssertClose(ApertureSampler.Halton(1, 2), 0.5, 1e-9, "Halton(1,2) must be 0.5");
+    AssertClose(ApertureSampler.Halton(2, 2), 0.25, 1e-9, "Halton(2,2) must be 0.25");
+    AssertClose(ApertureSampler.Halton(3, 2), 0.75, 1e-9, "Halton(3,2) must be 0.75");
+    AssertClose(ApertureSampler.Halton(1, 3), 1.0 / 3.0, 1e-9, "Halton(1,3) must be 1/3");
+
+    double sumX = 0.0, sumY = 0.0;
+    const float spread = 0.90f;
+    for (int i = 0; i < 16; i++)
+    {
+        ApertureSampler.ComputeHaltonSubPixelJitter(i, 16, spread, out float jx, out float jy);
+        Assert(MathF.Abs(jx) <= spread * 0.5f + 1e-5f, $"jx out of bounds: {jx}");
+        Assert(MathF.Abs(jy) <= spread * 0.5f + 1e-5f, $"jy out of bounds: {jy}");
+        sumX += jx;
+        sumY += jy;
+    }
+    Assert(Math.Abs(sumX / 16.0) < 0.06, $"16-sample mean X should stay near 0, got {sumX / 16.0}");
+    Assert(Math.Abs(sumY / 16.0) < 0.06, $"16-sample mean Y should stay near 0, got {sumY / 16.0}");
+
+    // Verify exact DX11 row-vector projection matrix shift on M31/M32 (indices 8 & 9)
+    unsafe
+    {
+        float* proj = stackalloc float[16];
+        for (int i = 0; i < 16; i++) proj[i] = 0f;
+        proj[0] = 1.8f; proj[5] = 2.4f; proj[11] = -1.0f;
+        Assert(ApertureSampler.IsShiftablePerspective(proj), "Standard perspective matrix must validate");
+
+        ApertureSampler.ShiftProjectionSubPixel(proj, 0.5f, -0.25f, 2000u, 1000u);
+        AssertClose(proj[8],  2.0 * 0.5 / 2000.0,  1e-6, "M31 must shift by 2*jx/width");
+        AssertClose(proj[9],  2.0 * -0.25 / 1000.0, 1e-6, "M32 must shift by 2*jy/height");
+        AssertClose(proj[0],  1.8, 1e-6, "M11 must remain untouched");
+        AssertClose(proj[11], -1.0, 1e-6, "M34 must remain untouched");
+
+        // Zero viewport dimensions must fall back safely to 1920x1080 without NaN/Inf
+        ApertureSampler.ShiftProjectionSubPixel(proj, 0.25f, 0.25f, 0u, 0u);
+        Assert(float.IsFinite(proj[8]) && float.IsFinite(proj[9]), "Zero viewport fallback must remain finite");
+    }
+});
+
+RunTest("IPC & Preset: ColorBridgeIpc Portrait Skin Retouching bit-packing & JSON roundtrip", () =>
+{
+    var state = new ColorState();
+    var look = state.ActiveLook;
+    look.EnableDithering = true;
+    look.SkinSmooth = 0.52f;
+    look.SkinTexturePreserve = 0.64f;
+    look.SkinWarmth = 0.31f;
+    look.SkinAntiShine = 0.44f;
+    look.SkinDebugMask = true;
+
+    var clone = look.DeepClone();
+    AssertClose(clone.SkinSmooth, 0.52, 1e-4, "Clone SkinSmooth");
+    AssertClose(clone.SkinTexturePreserve, 0.64, 1e-4, "Clone SkinTexturePreserve");
+    AssertClose(clone.SkinWarmth, 0.31, 1e-4, "Clone SkinWarmth");
+    AssertClose(clone.SkinAntiShine, 0.44, 1e-4, "Clone SkinAntiShine");
+    Assert(!clone.SkinDebugMask, "SkinDebugMask is [JsonIgnore] and must reset to false on clone");
+
+    using var ipc = new ColorBridgeIpc();
+    Assert(ipc.IsReady, "ColorBridgeIpc must initialize cleanly");
+    ipc.Publish(state, active: true, requestEnableSeq: 1u);
+
+    using var mmf = MemoryMappedFile.OpenExisting(ColorBridgeIpc.IpcMapName, MemoryMappedFileRights.Read);
+    using var view = mmf.CreateViewAccessor(0, BridgeAbiContract.HCBridgeDataV1Size, MemoryMappedFileAccess.Read);
+    view.Read(0, out HCBridgeDataV1 raw);
+
+    uint packed = unchecked((uint)raw.EnableDither);
+    Assert((packed & 1u) == 1u, "Bit 0 EnableDither must be 1");
+    Assert(((packed >> 1)  & 0x7Fu) == 52u, "SkinSmooth bits 1..7 must unpack to 52");
+    Assert(((packed >> 8)  & 0x7Fu) == 64u, "SkinTexturePreserve bits 8..14 must unpack to 64");
+    Assert(((packed >> 15) & 0x7Fu) == 31u, "SkinWarmth bits 15..21 must unpack to 31");
+    Assert(((packed >> 22) & 0x7Fu) == 44u, "SkinAntiShine bits 22..28 must unpack to 44");
+    Assert((packed & (1u << 29)) != 0u, "Bit 29 SkinDebugMask must be 1");
+    Assert((packed & (1u << 30)) != 0u, "Bit 30 sentinel must be 1");
+    Assert((packed & (1u << 31)) == 0u, "Sign bit 31 must stay 0");
+});
+
+// ----------------------------------------------------------------------------
+// 30. LiveHistogramBridgeIpc (Zero-Overhead Gate, FrameRev Poll & Clean Dispose)
+// ----------------------------------------------------------------------------
+RunTest("IPC: LiveHistogramBridgeIpc Enabled gate, bin poll & Dispose", () =>
+{
+    using var ipc = new LiveHistogramBridgeIpc();
+    Assert(ipc.IsReady, $"LiveHistogramBridgeIpc failed to init: {ipc.LastError}");
+    Assert(!ipc.HasLiveData, "Histogram must not report live data before Bridge writes FrameRev");
+
+    using var mmf = MemoryMappedFile.OpenExisting(LiveHistogramBridgeIpc.IpcMapName, MemoryMappedFileRights.ReadWrite);
+    using var view = mmf.CreateViewAccessor(0, BridgeAbiContract.HSLiveHistogramIpcV1Size, MemoryMappedFileAccess.ReadWrite);
+    view.Read(0, out HSLiveHistogramIpcV1 raw);
+    Assert(raw.Magic == LiveHistogramBridgeIpc.IpcMagic && raw.Version == LiveHistogramBridgeIpc.IpcVersion, "Header mismatch");
+    Assert(raw.Enabled == 0u, "Histogram must default to Enabled=0 (zero overhead when closed)");
+
+    ipc.SetEnabled(true);
+    view.Read(0, out raw);
+    Assert(raw.Enabled == 1u, "SetEnabled(true) must write Enabled=1 to shared memory");
+
+    // Simulate Bridge publishing 256-bin histogram data
+    unsafe
+    {
+        raw.TotalSamples     = 8040u;
+        raw.ShadowClipPct    = 0.45f;
+        raw.HighlightClipPct = 2.30f;
+        raw.Flags            = 3u; // HDR + mipmap
+        raw.BinR[128]        = 420u;
+        raw.BinG[128]        = 510u;
+        raw.BinB[128]        = 315u;
+        raw.BinLuma[128]     = 475u;
+        raw.FrameRev         = 1u;
+    }
+    view.Write(0, ref raw);
+
+    Assert(ipc.Poll(), "Poll must return true when FrameRev advances");
+    Assert(ipc.HasLiveData && ipc.TotalSamples == 8040u && ipc.IsHdrInput, "Polled metadata mismatch");
+    Assert(ipc.BinR[128] == 420u && ipc.BinG[128] == 510u && ipc.BinB[128] == 315u && ipc.BinLuma[128] == 475u, "Polled bin values mismatch");
+    AssertClose(ipc.ShadowClipPct, 0.45, 1e-3, "ShadowClipPct");
+    AssertClose(ipc.HighlightClipPct, 2.30, 1e-3, "HighlightClipPct");
+    Assert(!ipc.Poll(), "Repeated Poll without new FrameRev must be zero-copy false");
+
+    ipc.SetEnabled(false);
+    view.Read(0, out raw);
+    Assert(raw.Enabled == 0u && !ipc.HasLiveData, "SetEnabled(false) must clear Enabled=0 and HasLiveData");
 });
 
 LocalDevTestHooks.Invoke(RunTest, Assert);

@@ -10,7 +10,7 @@ public sealed partial class Plugin
     //  HUB SUB-TAB 1 — OVERHAULED USER GUIDE (OPTION 1: 2-COLUMN DOCS READER)
     //  Search bar on top · 8-chapter sidebar on left · Structured reading pane on right
     // ========================================================================
-    private static readonly string CachedGuideVersion = typeof(Plugin).Assembly.GetName().Version?.ToString(3) ?? "1.3.7";
+    private static readonly string CachedGuideVersion = typeof(Plugin).Assembly.GetName().Version?.ToString(3) ?? "1.3.8";
     private static readonly string CachedGuideVersionPill = $"v{CachedGuideVersion}";
     private int _guideSelectedChapter = 0;
     private string _guideSearch = string.Empty;
@@ -82,14 +82,20 @@ public sealed partial class Plugin
                     "68 Built-In Starter Looks",
                     "Browse 35 curated Color Grade Looks (Dreamy, Natural, Gothic, Spring, Summer, Autumn, Winter) and 33 signature Camera ISP recipes (Hasselblad, Leica, Fujifilm, Sony, Canon, Nikon, Kodak). Right-click any look to pin it to Favorites."),
                 new(
-                    "Stacked Optical DoF & 3D Eye-AF",
-                    "Capture silky, halo-free multi-frame physical bokeh in GPose with automatic 3D Face/Eye-AF tracking across all races, emotes, and Ktisis/Brio poses — paired with Portrait Auto-Blur for crisp hair edges and Swirly Vintage Bokeh."),
+                    "Stacked Optical DoF, Pixel-Shift Super-Res & 3D Eye-AF",
+                    "Capture silky, halo-free multi-frame physical bokeh in GPose with automatic 3D Face/Eye-AF tracking, or switch to Pixel-Shift Super-Resolution (8x / 16x / 32x) to render razor-sharp hair strands, jewelry, and fabric at native resolution without resizing your game window — with optional live DoF & Color Grading after capture."),
                 new(
-                    "Optical Finish & Subject Masking",
-                    "Layer 6-level HDR Bloom, Black Pro-Mist halation, Anamorphic Streaks, Analog Light Leaks, Film Grain, Spectral Chromatic Aberration, and depth-based Subject/Background Masking (including 1-click B&W Background)."),
+                    "Optical PSF Bloom, Optical Finish & Subject Masking",
+                    "Layer 6-level HDR Bloom (including physical Optical PSF with glass dispersion and 4/6/8/12-blade Aperture Starburst), Black Pro-Mist halation, Anamorphic Streaks, Analog Light Leaks, Film Grain, Spectral Chromatic Aberration, and depth-based Subject/Background Masking."),
                 new(
-                    "Fast Grading Controls",
-                    "Right-click any Tone slider, Color Wheel, Vibrance/Sat, or Selective HSL band to reset cleanly to neutral (with 40-step Undo/Redo). Left-click Split Wipe to cycle Off -> Vertical -> Horizontal -> Diagonal; right-click to turn Off."),
+                    "Universal .cube & .png 3D LUT Hub (Tab 6)",
+                    "Drop standard Adobe .cube (1D/3D) or ReShade/Hald CLUT .png LUTs into your Lumia LUTs folder (or link any external folder with +Add) to browse and live-preview LUTs with single-click or Up/Down arrow keys, pin ★ Favorites, and adjust Base 3D LUT strength while layering all Lumia controls cleanly on top."),
+                new(
+                    "Experimental Features (Opt-In in Settings -> General & UI)",
+                    "Enable Experimental Features in Settings to unlock four preview tools in their natural tabs: GPose Long Exposure & Star Trails (Lens & DoF), Composer GPU Live-Bake ('Bake' pill in Preset Composer), 16-Bit RAW .exr HDR Export (Camera ISP / '/lumia exr'), and Portrait & Skin Retouching (Tone & Finish — works on both matte and wet-skin/body-oil materials with G-Buffer PBR Primary MRT #1)."),
+                new(
+                    "Floating Live Histogram & Fast Grading Controls",
+                    "Toggle the Floating Live Histogram from the Color toolbar or Mini Bar to watch real-time RGB Overlay, Luma, or RGB Split curves plus Shadow/Highlight clipping warnings (right-click the Histogram icon to Lock/Unlock click-through; 0% GPU overhead when closed). Right-click any Tone slider, Color Wheel, Vibrance/Sat, or Selective HSL band to reset cleanly to neutral (with 40-step Undo/Redo)."),
             ]),
         new(
             "Stage & Framing",
@@ -123,6 +129,9 @@ public sealed partial class Plugin
                 new(
                     "Safe Save & Save As New Copy Dialog",
                     "Click Save / Save* to open the centered Save dialog. Choose 'Save As New Copy (Recommended)' to name your own .ini preset in the same folder while leaving the original creator preset 100% untouched, or choose 'Overwrite Active Preset'."),
+                new(
+                    "GPU Live-Bake to Lumia Look [Experimental]",
+                    "With Experimental Features enabled, click the 'Bake' pill in the Composer command strip to capture the exact color grading of your active ReShade stack in a single frame into a native Lumia 3D LUT Look (auto-pausing Bloom, DoF, AO, Fog, and UI shaders for 1 frame and restoring them right after) — zero external shaders required afterwards."),
                 new(
                     "Automatic Conflict Guard",
                     "Lumia watches for common Mix & Match conflicts (KeepUI alongside Native Pre-UI, External DoF alongside Lumia DoF, External VerticalPreviewer, or HDR technique order) and offers 1-click fixes right from the banner or Mini Bar."),

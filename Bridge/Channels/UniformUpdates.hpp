@@ -125,16 +125,21 @@ static void ResolveColorUniforms(effect_runtime *runtime)
     g_cu.curveLUT       = FindEffectUniform(runtime, FX_NAME, "HCB_CurveLUT");
     g_cu.hasHdrScene    = FindEffectUniform(runtime, FX_NAME, "HCB_HasHdrScene");
     g_cu.hdrInspector   = FindEffectUniform(runtime, FX_NAME, "HCB_HdrInspector");
+    g_cu.hasGBuffer     = FindEffectUniform(runtime, FX_NAME, "HCB_HasGBuffer");
+    g_cu.skin0          = FindEffectUniform(runtime, FX_NAME, "HCB_Skin0");
+    g_cu.skinDebug      = FindEffectUniform(runtime, FX_NAME, "HCB_SkinDebug");
     g_cu.mask0          = FindEffectUniform(runtime, FX_NAME, "HCB_Mask0");
     g_cu.mask1          = FindEffectUniform(runtime, FX_NAME, "HCB_Mask1");
     g_cu.bloom0         = FindEffectUniform(runtime, FX_NAME, "HCB_Bloom0");
     g_cu.bloom1         = FindEffectUniform(runtime, FX_NAME, "HCB_Bloom1");
     g_cu.bloom2         = FindEffectUniform(runtime, FX_NAME, "HCB_Bloom2");
+    g_cu.bloom3         = FindEffectUniform(runtime, FX_NAME, "HCB_Bloom3");
     g_cu.ca0            = FindEffectUniform(runtime, FX_NAME, "HCB_CA0");
     g_cu.grain0         = FindEffectUniform(runtime, FX_NAME, "HCB_Grain0");
     g_cu.optFinish0     = FindEffectUniform(runtime, FX_NAME, "HCB_OptFinish0");
     g_cu.optFinish1     = FindEffectUniform(runtime, FX_NAME, "HCB_OptFinish1");
     g_cu.leak0          = FindEffectUniform(runtime, FX_NAME, "HCB_Leak0");
+    g_cu.baseLut        = FindEffectUniform(runtime, FX_NAME, "HCB_BaseLut");
 
     if (!g_cu.resolved || g_cu.curveLUT.handle != prevCurveHandle)
         g_cCurveDirty = true;
@@ -170,6 +175,7 @@ static void ResolveOpticsUniforms(effect_runtime *runtime)
     g_ou.bokeh1      = FindEffectUniform(runtime, FX_NAME, "HDB_Bokeh1");
     g_ou.bokehInt    = FindEffectUniform(runtime, FX_NAME, "HDB_BokehInt");
     g_ou.portrait0   = FindEffectUniform(runtime, FX_NAME, "HDB_Portrait0");
+    g_ou.longExp0    = FindEffectUniform(runtime, FX_NAME, "HDB_LongExp0");
     g_ou.hasHdrScene = FindEffectUniform(runtime, FX_NAME, "HDB_HasHdrScene");
 
     g_ou.resolved = true;

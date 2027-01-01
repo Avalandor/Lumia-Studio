@@ -92,6 +92,7 @@ public sealed class StudioConfig : IPluginConfiguration
     public bool GBufferUseSecondaryMrt { get; set; } = false; // false = Primary MRT (#1), true = Secondary MRT (#2)
     public bool EnablePreTonemapHdr { get; set; } = false; // Captures FFXIV Linear HDR Float RT (Phase 4 HS_HDR_SCENE)
     public bool HdrUsePostVfxCapture { get; set; } = false; // false = Scene HDR w/ Depth, true = Last Scene-Res Float RT
+    public string HdrExrOutputDir { get; set; } = string.Empty; // Empty = auto-detect <Screenshots>\RAW_EXR
     public bool AutoRestackOnUpscale { get; set; } = false; // Auto-triggers 4K/8K Optical Stack when XIVWindowResizer upscales in GPose
 
     // --- 7. Camera Viewfinder Overlay & Screenshot Stamper ---
@@ -146,7 +147,12 @@ public sealed class StudioConfig : IPluginConfiguration
     public bool StickersStampToScreenshot { get; set; } = true;
     public List<StickerLayerConfig> StickerLayers { get; set; } = [];
 
-    // --- 8. QoL Preferences (Favorites, Compact Mini Bar & First-Run Welcome) ---
+    // --- 8. QoL Preferences (Favorites, Compact Mini Bar, Experimental & First-Run Welcome) ---
+    public bool EnableExperimentalFeatures { get; set; } = false; // Opt-in: Long Exposure, Color Lab, Skin Retouching & 16-bit RAW EXR
+    public int HistogramMode { get; set; } = 0;         // 0=RGB Overlay, 1=Luma Only, 2=RGB Split
+    public bool HistogramLogScale { get; set; } = true; // true=Log/Sqrt perceptual scale, false=Linear
+    public float HistogramOpacity { get; set; } = 0.90f;// 0.35 .. 1.00 floating window opacity
+    public bool HistogramLocked { get; set; } = false;  // true=Click-through locked over GPose viewport
     public bool CompactBarMode { get; set; } = false;
     public bool HasSeenWelcomePopup { get; set; } = false;
     public string LastSeenPatchNotesVersion { get; set; } = string.Empty;
@@ -156,6 +162,8 @@ public sealed class StudioConfig : IPluginConfiguration
     public Dictionary<string, bool> CompanionPresetNativePreUi { get; set; } = new(StringComparer.OrdinalIgnoreCase); // Per-preset Native Pre-UI state in Companion Mode
     public List<string> FavoriteCameraProfiles { get; set; } = [];
     public List<string> FavoriteStarterLooks { get; set; } = [];
+    public List<string> LutHubExternalDirs { get; set; } = [];
+    public List<string> FavoriteLutPaths { get; set; } = [];
     public Dictionary<string, string> PresetGroupColors { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public void ResetToDefaults()
@@ -194,6 +202,10 @@ public sealed class StudioConfig : IPluginConfiguration
         DefaultSpawnAnchorMode = 0;
         DefaultAutoSyncLens = false;
         AutoEnableShadersOnToggle = false;
+        HistogramMode = 0;
+        HistogramLogScale = true;
+        HistogramOpacity = 0.90f;
+        HistogramLocked = false;
 
         VerticalPreviewEnabled = false;
         VerticalPreviewGposeOnly = true;
@@ -223,8 +235,10 @@ public sealed class StudioConfig : IPluginConfiguration
         GBufferUseSecondaryMrt = false;
         EnablePreTonemapHdr = false;
         HdrUsePostVfxCapture = false;
+        HdrExrOutputDir = string.Empty;
         AutoRestackOnUpscale = false;
 
+        EnableExperimentalFeatures = false;
         CompanionMode = false;
         LastCompanionPresetPath = string.Empty;
         CompactBarMode = false;

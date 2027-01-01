@@ -8,7 +8,7 @@ namespace LumiaStudio.UI;
 /// Features async zero-stutter preset scanning, filter-aware reordering, Opsi A collapsible parameter categories,
 /// Opsi A unsaved-edits confirmation modal, full int2..4 / uint / Input controls, and unified Undo/Redo.
 /// </summary>
-public sealed class PresetComposerView : IDisposable
+public sealed partial class PresetComposerView : IDisposable
 {
     private const string DragDropPayloadType = "LUMIA_COMP_TECH";
     private const string UnsavedModalId      = "Unsaved Composer Changes##pc_unsaved_modal";
@@ -26,6 +26,7 @@ public sealed class PresetComposerView : IDisposable
     private string _lastRequestedInspectFx = string.Empty;
     private bool _hasUnsavedParamEdits = false;
     private string _statusToast = string.Empty;
+    private long _statusToastShownAtMs = 0;
     private long _statusToastUntilMs = 0;
 
     // Auto re-inspect when a selected OFF technique is toggled ON (SkipLoadingDisabledEffects=1)
@@ -34,11 +35,13 @@ public sealed class PresetComposerView : IDisposable
 
     // Option A: Unsaved preset-switch confirmation modal state
     private bool _openUnsavedModal = false;
+    private int _unsavedModalOpenedFrame = -1;
     private string _pendingSwitchPath = string.Empty;
     private string _pendingSwitchName = string.Empty;
 
     // Option 3: Centered Glass Save / Save As Preset dialog state
     private bool _openSaveModal = false;
+    private int _saveModalOpenedFrame = -1;
     private bool _saveModalAsNew = true;
     private string _saveModalName = string.Empty;
     private string _saveModalCheckedPath = string.Empty;
@@ -423,7 +426,9 @@ public sealed class PresetComposerView : IDisposable
         Action saveConfig,
         Action<bool> setCompanionMode,
         Action<int> switchWorkspace,
-        Action drawBridgeStatusBar)
+        ColorLutLiveBakeIpc? lutBakeIpc = null,
+        string colorPresetDir = "",
+        Action? onRefreshColorPresets = null)
     {
         if (composerIpc == null)
         {
@@ -473,21 +478,16 @@ public sealed class PresetComposerView : IDisposable
         }
 
         EnsurePresetListScannedAsync(activePresetPath, reshadeBasePath, force: false);
-
-        drawBridgeStatusBar();
-        ImGui.Spacing();
+        TickGpuBakeStateMachine(composerIpc, lutBakeIpc, colorState, colorPresetDir, setCompanionMode, switchWorkspace, onRefreshColorPresets);
 
         DrawTopCommandStrip(composerIpc, cfg, activePresetPath, reshadeBasePath, saveConfig);
         DrawUnsavedChangesModal(composerIpc, cfg, saveConfig);
+        DrawGpuBakeModal(composerIpc, lutBakeIpc, activePresetPath);
         DrawSavePresetModal(composerIpc, cfg, activePresetPath, reshadeBasePath, saveConfig);
-
-        if (!string.IsNullOrEmpty(_statusToast) && Environment.TickCount64 < _statusToastUntilMs)
-        {
-            ImGui.TextColored(StudioTheme.StatusGreen, _statusToast);
-        }
 
         ImGui.Spacing();
 
+        Vector2 panesOrigin = ImGui.GetCursorScreenPos();
         float availW = MathF.Max(320f, ImGui.GetContentRegionAvail().X);
         float availH = MathF.Max(220f, ImGui.GetContentRegionAvail().Y);
         const float splitGap = 8f;
@@ -509,6 +509,84 @@ public sealed class PresetComposerView : IDisposable
             DrawRightPane(composerIpc, lightIpc, cfg, colorState, activePresetPath, reshadeBasePath, saveConfig, setCompanionMode, switchWorkspace);
         }
         ImGui.EndChild();
+
+        // Opsi 1: Non-blocking Floating Bottom-Center Pill Toast (0px layout shift!)
+        DrawFloatingComposerToast(panesOrigin, new Vector2(availW, availH));
+    }
+
+    private void DrawFloatingComposerToast(Vector2 panesOrigin, Vector2 panesSize)
+    {
+        if (string.IsNullOrEmpty(_statusToast))
+            return;
+
+        long now = Environment.TickCount64;
+        if (now >= _statusToastUntilMs)
+        {
+            _statusToast = string.Empty;
+            return;
+        }
+
+        // Hide overlay pill while a modal or combo dropdown is open so it never overlaps popups
+        if (ImGui.IsPopupOpen(string.Empty, ImGuiPopupFlags.AnyPopupId))
+            return;
+
+        float elapsedSec = MathF.Max(0f, (now - _statusToastShownAtMs) / 1000f);
+        float remainSec = MathF.Max(0f, (_statusToastUntilMs - now) / 1000f);
+
+        float inT = Math.Clamp(elapsedSec / 0.18f, 0f, 1f);
+        float inEase = 1f - (1f - inT) * (1f - inT) * (1f - inT);
+        float outT = Math.Clamp(remainSec / 0.32f, 0f, 1f);
+        float alpha = inEase * outT;
+        if (alpha <= 0.01f)
+            return;
+
+        float slideY = (1f - inEase) * 10f;
+        float maxPillW = MathF.Max(140f, panesSize.X - 32f);
+        const float iconAreaW = 16f;
+        const float padX = 12f;
+        const float pillH = 26f;
+
+        string msg = StudioTheme.TruncateTextWithEllipsis(_statusToast, MathF.Max(60f, maxPillW - padX * 2f - iconAreaW));
+        Vector2 txtSz = ImGui.CalcTextSize(msg);
+        float pillW = MathF.Min(maxPillW, padX * 2f + iconAreaW + txtSz.X);
+
+        float cx = panesOrigin.X + panesSize.X * 0.5f;
+        Vector2 p0 = new(cx - pillW * 0.5f, panesOrigin.Y + panesSize.Y - pillH - 10f + slideY);
+        Vector2 p1 = p0 + new Vector2(pillW, pillH);
+
+        var dl = ImGui.GetForegroundDrawList();
+        var pal = StudioTheme.ActivePalette;
+        bool light = StudioTheme.IsLightTheme;
+        Vector4 green = StudioTheme.StatusGreen;
+
+        dl.PushClipRect(panesOrigin, panesOrigin + panesSize, true);
+
+        // Soft drop shadow
+        dl.AddRectFilled(
+            p0 + new Vector2(0f, 2.5f),
+            p1 + new Vector2(0f, 4.0f),
+            ImGui.ColorConvertFloat4ToU32(new Vector4(0f, 0f, 0f, (light ? 0.16f : 0.38f) * alpha)),
+            pillH * 0.5f);
+
+        // Frosted glass pill surface + crisp green accent border
+        Vector4 bgCol = light
+            ? new Vector4(pal.PopupBg.X, pal.PopupBg.Y, pal.PopupBg.Z, 0.96f * alpha)
+            : new Vector4(pal.PopupBg.X, pal.PopupBg.Y, pal.PopupBg.Z, 0.95f * alpha);
+        Vector4 bdCol = new(green.X, green.Y, green.Z, (light ? 0.65f : 0.60f) * alpha);
+
+        dl.AddRectFilled(p0, p1, ImGui.ColorConvertFloat4ToU32(bgCol), pillH * 0.5f);
+        dl.AddRect(p0, p1, ImGui.ColorConvertFloat4ToU32(bdCol), pillH * 0.5f, ImDrawFlags.None, 1.2f);
+
+        // Crisp vector green checkmark icon
+        Vector2 chkC = new(p0.X + padX + 5f, p0.Y + pillH * 0.5f);
+        uint greenU32 = ImGui.ColorConvertFloat4ToU32(new Vector4(green.X, green.Y, green.Z, alpha));
+        dl.AddLine(chkC + new Vector2(-4.0f, 0.2f), chkC + new Vector2(-1.2f, 3.0f), greenU32, 1.75f);
+        dl.AddLine(chkC + new Vector2(-1.2f, 3.0f), chkC + new Vector2(4.2f, -3.0f), greenU32, 1.75f);
+
+        // Toast label
+        dl.AddText(new Vector2(p0.X + padX + iconAreaW, p0.Y + (pillH - txtSz.Y) * 0.5f), greenU32, msg);
+
+        dl.PopClipRect();
     }
 
     private string GetCachedFallbackPresetPath(string reshadeBasePath)
@@ -717,6 +795,20 @@ public sealed class PresetComposerView : IDisposable
             SetToast("Triggered clean ReShade effect reload...");
         }
 
+        // Option A: GPU Live-Bake pill [Experimental] right in the Command Strip
+        if (cfg.EnableExperimentalFeatures)
+        {
+            ImGui.SameLine(0, 5f);
+            string bakeLbl = IsGpuBakeBusy ? "Baking..." : "Bake";
+            float bakeW = IsGpuBakeBusy ? 76f : 64f;
+            if (DrawGlassPillButton("##pc_gpubake", bakeLbl, new Vector2(bakeW, 24f), VectorIconKind.Flask,
+                StudioTheme.AccentColor, active: true, enabled: connected && !IsGpuBakeBusy,
+                "GPU Live-Bake [Experimental]\nCaptures the exact 1-frame GPU color output of your active ReShade stack into a native 32³ Lumia Studio 3D LUT Look."))
+            {
+                OpenGpuBakeConfirmationModal(activePresetPath);
+            }
+        }
+
         // Right-aligned FX ON/OFF status pill
         const float fxW = 74f;
         float rightX = stripMax.X - 6f - fxW;
@@ -747,6 +839,7 @@ public sealed class PresetComposerView : IDisposable
         if (_openUnsavedModal)
         {
             _openUnsavedModal = false;
+            _unsavedModalOpenedFrame = ImGui.GetFrameCount();
             ImGui.OpenPopup(UnsavedModalId);
         }
 
@@ -756,9 +849,24 @@ public sealed class PresetComposerView : IDisposable
             ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoTitleBar))
             return;
 
-        var dl = ImGui.GetWindowDrawList();
         Vector2 wPos = ImGui.GetWindowPos();
-        float wWidth = ImGui.GetWindowWidth();
+        Vector2 wSize = ImGui.GetWindowSize();
+        Vector2 mouse = ImGui.GetMousePos();
+        bool mouseInside = mouse.X >= wPos.X && mouse.X <= wPos.X + wSize.X
+                        && mouse.Y >= wPos.Y && mouse.Y <= wPos.Y + wSize.Y;
+        if (ImGui.GetFrameCount() > _unsavedModalOpenedFrame
+            && ImGui.IsMouseClicked(ImGuiMouseButton.Left)
+            && !mouseInside)
+        {
+            _pendingSwitchPath = string.Empty;
+            _pendingSwitchName = string.Empty;
+            ImGui.CloseCurrentPopup();
+            ImGui.EndPopup();
+            return;
+        }
+
+        var dl = ImGui.GetWindowDrawList();
+        float wWidth = wSize.X;
 
         // Top 2px amber->coral gradient accent hairline
         dl.AddRectFilledMultiColor(
@@ -841,6 +949,7 @@ public sealed class PresetComposerView : IDisposable
         if (_openSaveModal)
         {
             _openSaveModal = false;
+            _saveModalOpenedFrame = ImGui.GetFrameCount();
             _saveModalCheckedPath = string.Empty;
             _saveModalTargetExists = false;
             ImGui.OpenPopup(SavePresetModalId);
@@ -855,10 +964,23 @@ public sealed class PresetComposerView : IDisposable
             ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoTitleBar))
             return;
 
+        Vector2 wPos = ImGui.GetWindowPos();
+        Vector2 wSize = ImGui.GetWindowSize();
+        Vector2 mouse = ImGui.GetMousePos();
+        bool mouseInside = mouse.X >= wPos.X && mouse.X <= wPos.X + wSize.X
+                        && mouse.Y >= wPos.Y && mouse.Y <= wPos.Y + wSize.Y;
+        if (ImGui.GetFrameCount() > _saveModalOpenedFrame
+            && ImGui.IsMouseClicked(ImGuiMouseButton.Left)
+            && !mouseInside)
+        {
+            ImGui.CloseCurrentPopup();
+            ImGui.EndPopup();
+            return;
+        }
+
         var dl = ImGui.GetWindowDrawList();
         var pal = StudioTheme.ActivePalette;
-        Vector2 wPos = ImGui.GetWindowPos();
-        float wWidth = ImGui.GetWindowWidth();
+        float wWidth = wSize.X;
         Vector4 acc = StudioTheme.AccentComposer;
 
         // Top 2.5px accent gradient hairline
@@ -872,10 +994,6 @@ public sealed class PresetComposerView : IDisposable
 
         ImGui.Spacing();
         ImGui.TextColored(StudioTheme.AdaptText(acc), "Save ReShade Preset");
-        ImGui.SameLine();
-        float escX = ImGui.GetWindowContentRegionMax().X - ImGui.CalcTextSize("Esc").X;
-        if (escX > ImGui.GetCursorPosX()) ImGui.SetCursorPosX(escX);
-        ImGui.TextDisabled("Esc");
 
         ImGui.Separator();
         ImGui.Spacing();
@@ -2127,6 +2245,7 @@ public sealed class PresetComposerView : IDisposable
         ChevronDown,
         MoveTop,
         MoveBottom,
+        Flask,
     }
 
     private static bool DrawSegmentedUnderlineTab(string id, string label, Vector2 size, bool active, Vector4 accent)
@@ -2347,6 +2466,17 @@ public sealed class PresetComposerView : IDisposable
                 dl.AddLine(c + new Vector2(0f, -s * 0.75f), c + new Vector2(0f, s * 0.35f), col, 1.5f);
                 dl.AddLine(c + new Vector2(-s * 0.55f, -s * 0.15f), c + new Vector2(0f, s * 0.38f), col, 1.5f);
                 dl.AddLine(c + new Vector2(s * 0.55f, -s * 0.15f), c + new Vector2(0f, s * 0.38f), col, 1.5f);
+                break;
+
+            case VectorIconKind.Flask:
+                // Crisp Erlenmeyer flask vector icon (neck + triangular body + liquid meniscus)
+                dl.AddLine(c + new Vector2(-s * 0.36f, -s * 0.80f), c + new Vector2(s * 0.36f, -s * 0.80f), col, 1.45f);
+                dl.AddLine(c + new Vector2(-s * 0.22f, -s * 0.80f), c + new Vector2(-s * 0.22f, -s * 0.22f), col, 1.35f);
+                dl.AddLine(c + new Vector2(s * 0.22f, -s * 0.80f), c + new Vector2(s * 0.22f, -s * 0.22f), col, 1.35f);
+                dl.AddLine(c + new Vector2(-s * 0.22f, -s * 0.22f), c + new Vector2(-s * 0.78f, s * 0.74f), col, 1.4f);
+                dl.AddLine(c + new Vector2(s * 0.22f, -s * 0.22f), c + new Vector2(s * 0.78f, s * 0.74f), col, 1.4f);
+                dl.AddLine(c + new Vector2(-s * 0.78f, s * 0.74f), c + new Vector2(s * 0.78f, s * 0.74f), col, 1.45f);
+                dl.AddLine(c + new Vector2(-s * 0.44f, s * 0.30f), c + new Vector2(s * 0.44f, s * 0.30f), col, 1.2f);
                 break;
         }
     }
@@ -2952,8 +3082,10 @@ public sealed class PresetComposerView : IDisposable
 
     private void SetToast(string message)
     {
+        long now = Environment.TickCount64;
         _statusToast = message;
-        _statusToastUntilMs = Environment.TickCount64 + 4500;
+        _statusToastShownAtMs = now;
+        _statusToastUntilMs = now + 3000;
     }
 
     public void Dispose()

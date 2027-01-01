@@ -211,4 +211,42 @@ public static class SafeShellHelper
             return false;
         }
     }
+
+    public const string LumiaDiscordInviteUrl = "https://discord.gg/KH385eGWm4";
+
+    /// <summary>
+    /// Safely opens an external HTTPS URL in the user's default browser (strictly allows https:// only).
+    /// </summary>
+    public static bool TryOpenExternalUrl(string? rawUrl, out string error)
+    {
+        error = string.Empty;
+        if (string.IsNullOrWhiteSpace(rawUrl))
+        {
+            error = "URL is empty.";
+            return false;
+        }
+
+        string trimmed = rawUrl.Trim();
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out Uri? uri)
+            || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            error = "Only https:// URLs are allowed.";
+            return false;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = uri.AbsoluteUri,
+                UseShellExecute = true,
+            });
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
 }

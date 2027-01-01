@@ -14,6 +14,9 @@ namespace LumiaStudio;
 public sealed partial class Plugin
 {
     private float? _stackFrozenParticlesTime;
+    private long _lastLongExpTimestamp;
+    private bool _prevLongExpActive;
+    private bool _prevPixelShiftActive;
 
     // ========================================================================
     //  PER-FRAME UNIFIED 5-CHANNEL ENGINE UPDATE
@@ -75,6 +78,7 @@ public sealed partial class Plugin
         _stageDepthStatus = _stageDepthIpc?.PollStatus() ?? ShaderConnectionStatus.BridgeNotInstalled;
         _particlesStatus = _particlesIpc?.PollStatus() ?? ShaderConnectionStatus.BridgeNotInstalled;
         _engineV2Ipc?.PollStatus();
+        _hdrExrIpc?.Poll();
 
         // Detect completion of a 1-Click ReShade/GShade reload triggered from the plugin
         if (_reshadeReloadPending)
@@ -130,7 +134,7 @@ public sealed partial class Plugin
         bool colorNeedsCamTrack = colorActive && (
             (_colorState.ActiveLook.MaskMode > 0 && _colorState.ActiveLook.MaskAutoTrack) ||
             (_colorState.ActiveLook.StreakStrength > 0.005f && _colorState.ActiveLook.StreakFollowRoll));
-        if (lightActive || dofActive || ssgiActive || godRaysActive || vertPrevActive || colorNeedsCamTrack || _windowOpen)
+        if (lightActive || dofActive || _longExposure.IsActiveOrHolding || (_stackedDof?.IsPixelShiftActiveOrHolding ?? false) || ssgiActive || godRaysActive || vertPrevActive || colorNeedsCamTrack || _windowOpen)
             _cam.Update(_targetManager, _objectTable, opt.TargetHeadOffsetY, opt.EyeAfOffsetY);
 
         // --- Channel 1: StudioLight (GPose 20-Light World-Space Lighting) ---
@@ -150,6 +154,10 @@ public sealed partial class Plugin
         }
         // Normalize into [-180, 180]
         effStreakAngle = ((effStreakAngle + 180f) % 360f + 360f) % 360f - 180f;
+        _colorLutIpc?.SyncFromBase64Png(
+            _colorState.ActiveLook.BaseLutPngBase64,
+            colorActive,
+            _colorState.ActiveLook.BaseLutStrength);
         _colorIpc.Publish(_colorState, colorActive, _colorEnableReqSeq, maskSubjMeters, effStreakAngle);
 
         // --- Channel 3: OpticsDOF (Physically-Based Bokeh + 3D Target Eye-AF) ---
@@ -169,9 +177,93 @@ public sealed partial class Plugin
 
         uint swpW = _engineV2Ipc?.SwapchainWidth ?? 0u;
         uint swpH = _engineV2Ipc?.SwapchainHeight ?? 0u;
-        uint stackMode = _stackedDof?.Update(inGpose, dofActive, opt, _lastEffectiveFocalMm, _cam, swpW, swpH) ?? 0u;
-        uint stackEpoch = _stackedDof?.Epoch ?? 0u;
-        _opticsIpc.Publish(opt, dofActive, _lastEffectiveFocalMm, _lastEffectiveFocusUV, _colorState.DoFDebugMode, _opticsEnableReqSeq, stackMode, stackEpoch);
+
+        // Wall-clock delta time for GPose Long Exposure shutter
+        long nowTs = Stopwatch.GetTimestamp();
+        double dtSec = _lastLongExpTimestamp > 0
+            ? (double)(nowTs - _lastLongExpTimestamp) / Stopwatch.Frequency
+            : 0.0;
+        _lastLongExpTimestamp = nowTs;
+
+        // Mutual exclusion: Optical Stack and Long Exposure share Lumia_OpticsDOF's RGBA16F stack buffer
+        if (!_config.EnableExperimentalFeatures && _longExposure.IsActiveOrHolding)
+        {
+            _longExposure.StopAndClear(string.Empty);
+            _timeLapseDriver.RestoreIfNeeded();
+        }
+        if (_longExposure.IsActiveOrHolding && _stackedDof != null && _stackedDof.Phase != OpticalStackPhase.Idle)
+            _stackedDof.StopAndClear("Cleared (Long Exposure started).");
+
+        uint longExpStackMode = _longExposure.Update(
+            inGpose && !bypassAll,
+            dtSec,
+            _cam.HasCamera,
+            _cam.CamPos,
+            _cam.CamLookAt,
+            _cam.FovDeg,
+            swpW,
+            swpH);
+
+        _timeLapseDriver?.Sync(inGpose && !bypassAll, _longExposure);
+
+        bool longExpRunningOrHeld = longExpStackMode != 0u;
+        if (_config.AutoEnableShadersOnToggle && longExpRunningOrHeld && !_prevLongExpActive && _opticsStatus == ColorConnectionStatus.ShaderDisabled)
+            _opticsEnableReqSeq++;
+        _prevLongExpActive = longExpRunningOrHeld;
+
+        uint stackMode;
+        uint stackEpoch;
+        uint stackBlendMode;
+        float longExpParam = 0.15f;
+        bool longExpIncludeDof = false;
+        bool longExpRejectMoon = false;
+        bool opticsPublishActive;
+
+        if (longExpRunningOrHeld)
+        {
+            stackMode = longExpStackMode;
+            stackEpoch = _longExposure.Epoch;
+            stackBlendMode = (uint)_longExposure.Mode;
+            longExpParam = _longExposure.ActiveShaderParam;
+            longExpIncludeDof = dofActive && _longExposure.IncludeLiveDof;
+            longExpRejectMoon = _longExposure.Mode == LongExposureMode.LightPainting && _longExposure.RejectMoonGlow;
+            opticsPublishActive = !bypassAll;
+        }
+        else
+        {
+            stackMode = _stackedDof?.Update(inGpose && !bypassAll, dofActive, opt, _lastEffectiveFocalMm, _cam, swpW, swpH) ?? 0u;
+            stackEpoch = _stackedDof?.Epoch ?? 0u;
+            bool pixelShiftRunningOrHeld = stackMode != 0u && _stackedDof?.Mode == OpticalStackMode.PixelShiftSuperRes;
+            if (_config.AutoEnableShadersOnToggle && pixelShiftRunningOrHeld && !_prevPixelShiftActive && _opticsStatus == ColorConnectionStatus.ShaderDisabled)
+                _opticsEnableReqSeq++;
+            _prevPixelShiftActive = pixelShiftRunningOrHeld;
+
+            if (pixelShiftRunningOrHeld)
+            {
+                stackBlendMode = 1u; // Unbiased equal-weight linear HDR average (true hardware SGSSAA)
+                longExpIncludeDof = dofActive && (_stackedDof?.PixelShiftIncludeLiveDof ?? false);
+                opticsPublishActive = !bypassAll;
+            }
+            else
+            {
+                stackBlendMode = 0u;
+                opticsPublishActive = dofActive;
+            }
+        }
+
+        _opticsIpc.Publish(
+            opt,
+            opticsPublishActive,
+            _lastEffectiveFocalMm,
+            _lastEffectiveFocusUV,
+            _colorState.DoFDebugMode,
+            _opticsEnableReqSeq,
+            stackMode,
+            stackEpoch,
+            stackBlendMode,
+            longExpParam,
+            longExpIncludeDof,
+            longExpRejectMoon);
 
         // --- Channel 4: SSGI Studio (Live-FOV & Motion-Aware GI + AO) ---
         float liveFov = _cam.HasCamera ? _cam.FovDeg : _ssgiState.Settings.ManualFovDeg;
@@ -216,8 +308,9 @@ public sealed partial class Plugin
         // Shared Optical Stack sampling state for both Stage Depth (Channel 7) and 3D Particles (Channel 9)
         bool isStackingOrHolding = _stackedDof?.IsStackingOrHolding ?? false;
         bool isStackSampling = _stackedDof?.Phase is OpticalStackPhase.WarmUp or OpticalStackPhase.Run;
-        float stackShiftU = isStackSampling && _stackedDof != null ? _stackedDof.CurrentStackShiftU : 0f;
-        float stackShiftV = isStackSampling && _stackedDof != null ? _stackedDof.CurrentStackShiftV : 0f;
+        bool isOpticalDofStackSampling = isStackSampling && (_stackedDof?.Mode == OpticalStackMode.OpticalBokeh);
+        float stackShiftU = isOpticalDofStackSampling && _stackedDof != null ? _stackedDof.CurrentStackShiftU : 0f;
+        float stackShiftV = isOpticalDofStackSampling && _stackedDof != null ? _stackedDof.CurrentStackShiftV : 0f;
 
         // --- Channel 7: Stage Depth (Custom Backdrop & Studio Cyclorama + Optical Stack Sync) ---
         bool stageDepthActive = !bypassAll && _stageDepthState.Enabled && (!_stageDepthState.GposeOnly || inGpose);
@@ -241,7 +334,7 @@ public sealed partial class Plugin
                 _stageDepthEnableReqSeq,
                 stackShiftU,
                 stackShiftV,
-                isStackSampling);
+                isOpticalDofStackSampling);
         }
 
         // --- Channel 9: 3D Depth-Aware Particles (Procedural & Custom PNG + Optical DoF & Stack Sync) ---
@@ -292,7 +385,7 @@ public sealed partial class Plugin
             uint activeMask = 0u;
             if (_studioState.BridgeActive) activeMask |= (1u << 0);
             if (_colorState.GradingEnabled && (!_colorState.RestrictToGposeOnly || inGpose)) activeMask |= (1u << 1);
-            if (_colorState.DoFEnabled && (!_colorState.DoFGposeOnly || inGpose)) activeMask |= (1u << 2);
+            if ((_colorState.DoFEnabled && (!_colorState.DoFGposeOnly || inGpose)) || longExpRunningOrHeld || (_stackedDof?.IsPixelShiftActiveOrHolding ?? false)) activeMask |= (1u << 2);
             if (_ssgiState.Enabled && (!_ssgiState.GposeOnly || inGpose)) activeMask |= (1u << 3);
             if (_godRaysState.Enabled && (!_godRaysState.GposeOnly || inGpose)) activeMask |= (1u << 4);
             if (vertPrevActive) activeMask |= (1u << 5);

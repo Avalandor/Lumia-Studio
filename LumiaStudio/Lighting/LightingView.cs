@@ -187,7 +187,6 @@ public sealed partial class LightingView
     }
 
     public void DrawWorkspace(
-        Action drawUnifiedStatusBar,
         Action<Vector2> drawVerticalPreviewTool,
         ShaderConnectionStatus godRaysStatus = ShaderConnectionStatus.ShaderEnabled,
         bool godRaysHasUniforms = true,
@@ -197,7 +196,7 @@ public sealed partial class LightingView
         Action<Vector2>? drawCompareTool = null)
     {
         _transformWidget.Snap45Enabled = globalSnap45;
-        DrawStickyHeader(drawUnifiedStatusBar, drawVerticalPreviewTool, drawPopoutTool, drawViewfinderTool, drawCompareTool);
+        DrawStickyHeader(drawVerticalPreviewTool, drawPopoutTool, drawViewfinderTool, drawCompareTool);
 
         int prevTab = _activeTab;
         _activeTab = StudioIconButtons.DrawLightingTabBar(_activeTab);
@@ -221,7 +220,7 @@ public sealed partial class LightingView
         ImGui.EndChild();
     }
 
-    private void DrawStickyHeader(Action drawUnifiedStatusBar, Action<Vector2> drawVerticalPreviewTool, Action<Vector2>? drawPopoutTool, Action<Vector2>? drawViewfinderTool, Action<Vector2>? drawCompareTool)
+    private void DrawStickyHeader(Action<Vector2> drawVerticalPreviewTool, Action<Vector2>? drawPopoutTool, Action<Vector2>? drawViewfinderTool, Action<Vector2>? drawCompareTool)
     {
         Vector2 iconSize = new(40f, 34f);
         float rowStartY = ImGui.GetCursorPosY();
@@ -284,12 +283,30 @@ public sealed partial class LightingView
         ImGui.SameLine(0, 10);
         ImGui.SetCursorPosY(ctrlY);
         ImGui.AlignTextToFramePadding();
+        string lightStatusText;
+        Vector4? lightStatusCol;
         if (lightState == StudioIconButtons.ToggleVisualState.Active || ssgiState == StudioIconButtons.ToggleVisualState.Active || raysState == StudioIconButtons.ToggleVisualState.Active)
-            ImGui.TextColored(StudioTheme.StatusGreen, _clientState.IsGPosing ? "LIVE (GPose)" : "LIVE");
+        {
+            lightStatusText = _clientState.IsGPosing ? "LIVE (GPose)" : "LIVE";
+            lightStatusCol = StudioTheme.StatusGreen;
+        }
         else if (lightState == StudioIconButtons.ToggleVisualState.Standby || ssgiState == StudioIconButtons.ToggleVisualState.Standby || raysState == StudioIconButtons.ToggleVisualState.Standby)
-            ImGui.TextColored(StudioTheme.StatusAmber, "STANDBY");
+        {
+            lightStatusText = "STANDBY";
+            lightStatusCol = StudioTheme.StatusAmber;
+        }
         else
-            ImGui.TextDisabled("OFF");
+        {
+            lightStatusText = "OFF";
+            lightStatusCol = null;
+        }
+        float badgeTargetX = ImGui.GetWindowContentRegionMax().X - ImGui.CalcTextSize(lightStatusText).X;
+        if (badgeTargetX > ImGui.GetCursorPosX())
+            ImGui.SetCursorPosX(badgeTargetX);
+        if (lightStatusCol.HasValue)
+            ImGui.TextColored(lightStatusCol.Value, lightStatusText);
+        else
+            ImGui.TextDisabled(lightStatusText);
 
         ImGui.SetCursorPosY(rowStartY + iconSize.Y + ImGui.GetStyle().ItemSpacing.Y);
 
@@ -363,8 +380,6 @@ public sealed partial class LightingView
         ImGui.SetNextItemWidth(-1);
         if (SliderWithUndo("##studioMasterEV", ref exp, -3.0f, 3.0f, "Studio Light Exposure: %+.2f EV", 0.0f))
             _studio.MasterExposureEV = exp;
-
-        drawUnifiedStatusBar();
 
         int activeShadows = 0;
         for (int s = 0; s < _studio.Lights.Count; s++)

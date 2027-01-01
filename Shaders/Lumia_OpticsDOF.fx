@@ -1,6 +1,6 @@
 // ============================================================================
-//  Lumia_OpticsDOF.fx  (v1.3.3)
-//  @version 1.3.3
+//  Lumia_OpticsDOF.fx  (v1.3.8)
+//  @version 1.3.8
 //  Pure Plugin-Driven Physically-Based Camera Optics & Depth of Field Renderer
 //  for FFXIV — 100% Controlled by Lumia Studio Dalamud Plugin (/lumia)
 //  via LumiaStudioBridge.addon64 v1.4.0+ (Channel 3: LumiaOpticsIPC_v1)
@@ -39,6 +39,7 @@ uniform float4 HDB_Bokeh0   < hidden = true; > = float4(0.0, 0.35, 1.0, 8.0);   
 uniform float4 HDB_Bokeh1   < hidden = true; > = float4(0.55, 0.15, 0.25, 0.08);   // highlightThresh, edgeBright, catEye, chromAb
 uniform int4   HDB_BokehInt < hidden = true; > = int4(9, 1, 1, 0);                 // blades, useJitter, enablePostFilter, stackMeta
 uniform float4 HDB_Portrait0 < hidden = true; > = float4(0.0, 0.65, 0.0, 1.0);     // subjectZoneM (0=Off), bgFalloffM, blurForeground, applyToStack
+uniform float4 HDB_LongExp0  < hidden = true; > = float4(0.15, 0.0, 0.0, 0.0);     // param (LP thresh / Trail length), includeDof (0/1), rejectMoonGlow (0/1), pad
 uniform int    HDB_HasHdrScene < hidden = true; > = 0;                             // Engine v2.0 Phase 4: 1 when HS_HDR_SCENE is bound
 
 namespace LumiaOpticsDOF
@@ -156,10 +157,24 @@ namespace LumiaOpticsDOF
         MagFilter = LINEAR; MinFilter = LINEAR; MipFilter = POINT;
     };
 
-    uint  GetStackMode()     { return uint(HDB_BokehInt.w) & 3u; }
-    uint  GetStackEpoch()    { return (uint(HDB_BokehInt.w) >> 4u) & 16383u; }
-    float GetSwirlStrength() { return saturate(float((uint(HDB_BokehInt.w) >> 18u) & 127u) * 0.01); }
-    float GetSwirlSafeZone() { return saturate(float((uint(HDB_BokehInt.w) >> 25u) & 63u) * (1.0 / 60.0)); }
+    uint  GetStackMode()      { return uint(HDB_BokehInt.w) & 3u; }
+    uint  GetStackBlendMode() { return (uint(HDB_BokehInt.w) >> 2u) & 3u; } // 0=OpticalStack, 1=SmoothMotion, 2=LightPainting, 3=TrailEcho
+    uint  GetStackEpoch()     { return (uint(HDB_BokehInt.w) >> 4u) & 16383u; }
+    float GetSwirlStrength()  { return saturate(float((uint(HDB_BokehInt.w) >> 18u) & 127u) * 0.01); }
+    float GetSwirlSafeZone()  { return saturate(float((uint(HDB_BokehInt.w) >> 25u) & 63u) * (1.0 / 60.0)); }
+
+    bool IsLongExpWithLiveDof()
+    {
+        uint sm = GetStackMode();
+        return (sm == 1u || sm == 2u) && GetStackBlendMode() != 0u && HDB_LongExp0.y > 0.5;
+    }
+
+    bool ShouldRunLiveDofPasses()
+    {
+        if (HDB_Active != 1)
+            return false;
+        return (GetStackMode() == 0u) || IsLongExpWithLiveDof();
+    }
 
     // 4K/8K Hotsampling Resolution Scale (1.0 at 1080p, 2.0 at 4K, 4.0 at 8K)
     float GetResScale()      { return clamp(float(BUFFER_HEIGHT) / 1080.0, 0.5, 4.0); }
@@ -194,6 +209,19 @@ namespace LumiaOpticsDOF
         float  sdrPeak   = max(sdrLin.r, max(sdrLin.g, sdrLin.b));
         float  gate      = smoothstep(0.32, 0.78, sdrPeak);
         return sdrLin + hdrExcess * gate;
+    }
+
+    // Reads full-res accumulated Long Exposure buffer when Live DoF is applied post-accumulation
+    // (guarantees 100% solid unbroken star-trail / silky-water ribbons with live adjustable bokeh even during Hold!)
+    float3 SampleDofSourceLinear(float2 uv)
+    {
+        if (IsLongExpWithLiveDof())
+        {
+            float4 acc = tex2Dlod(sStackAccum, float4(uv, 0, 0));
+            if (acc.a >= 0.5)
+                return acc.rgb;
+        }
+        return SampleHdrEnhancedLinear(uv);
     }
 
     // Smooth C1-continuous highlight knee returning >1.0 HDR bokeh orbs gently into SDR without altering [0..0.92]
@@ -347,7 +375,7 @@ namespace LumiaOpticsDOF
     // ========================================================================
     float4 PS_CoC(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
-        if (HDB_Active != 1 || GetStackMode() != 0u)
+        if (!ShouldRunLiveDofPasses())
             discard;
 
         float focalLength = clamp(HDB_Lens0.x, 12.0, 300.0);
@@ -407,7 +435,7 @@ namespace LumiaOpticsDOF
     // ========================================================================
     float4 PS_Prefilter(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
-        if (HDB_Active != 1 || GetStackMode() != 0u)
+        if (!ShouldRunLiveDofPasses())
             discard;
 
         float2 ht = ReShade::PixelSize * 0.5;
@@ -416,10 +444,10 @@ namespace LumiaOpticsDOF
         float2 uv2 = uv + float2(-ht.x,  ht.y);
         float2 uv3 = uv + float2( ht.x,  ht.y);
 
-        float3 c0 = SampleHdrEnhancedLinear(uv0);
-        float3 c1 = SampleHdrEnhancedLinear(uv1);
-        float3 c2 = SampleHdrEnhancedLinear(uv2);
-        float3 c3 = SampleHdrEnhancedLinear(uv3);
+        float3 c0 = SampleDofSourceLinear(uv0);
+        float3 c1 = SampleDofSourceLinear(uv1);
+        float3 c2 = SampleDofSourceLinear(uv2);
+        float3 c3 = SampleDofSourceLinear(uv3);
 
         float coc0 = tex2Dlod(sFullCoC, float4(uv0, 0, 0)).x;
         float coc1 = tex2Dlod(sFullCoC, float4(uv1, 0, 0)).x;
@@ -447,7 +475,7 @@ namespace LumiaOpticsDOF
     // ========================================================================
     float4 PS_DilateFgH(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
-        if (HDB_Active != 1 || GetStackMode() != 0u)
+        if (!ShouldRunLiveDofPasses())
             discard;
 
         float rs      = GetResScale();
@@ -467,7 +495,7 @@ namespace LumiaOpticsDOF
 
     float4 PS_DilateFgV(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
-        if (HDB_Active != 1 || GetStackMode() != 0u)
+        if (!ShouldRunLiveDofPasses())
             discard;
 
         float rs      = GetResScale();
@@ -490,7 +518,7 @@ namespace LumiaOpticsDOF
     // ========================================================================
     float4 PS_BokehGather(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
-        if (HDB_Active != 1 || GetStackMode() != 0u)
+        if (!ShouldRunLiveDofPasses())
             discard;
 
         float  rs        = GetResScale();
@@ -647,7 +675,7 @@ namespace LumiaOpticsDOF
     // ========================================================================
     float4 PS_PostFilter(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
-        if (HDB_Active != 1 || GetStackMode() != 0u)
+        if (!ShouldRunLiveDofPasses())
             discard;
 
         float4 center = tex2Dlod(sHalfBokeh, float4(uv, 0, 0));
@@ -734,23 +762,112 @@ namespace LumiaOpticsDOF
         return (b00 * w00 + b10 * w10 + b01 * w01 + b11 * w11) / wSum;
     }
 
-    // Engine v2.0 Phase 1: Linear RGBA16F Multi-Frame Optical Stack Passes (Highlight-Boost Weighted, 0-copy Hold)
+    // Engine v2.0 Phase 1 + GPose Long Exposure: Linear RGBA16F Multi-Frame Accumulator (0-copy Hold)
+    // blendMode: 0 = Optical DoF Stack (Highlight-Boost Weighted), 1 = Smooth Motion (Unbiased Average),
+    //            2 = Light Painting (Live Composite Peak), 3 = Trail Echo (Cinema Exponential Decay)
     float4 PS_StackAccum(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
         uint sm = GetStackMode();
-        // During Hold (sm == 2u), StackAccumTex already holds the finalized stack -> discard for 0 MB/frame bandwidth!
+        // During Hold (sm == 2u), StackAccumTex already holds the finalized frame -> discard for 0 MB/frame bandwidth!
         if (HDB_Active != 1 || sm != 1u)
             discard;
 
+        uint   blendMode = GetStackBlendMode();
         float3 frameLin  = SampleHdrEnhancedLinear(uv);
+
+        float prevEpoch = tex2Dlod(sStackEpochPrev, float4(0.5, 0.5, 0, 0)).x;
+        float curEpoch  = float(GetStackEpoch());
+        bool  isFirst   = abs(prevEpoch - curEpoch) > 0.5;
+
+        // Mode 1: Long Exposure — Smooth Motion (Unbiased Equal-Weight Linear HDR Average)
+        if (blendMode == 1u)
+        {
+            if (isFirst)
+                return float4(frameLin, 1.0);
+
+            float4 prev    = tex2Dlod(sStackPrev, float4(uv, 0, 0));
+            float  nNew    = min(prev.a + 1.0, 2048.0);
+            float3 newMean = lerp(prev.rgb, frameLin, rcp(max(nNew, 1.0)));
+            return float4(newMean, nNew);
+        }
+
+        // Mode 2: Long Exposure — Light Painting (Live Composite Peak with Luminance Threshold Gate + Optional Moon Rejection)
+        if (blendMode == 2u)
+        {
+            if (isFirst)
+                return float4(frameLin, 1.0);
+
+            float4 prev      = tex2Dlod(sStackPrev, float4(uv, 0, 0));
+            float  thresh    = saturate(HDB_LongExp0.x);
+            float  linThresh = thresh * thresh * 1.5;
+            float  currLuma  = dot(frameLin, LUMA_W);
+            float  paintGate = (thresh <= 0.001) ? 1.0 : smoothstep(linThresh, linThresh + 0.06, currLuma);
+
+            // Morphological Bright-Neighbor Moon Rejection (Zero-Hook HLSL):
+            // Only runs on bright sky pixels (depth >= 0.995) when enabled — rejects wide discs, crescents & lunar halos
+            // while keeping pinpoint stars (1-3 px) and all foreground subject lights 100% intact across 1080p..8K.
+            if (HDB_LongExp0.z > 0.5 && paintGate > 0.001 && currLuma > linThresh)
+            {
+                float skyDepth = ReShade::GetLinearizedDepth(uv);
+                if (skyDepth >= 0.995)
+                {
+                    float  pxScale        = max(float(BUFFER_HEIGHT) / 1080.0, 1.0);
+                    float2 texel          = BUFFER_PIXEL_SIZE * pxScale;
+                    float  neighborThresh = max(currLuma * 0.35, max(linThresh * 1.15, 0.005));
+
+                    static const float2 kMoonDirs[8] =
+                    {
+                        float2( 1.0,      0.0),
+                        float2(-1.0,      0.0),
+                        float2( 0.0,      1.0),
+                        float2( 0.0,     -1.0),
+                        float2( 0.707107, 0.707107),
+                        float2(-0.707107, 0.707107),
+                        float2( 0.707107,-0.707107),
+                        float2(-0.707107,-0.707107)
+                    };
+
+                    float brightCount = 0.0;
+                    [unroll]
+                    for (int i = 0; i < 8; i++)
+                    {
+                        float2 d = kMoonDirs[i];
+                        float3 innerCol = SampleHdrEnhancedLinear(saturate(uv + d * (texel * 5.5)));
+                        float3 outerCol = SampleHdrEnhancedLinear(saturate(uv + d * (texel * 16.0)));
+                        brightCount += step(neighborThresh, dot(innerCol, LUMA_W));
+                        brightCount += step(neighborThresh, dot(outerCol, LUMA_W));
+                    }
+
+                    // Pinpoint stars have <= 1 bright neighbor; moon discs, rims & crescents have >= 2..16
+                    float moonReject = smoothstep(1.5, 3.0, brightCount);
+                    paintGate *= (1.0 - moonReject);
+                }
+            }
+
+            float3 painted   = max(prev.rgb, frameLin);
+            float3 outLin    = lerp(prev.rgb, painted, paintGate);
+            return float4(outLin, min(prev.a + 1.0, 2048.0));
+        }
+
+        // Mode 3: Long Exposure — Trail Echo (Cinema Exponential Decay / Rear-Curtain Motion)
+        if (blendMode == 3u)
+        {
+            if (isFirst)
+                return float4(frameLin, 1.0);
+
+            float4 prev   = tex2Dlod(sStackPrev, float4(uv, 0, 0));
+            float  alpha  = lerp(0.22, 0.025, saturate(HDB_LongExp0.x));
+            float3 outLin = lerp(prev.rgb, frameLin, alpha);
+            return float4(outLin, min(prev.a + 1.0, 2048.0));
+        }
+
+        // Mode 0: Optical DoF Stack (Highlight-Boost Weighted Running Mean)
         float  hlBoost   = max(HDB_Bokeh0.w, 0.0);
         float  hlThresh  = saturate(HDB_Bokeh1.x);
         float  frameLuma = dot(frameLin, LUMA_W);
         float  w         = clamp(1.0 + (hlBoost * smoothstep(hlThresh, 1.0, frameLuma)) / (1.0 + frameLuma * 0.25), 1.0, 16.0);
 
-        float  prevEpoch = tex2Dlod(sStackEpochPrev, float4(0.5, 0.5, 0, 0)).x;
-        float  curEpoch  = float(GetStackEpoch());
-        if (abs(prevEpoch - curEpoch) > 0.5)
+        if (isFirst)
             return float4(frameLin, w);
 
         float4 prev    = tex2Dlod(sStackPrev, float4(uv, 0, 0));
@@ -783,19 +900,21 @@ namespace LumiaOpticsDOF
         if (HDB_Active != 1)
             return float4(sharpSRGB, 1.0);
 
-        // Engine v2.0 Phase 1: True physical optical bokeh output during Accumulate / Hold
+        // Engine v2.0 Phase 1: Direct stack output for Optical DoF Stack or sharp Long Exposure (DoF OFF)
+        // (When Long Exposure + Live Lens DoF is ON, falls through below to composite post-accumulation bokeh live!)
         uint sm = GetStackMode();
-        if (sm == 1u || sm == 2u)
+        bool longExpLiveDof = IsLongExpWithLiveDof();
+        if ((sm == 1u || sm == 2u) && !longExpLiveDof)
         {
             float4 acc = tex2Dlod(sStackAccum, float4(uv, 0, 0));
             if (acc.a >= 0.5)
             {
                 float3 stackLin = CompressHdrToSdrLinear(acc.rgb);
 
-                // Portrait Auto-Blur Subject Keep-Sharp during Hold (sm == 2u):
+                // Portrait Auto-Blur Subject Keep-Sharp during Hold (sm == 2u, Optical DoF Stack only):
                 // Keeps interior body/face/hands/outfit 100% pin-sharp from the center frame while
                 // preserving 0%-halo physical HDR optical bokeh on outer 1-2px hair tips & background!
-                if (sm == 2u && HDB_Portrait0.x > 0.01 && HDB_Portrait0.w > 0.5)
+                if (sm == 2u && GetStackBlendMode() == 0u && HDB_Portrait0.x > 0.01 && HDB_Portrait0.w > 0.5)
                 {
                     float farMeters    = max(HDB_Lens0.w, 5.0);
                     float focusM       = max(GetFocusMeters(), 0.15);
@@ -844,6 +963,12 @@ namespace LumiaOpticsDOF
 
         float4 bokeh    = SampleUpsampledBokeh(uv, fullCoC);
         float3 sharpLin = SRGBToLinear(sharpSRGB);
+        if (longExpLiveDof)
+        {
+            float4 acc = tex2Dlod(sStackAccum, float4(uv, 0, 0));
+            if (acc.a >= 0.5)
+                sharpLin = acc.rgb;
+        }
 
         float bgBlend = smoothstep(0.75 * rs, 2.25 * rs, fullCoC);
         float fgBlend = max(bokeh.a, smoothstep(0.5 * rs, 2.0 * rs, -fullCoC));
@@ -893,10 +1018,28 @@ namespace LumiaOpticsDOF
 //  TECHNIQUE
 // ============================================================================
 technique Lumia_OpticsDOF <
-    ui_label = "Lumia Optics DOF v1.3.3 (Plugin-Driven + Swirly Vintage Bokeh + Portrait Auto-Blur + HDR Stack)";
+    ui_label = "Lumia Optics DOF v1.3.8 (Optical Stack + Pixel-Shift Super-Res + Long Exposure + Swirly Bokeh)";
     ui_tooltip = "100% Plugin-Driven Camera Optics Depth of Field, Portrait Auto-Blur (Subject Keep-Sharp) & GPose Stacked Optical Bokeh controlled via /lumia (LumiaStudioBridge v1.3.3+). Features 4K/8K scaling, optical stack, Native Pre-Tonemap HDR Bokeh, and zero-cost passthrough outside GPose.";
 >
 {
+    pass StackAccum
+    {
+        VertexShader = PostProcessVS;
+        PixelShader  = LumiaOpticsDOF::PS_StackAccum;
+        RenderTarget = LumiaOpticsDOF::StackAccumTex;
+    }
+    pass StackCopy
+    {
+        VertexShader = PostProcessVS;
+        PixelShader  = LumiaOpticsDOF::PS_StackCopy;
+        RenderTarget = LumiaOpticsDOF::StackPrevTex;
+    }
+    pass StackEpochCopy
+    {
+        VertexShader = PostProcessVS;
+        PixelShader  = LumiaOpticsDOF::PS_StackEpochCopy;
+        RenderTarget = LumiaOpticsDOF::StackEpochPrevTex;
+    }
     pass Focus
     {
         VertexShader = PostProcessVS;
@@ -944,24 +1087,6 @@ technique Lumia_OpticsDOF <
         VertexShader = PostProcessVS;
         PixelShader  = LumiaOpticsDOF::PS_PostFilter;
         RenderTarget = LumiaOpticsDOF::HalfSmoothTex;
-    }
-    pass StackAccum
-    {
-        VertexShader = PostProcessVS;
-        PixelShader  = LumiaOpticsDOF::PS_StackAccum;
-        RenderTarget = LumiaOpticsDOF::StackAccumTex;
-    }
-    pass StackCopy
-    {
-        VertexShader = PostProcessVS;
-        PixelShader  = LumiaOpticsDOF::PS_StackCopy;
-        RenderTarget = LumiaOpticsDOF::StackPrevTex;
-    }
-    pass StackEpochCopy
-    {
-        VertexShader = PostProcessVS;
-        PixelShader  = LumiaOpticsDOF::PS_StackEpochCopy;
-        RenderTarget = LumiaOpticsDOF::StackEpochPrevTex;
     }
     pass Composite
     {

@@ -90,6 +90,11 @@ public sealed partial class Plugin
                             if (_config.StartupWorkspace == 3) SaveConfig();
                         }
                     }
+                    // Top-Pinned Global Status Bar (locked right below Workspace Switcher across all modules)
+                    ImGui.Spacing();
+                    DrawUnifiedBridgeStatusBar();
+                    ImGui.Separator();
+
                     if (hasShaderUpdate && !_shaderUpdateBannerDismissed && _workspaceMode != 3)
                         DrawShaderUpdateBanner();
                     DrawMixMatchConflictBanner();
@@ -108,7 +113,6 @@ public sealed partial class Plugin
                             else
                             {
                                 _lightingView.DrawWorkspace(
-                                    DrawUnifiedBridgeStatusBar,
                                     DrawVerticalPreviewToolbarButton,
                                     _godRaysStatus,
                                     _godRaysIpc.HasUniforms,
@@ -126,12 +130,12 @@ public sealed partial class Plugin
                             else
                             {
                                 _colorView.DrawWorkspace(
-                                    DrawUnifiedBridgeStatusBar,
                                     DrawVerticalPreviewToolbarButton,
                                     _lastEffectiveFocalMm,
                                     s => DrawPopoutToolbarButton("##pop_color_dock", false, s, () => _popoutColor = true),
                                     DrawViewfinderToolbarButton,
-                                    s => DrawCompareToolbarButton("##cmp_color_dock", s));
+                                    s => DrawCompareToolbarButton("##cmp_color_dock", s),
+                                    s => DrawHistogramToolbarButton("##tb_hist_dock", s));
                             }
                             break;
                         case 3:
@@ -144,7 +148,6 @@ public sealed partial class Plugin
                                 SaveConfig,
                                 ApplyRuntimeUiSettings,
                                 ApplyModuleDefaultsNow,
-                                DrawUnifiedBridgeStatusBar,
                                 () =>
                                 {
                                     _lightEnableReqSeq++;
@@ -181,9 +184,11 @@ public sealed partial class Plugin
                                 _stageDepthStatus,
                                 _particlesStatus,
                                 BuildSupportReport,
-                                OpenWelcomePopup,
-                                () => { _themeBuilder.OpenForNew(); _themeBuilderOpen = true; },
-                                dto => { _themeBuilder.OpenForEdit(dto); _themeBuilderOpen = true; });
+                                openWelcomePopup: OpenWelcomePopup,
+                                openThemeBuilderNew: () => { _themeBuilder.OpenForNew(); _themeBuilderOpen = true; },
+                                openThemeBuilderEdit: dto => { _themeBuilder.OpenForEdit(dto); _themeBuilderOpen = true; },
+                                hdrExrIpc: _hdrExrIpc,
+                                captureHdrExr: () => TriggerHdrExrCapture(notifyChat: false));
                             break;
                         case 4:
                             if (_popoutStage)
@@ -193,7 +198,6 @@ public sealed partial class Plugin
                             else
                             {
                                 _stageView.DrawWorkspace(
-                                    DrawUnifiedBridgeStatusBar,
                                     _stageDepthState,
                                     _stageDepthStatus,
                                     _stageDepthIpc,
@@ -227,7 +231,9 @@ public sealed partial class Plugin
                                 SaveConfig,
                                 comp => { if (comp) SwitchToCompanionMode(); else SwitchToAllInOneMode(); },
                                 mode => _workspaceMode = mode,
-                                DrawUnifiedBridgeStatusBar);
+                                _colorLutBakeIpc,
+                                _colorPresetDir,
+                                _colorView.RefreshPresetList);
                             break;
                     }
                 }
@@ -247,7 +253,6 @@ public sealed partial class Plugin
         {
             DrawPopoutModuleWindow(1, "Lighting & GI", ref _popoutLighting, new Vector2(540, 760), () =>
                 _lightingView.DrawWorkspace(
-                    DrawUnifiedBridgeStatusBar,
                     DrawVerticalPreviewToolbarButton,
                     _godRaysStatus,
                     _godRaysIpc.HasUniforms,
@@ -261,19 +266,18 @@ public sealed partial class Plugin
         {
             DrawPopoutModuleWindow(2, "Camera & Color", ref _popoutColor, new Vector2(520, 740), () =>
                 _colorView.DrawWorkspace(
-                    DrawUnifiedBridgeStatusBar,
                     DrawVerticalPreviewToolbarButton,
                     _lastEffectiveFocalMm,
                     s => DrawPopoutToolbarButton("##pop_color_float", true, s, () => _popoutColor = false),
                     DrawViewfinderToolbarButton,
-                    s => DrawCompareToolbarButton("##cmp_color_float", s)));
+                    s => DrawCompareToolbarButton("##cmp_color_float", s),
+                    s => DrawHistogramToolbarButton("##tb_hist_float", s)));
         }
 
         if (_popoutStage)
         {
             DrawPopoutModuleWindow(4, "Stage & Framing", ref _popoutStage, new Vector2(520, 740), () =>
                 _stageView.DrawWorkspace(
-                    DrawUnifiedBridgeStatusBar,
                     _stageDepthState,
                     _stageDepthStatus,
                     _stageDepthIpc,
@@ -301,6 +305,24 @@ public sealed partial class Plugin
         if (_miniBarOpen)
             DrawMiniBarWindow();
 
+        // Floating Live Histogram (Option 1 — Obsidian Glass / Light Theme Studio Scope; 0% overhead when closed)
+        try
+        {
+            if (_liveHistogramOverlay.IsOpen)
+            {
+                using var histTheme = StudioTheme.Push(2, _config.WindowBgAlpha);
+                _liveHistogramOverlay.Draw(_liveHistogramIpc, _config, SaveConfig);
+            }
+            else
+            {
+                _liveHistogramIpc?.SetEnabled(false);
+            }
+        }
+        catch (Exception ex)
+        {
+            LogDrawException(ex);
+        }
+
         // First-run Welcome & Quick Setup Popup (appears once after login; re-openable via /lumia welcome or Settings)
         _presetProfileWindow.Draw(_config.WindowBgAlpha);
 
@@ -310,28 +332,127 @@ public sealed partial class Plugin
             catch (Exception ex) { LogDrawException(ex); }
         }
 
-        if (_welcomePopupPending && _clientState.IsLoggedIn)
-            OpenWelcomePopup();
-
         if (_welcomePopupOpen)
         {
             try
             {
+                string masterIniPath = FindMasterPresetIniPath();
+                bool hasMasterPreset = !string.IsNullOrWhiteSpace(masterIniPath) && File.Exists(masterIniPath);
+                string activePresetPath = _composerIpc?.CurrentPresetPath ?? string.Empty;
+                bool isMasterActive = !string.IsNullOrWhiteSpace(activePresetPath)
+                    && Path.GetFileName(activePresetPath).Equals("LumiaStudio_Master.ini", StringComparison.OrdinalIgnoreCase);
+
+                bool isCompilingNow = _reshadeReloadPending || _composerView.IsCompilingShaders(_composerIpc);
+                int liveReadyCount =
+                    (_lightStatus      == ShaderConnectionStatus.ShaderEnabled ? 1 : 0) +
+                    (_colorStatus      == ColorConnectionStatus.ConnectedAndEnabled ? 1 : 0) +
+                    (_opticsStatus     == ColorConnectionStatus.ConnectedAndEnabled ? 1 : 0) +
+                    (_ssgiStatus       == ShaderConnectionStatus.ShaderEnabled ? 1 : 0) +
+                    (_godRaysStatus    == ShaderConnectionStatus.ShaderEnabled && _godRaysIpc.HasUniforms ? 1 : 0) +
+                    (_vertPrevStatus   == ShaderConnectionStatus.ShaderEnabled ? 1 : 0) +
+                    (_stageDepthStatus == ShaderConnectionStatus.ShaderEnabled ? 1 : 0) +
+                    (_particlesStatus  == ShaderConnectionStatus.ShaderEnabled ? 1 : 0);
+
                 _welcomePopup.Draw(
                     ref _welcomePopupOpen,
                     _config,
                     _bridgeLoader,
                     _shaderInstaller,
                     GetActiveBridgeVersion(),
+                    isMasterPresetActive: isMasterActive,
+                    hasMasterPresetFile: hasMasterPreset,
+                    isCompilingShaders: isCompilingNow,
+                    liveReadyShaders: liveReadyCount,
+                    saveConfig: SaveConfig,
+                    applyRuntimeUiSettings: ApplyRuntimeUiSettings,
+                    onSelectWorkflowMode: isCompanion =>
+                    {
+                        if (isCompanion) SwitchToCompanionMode();
+                        else SwitchToAllInOneMode();
+                    },
+                    onInstallShadersAndReload: includeMasterPreset =>
+                    {
+                        string shaderDir = _shaderInstaller.DetectedTargetDir;
+                        if (string.IsNullOrWhiteSpace(shaderDir) || ShaderInstaller.IsManagedGShadePath(shaderDir))
+                            return (false, "Select a safe shader folder in Settings (never gshade-shaders).");
+
+                        var shRes = _shaderInstaller.InstallOrUpdate(shaderDir, forceOverwriteModified: false);
+                        int presetInstalled = 0;
+                        if (includeMasterPreset && _shaderInstaller.HasBundledPresets && !string.IsNullOrWhiteSpace(_shaderInstaller.DetectedPresetDir))
+                        {
+                            var prRes = _shaderInstaller.InstallOrUpdatePresets(_shaderInstaller.DetectedPresetDir, forceOverwriteModified: false);
+                            presetInstalled = prRes.Installed + prRes.Updated;
+                        }
+
+                        uint ver = GetActiveBridgeVersion();
+                        if (ver >= 10000u)
+                            TriggerReshadeReload(forceFull: false);
+
+                        int totalChanged = shRes.Installed + shRes.Updated;
+                        if (totalChanged > 0 || presetInstalled > 0)
+                        {
+                            string reloadPart = ver >= 10000u ? " & triggered Smart Fast Reload." : ".";
+                            return (true, $"Installed/updated {totalChanged} shader(s)" + (presetInstalled > 0 ? $" + {presetInstalled} preset(s)" : string.Empty) + reloadPart);
+                        }
+                        if (shRes.SkippedModified > 0)
+                            return (false, $"{shRes.SkippedModified} locally modified shader(s) were protected (check Settings if you want to overwrite).");
+
+                        return (true, ver >= 10000u ? "All shaders are up-to-date — triggered Smart Fast Reload." : "All bundled shaders are already up-to-date!");
+                    },
+                    onActivateMasterPreset: () =>
+                    {
+                        string path = FindMasterPresetIniPath();
+                        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+                            return (false, "LumiaStudio_Master.ini not found yet — click Install Shaders first.");
+                        if (_composerIpc == null || !_composerIpc.IsConnected)
+                            return (false, "ReShade Bridge is not connected yet.");
+
+                        _composerIpc.RequestSetPreset(path, saveCurrentFirst: true, enforceLumiaOnly: true);
+                        return (true, "Activated LumiaStudio_Master.ini in ReShade!");
+                    },
+                    onBeginFirstTimeShaderWarmup: () =>
+                    {
+                        uint ver = GetActiveBridgeVersion();
+                        if (ver < 10000u)
+                            return false;
+
+                        if (_reshadeReloadPending || _composerView.IsCompilingShaders(_composerIpc))
+                            return true;
+
+                        // If All-in-One mode is chosen and Master Preset exists but isn't loaded yet, activate it directly
+                        if (!_config.CompanionMode && hasMasterPreset && !isMasterActive && (_composerIpc?.IsConnected ?? false))
+                        {
+                            _composerIpc.RequestSetPreset(masterIniPath, saveCurrentFirst: true, enforceLumiaOnly: true);
+                            return true;
+                        }
+
+                        // Warm up / compile core shaders on first launch if not all 8 are already loaded & compiled
+                        if (liveReadyCount < 8 && Environment.TickCount64 >= _reshadeReloadCooldownUntilMs)
+                        {
+                            TriggerReshadeReload(forceFull: false);
+                            return true;
+                        }
+
+                        return false;
+                    },
                     onOpenGuidedSetup: () =>
                     {
                         _workspaceMode = 3;
                         _windowOpen = true;
+                        _miniBarOpen = false;
                     },
                     onOpenHub: () =>
                     {
-                        _workspaceMode = 0;
+                        _workspaceMode = _config.CompanionMode ? 5 : 0;
+                        if (_workspaceMode == 5)
+                            _composerView.OnEnteredWorkspace(_composerIpc);
                         _windowOpen = true;
+                        _miniBarOpen = false;
+                    },
+                    onOpenMiniBar: () =>
+                    {
+                        _miniBarOpen = true;
+                        _windowOpen = false;
                     },
                     onDismissed: () =>
                     {
@@ -361,6 +482,9 @@ public sealed partial class Plugin
             if (open)
             {
                 StudioTheme.DrawWindowGlassChrome(mode);
+                DrawUnifiedBridgeStatusBar();
+                ImGui.Separator();
+                ImGui.Spacing();
                 drawBody();
             }
         }
@@ -409,10 +533,6 @@ public sealed partial class Plugin
     // ========================================================================
     private void DrawStudioHub()
     {
-        DrawUnifiedBridgeStatusBar();
-        ImGui.Separator();
-        ImGui.Spacing();
-
         if (StudioTheme.BeginScrollChild("##StudioHubScroll", Vector2.Zero))
         {
             float availW = ImGui.GetContentRegionAvail().X;
@@ -1155,8 +1275,14 @@ public sealed partial class Plugin
         string summaryLabel = reshadeEffectsPaused
             ? "FX Paused"
             : (anyOutdatedFx
-                ? (outdatedFxCount > 0 ? $"Shaders: {outdatedFxCount} Update{(outdatedFxCount == 1 ? "" : "s")}" : "Shaders: Update")
+                ? (outdatedFxCount > 0 ? $"{outdatedFxCount} Shader Update{(outdatedFxCount == 1 ? "" : "s")}" : "Shader Update")
                 : $"Shaders {readyCount}/8");
+        bool appendStateSuffix = !reshadeEffectsPaused && !anyOutdatedFx;
+        string? statusLineOverride = reshadeEffectsPaused
+            ? "Status: ReShade Effects Paused\nClick to resume."
+            : (anyOutdatedFx
+                ? "Status: Bundled shader update available\nClick to Update & Smart Fast Reload."
+                : null);
         bool isCompilingShaders = _reshadeReloadPending || _composerView.IsCompilingShaders(_composerIpc);
         if (isCompilingShaders)
         {
@@ -1191,7 +1317,7 @@ public sealed partial class Plugin
                 if (vertSt == 1)  _vertPrevEnableReqSeq++;
                 if (stageSt == 1) _stageDepthEnableReqSeq++;
                 if (fxSt == 1)    _particlesEnableReqSeq++;
-            });
+            }, appendStateSuffix: appendStateSuffix, statusLineOverride: statusLineOverride);
         }
 
         if (anyMissingShader && _shaderInstaller.HasBundledShaders && _workspaceMode != 3 && _shaderUpdateBannerDismissed)
@@ -1233,11 +1359,37 @@ public sealed partial class Plugin
 
     private void DrawStatusBarMiniPillRightAligned()
     {
-        float pillW = ImGui.CalcTextSize("Mini").X + 16f;
+        float miniW = ImGui.CalcTextSize("Mini").X + 16f;
+        float discordFullW = 16f + 13f + 5f + ImGui.CalcTextSize("Discord").X;
+        const float discordIconW = 24f;
+        const float gap = 5f;
+
         ImGui.SameLine(0, 6);
-        float rightTargetX = ImGui.GetWindowContentRegionMax().X - pillW;
-        if (rightTargetX > ImGui.GetCursorPosX())
+        float curX = ImGui.GetCursorPosX();
+        float maxRightX = ImGui.GetWindowContentRegionMax().X;
+        float availRight = maxRightX - curX;
+
+        bool showFullDiscord = availRight >= (discordFullW + gap + miniW + 4f);
+        bool showIconDiscord = !showFullDiscord && availRight >= (discordIconW + gap + miniW + 2f);
+
+        float rightGroupW = miniW + (showFullDiscord ? (discordFullW + gap) : (showIconDiscord ? (discordIconW + gap) : 0f));
+        float rightTargetX = maxRightX - rightGroupW;
+        if (rightTargetX > curX)
             ImGui.SetCursorPosX(rightTargetX);
+
+        if (showFullDiscord || showIconDiscord)
+        {
+            if (StudioTheme.DrawDiscordPillButton(
+                "##status_discord_btn",
+                showFullDiscord ? "Discord" : null,
+                21f,
+                "Join Lumia Studio Community Discord\nShare presets, custom themes, GPose shots & get live help."))
+            {
+                SafeShellHelper.TryOpenExternalUrl(SafeShellHelper.LumiaDiscordInviteUrl, out _);
+            }
+            ImGui.SameLine(0, gap);
+        }
+
         if (DrawMiniBarLaunchPill("##hub_mini_bar_btn"))
         {
             _miniBarOpen = true;
@@ -1711,85 +1863,55 @@ public sealed partial class Plugin
         // Pick the highest-priority active conflict to show cleanly in 1 compact row
         string msg;
         string btnLabel;
+        string actionTip;
         Action fixAction;
 
         if ((conflicts & MixMatchConflictFlags.ExternalKeepUi) != 0)
         {
             msg = "KeepUI / UIMask is active alongside Native Pre-UI.";
             btnLabel = "Disable Pre-UI";
+            actionTip = "Disable Lumia Native Pre-UI so KeepUI / UIMask handles UI protection without conflicts.";
             fixAction = DisableNativePreUiForConflict;
         }
         else if ((conflicts & MixMatchConflictFlags.ExternalDof) != 0)
         {
             msg = "External DoF (ADOF/CinematicDOF) active alongside Lumia DoF.";
             btnLabel = "Pause Lumia DoF";
+            actionTip = "Pause Lumia Lens DoF to avoid double blur with your external ReShade DoF shader.";
             fixAction = () => { _colorState.DoFEnabled = false; };
         }
         else if ((conflicts & MixMatchConflictFlags.ExternalVerticalPreview) != 0)
         {
             msg = "External VerticalPreviewer is active alongside Lumia Vertical.";
             btnLabel = "Pause Lumia Vertical";
+            actionTip = "Pause Lumia Vertical Preview so your external VerticalPreviewer handles rotation.";
             fixAction = () => { _config.VerticalPreviewEnabled = false; SaveConfig(); };
         }
         else if ((conflicts & MixMatchConflictFlags.ExternalColorAboveLumia) != 0)
         {
             msg = "External LUT/Color above Lumia Color with Pre-Tonemap HDR ON.";
             btnLabel = "Companion Mode";
+            actionTip = "Switch to Companion Mode so external color presets blend cleanly with Lumia lighting.";
             fixAction = SwitchToCompanionMode;
         }
         else
         {
             msg = "Lumia VerticalPreview is not last in ReShade technique order.";
             btnLabel = "Preset Composer";
+            actionTip = "Open Preset Composer to move Lumia VerticalPreview to the bottom of the shader stack.";
             fixAction = () => { if (!_config.CompanionMode) SwitchToCompanionMode(); _composerView.OnEnteredWorkspace(_composerIpc); _workspaceMode = 5; };
         }
 
-        ImGui.Spacing();
-        Vector2 p0 = ImGui.GetCursorScreenPos();
-        float availW = MathF.Max(220f, ImGui.GetContentRegionAvail().X);
-        const float bannerH = 30f;
-
-        var dl = ImGui.GetWindowDrawList();
-        Vector4 bannerBg = StudioTheme.IsLightTheme
-            ? new Vector4(0.99f, 0.94f, 0.82f, 0.95f)
-            : new Vector4(0.28f, 0.20f, 0.06f, 0.82f);
-        Vector4 bannerBd = StudioTheme.IsLightTheme
-            ? new Vector4(0.80f, 0.54f, 0.08f, 0.70f)
-            : new Vector4(1.00f, 0.76f, 0.26f, 0.62f);
-        dl.AddRectFilled(p0, p0 + new Vector2(availW, bannerH), ImGui.ColorConvertFloat4ToU32(bannerBg), 6f);
-        dl.AddRect(p0, p0 + new Vector2(availW, bannerH), ImGui.ColorConvertFloat4ToU32(bannerBd), 6f, ImDrawFlags.None, 1f);
-
-        float textY = p0.Y + (bannerH - ImGui.GetTextLineHeight()) * 0.5f;
-        float btnY = p0.Y + (bannerH - ImGui.GetFrameHeight()) * 0.5f;
-
-        float dismissW = 22f;
-        float fixW = ImGui.CalcTextSize(btnLabel).X + 16f;
-        float rightX = p0.X + availW - 6f;
-        float textMaxX = MathF.Max(p0.X + 40f, rightX - dismissW - 4f - fixW - 6f);
-
-        dl.PushClipRect(new Vector2(p0.X + 6f, p0.Y), new Vector2(textMaxX, p0.Y + bannerH), true);
-        ImGui.SetCursorScreenPos(new Vector2(p0.X + 8f, textY));
-        ImGui.PushStyleColor(ImGuiCol.Text, StudioTheme.StatusAmber);
-        ImGui.TextUnformatted($"! {msg}");
-        ImGui.PopStyleColor();
-        dl.PopClipRect();
-
-        ImGui.SetCursorScreenPos(new Vector2(rightX - dismissW - 4f - fixW, btnY));
-        ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.76f, 0.48f, 0.08f, 0.96f));
-        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.88f, 0.58f, 0.14f, 1.00f));
-        ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1.00f, 1.00f, 1.00f, 1.00f));
-        if (ImGui.SmallButton($"{btnLabel}##mm_fix"))
-            fixAction();
-        ImGui.PopStyleColor(3);
-
-        ImGui.SetCursorScreenPos(new Vector2(rightX - dismissW, btnY));
-        if (ImGui.SmallButton("X##mm_dismiss"))
-            _dismissedConflictFlags = conflicts;
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Dismiss until active shaders change.");
-
-        ImGui.SetCursorScreenPos(new Vector2(p0.X, p0.Y + bannerH + 2f));
-        ImGui.Dummy(new Vector2(0f, 0f));
+        DrawStudioAlertBanner(
+            id: "mm_conflict",
+            title: msg,
+            subtitle: null,
+            textTooltip: $"Active Shader Conflict:\n{msg}",
+            actionLabel: btnLabel,
+            actionTooltip: actionTip,
+            onAction: fixAction,
+            onDismiss: () => _dismissedConflictFlags = conflicts,
+            dismissTooltip: "Dismiss until active shaders change.");
     }
 
     private void DrawShaderUpdateBanner()
@@ -1799,14 +1921,50 @@ public sealed partial class Plugin
         if (totalPending <= 0)
             return;
 
+        string title = (updateCount > 0 && missingCount == 0)
+            ? $"{updateCount} Shader{(updateCount == 1 ? "" : "s")} need update"
+            : (missingCount > 0 && updateCount == 0)
+                ? $"{missingCount} Core Shader{(missingCount == 1 ? "" : "s")} missing"
+                : $"{totalPending} Shaders need install/update";
+
+        string btnLabel = (missingCount > 0 && updateCount == 0) ? "Install & Reload" : "Update & Reload";
+
+        DrawStudioAlertBanner(
+            id: "fx_upd",
+            title: title,
+            subtitle: namesSummary,
+            textTooltip: $"{title}:\n{namesSummary}",
+            actionLabel: btnLabel,
+            actionTooltip: $"Install/update bundled shaders ({namesSummary}) and run Smart Fast Reload.",
+            onAction: ExecuteOneClickShaderUpdateAndReload,
+            onDismiss: () => _shaderUpdateBannerDismissed = true,
+            dismissTooltip: "Dismiss banner for this session (you can still update anytime in Settings).");
+    }
+
+    /// <summary>
+    /// Unified amber alert banner shared by Shader Updates and Mix-Match Conflicts:
+    /// crisp vector triangle icon, pixel-accurate ellipsis truncation with full-text hover tooltip,
+    /// consistent rounded action button, vector close button, and theme-safe tooltip colors.
+    /// </summary>
+    private static void DrawStudioAlertBanner(
+        string id,
+        string title,
+        string? subtitle,
+        string textTooltip,
+        string actionLabel,
+        string actionTooltip,
+        Action onAction,
+        Action onDismiss,
+        string dismissTooltip)
+    {
         ImGui.Spacing();
-        float availW = ImGui.GetContentRegionAvail().X;
-        const float bannerH = 40f;
+        float availW = MathF.Max(220f, ImGui.GetContentRegionAvail().X);
+        bool hasSubtitle = !string.IsNullOrWhiteSpace(subtitle);
+        float bannerH = hasSubtitle ? 40f : 32f;
         Vector2 origin = ImGui.GetCursorScreenPos();
         Vector2 maxPos = origin + new Vector2(availW, bannerH);
         var dl = ImGui.GetWindowDrawList();
 
-        // Opsi 1: Soft Amber Frosted Glass Banner (adaptive Light / Dark contrast)
         bool isLight = StudioTheme.IsLightTheme;
         uint bgCol  = ImGui.ColorConvertFloat4ToU32(isLight
             ? new Vector4(0.98f, 0.92f, 0.76f, 0.94f)
@@ -1820,30 +1978,26 @@ public sealed partial class Plugin
         uint excCol = ImGui.ColorConvertFloat4ToU32(isLight
             ? new Vector4(1.00f, 1.00f, 1.00f, 1.00f)
             : new Vector4(0.10f, 0.12f, 0.16f, 0.98f));
+
         dl.AddRectFilled(origin, maxPos, bgCol, 6f);
         dl.AddRect(origin, maxPos, brdCol, 6f, ImDrawFlags.None, 1.0f);
 
         // Crisp vector warning triangle on left
         Vector2 tc = new(origin.X + 16f, origin.Y + bannerH * 0.5f);
         dl.AddTriangleFilled(
-            new Vector2(tc.X, tc.Y - 7.5f),
-            new Vector2(tc.X - 7.5f, tc.Y + 6.5f),
-            new Vector2(tc.X + 7.5f, tc.Y + 6.5f),
+            new Vector2(tc.X, tc.Y - 7.0f),
+            new Vector2(tc.X - 7.0f, tc.Y + 6.0f),
+            new Vector2(tc.X + 7.0f, tc.Y + 6.0f),
             triCol);
-        dl.AddLine(new Vector2(tc.X, tc.Y - 3.2f), new Vector2(tc.X, tc.Y + 1.4f), excCol, 1.8f);
-        dl.AddCircleFilled(new Vector2(tc.X, tc.Y + 4.1f), 1.1f, excCol, 8);
+        dl.AddLine(new Vector2(tc.X, tc.Y - 3.0f), new Vector2(tc.X, tc.Y + 1.3f), excCol, 1.7f);
+        dl.AddCircleFilled(new Vector2(tc.X, tc.Y + 3.8f), 1.05f, excCol, 8);
 
-        string title = (updateCount > 0 && missingCount == 0)
-            ? $"{updateCount} Shader{(updateCount == 1 ? "" : "s")} need update"
-            : (missingCount > 0 && updateCount == 0)
-                ? $"{missingCount} Core Shader{(missingCount == 1 ? "" : "s")} missing"
-                : $"{totalPending} Shaders need install/update";
-
-        string btnLabel = (missingCount > 0 && updateCount == 0) ? "Install & Reload" : "Update & Reload";
-        float btnW = ImGui.CalcTextSize(btnLabel).X + 18f;
-        float closeW = 20f;
+        float btnW = ImGui.CalcTextSize(actionLabel).X + 18f;
+        const float closeW = 22f;
+        const float btnH = 22f;
         float rightAreaW = btnW + closeW + 14f;
-        float textMaxX = maxPos.X - rightAreaW - 8f;
+        float textStartX = origin.X + 30f;
+        float textMaxW = MathF.Max(40f, (maxPos.X - rightAreaW - 8f) - textStartX);
 
         uint titleCol = ImGui.ColorConvertFloat4ToU32(isLight
             ? new Vector4(0.46f, 0.25f, 0.02f, 1.00f)
@@ -1852,13 +2006,33 @@ public sealed partial class Plugin
             ? new Vector4(0.42f, 0.30f, 0.12f, 0.92f)
             : new Vector4(0.96f, 0.90f, 0.76f, 0.78f));
 
-        dl.PushClipRect(new Vector2(origin.X + 28f, origin.Y + 2f), new Vector2(MathF.Max(origin.X + 60f, textMaxX), maxPos.Y - 2f), true);
-        dl.AddText(new Vector2(origin.X + 30f, origin.Y + 5f), titleCol, title);
-        dl.AddText(new Vector2(origin.X + 30f, origin.Y + 21f), subCol, namesSummary);
-        dl.PopClipRect();
+        string displayTitle = StudioTheme.TruncateTextWithEllipsis(title, textMaxW);
+        if (hasSubtitle)
+        {
+            string displaySub = StudioTheme.TruncateTextWithEllipsis(subtitle!, textMaxW);
+            dl.AddText(new Vector2(textStartX, origin.Y + 5f), titleCol, displayTitle);
+            dl.AddText(new Vector2(textStartX, origin.Y + 21f), subCol, displaySub);
+        }
+        else
+        {
+            float singleY = origin.Y + (bannerH - ImGui.GetTextLineHeight()) * 0.5f;
+            dl.AddText(new Vector2(textStartX, singleY), titleCol, displayTitle);
+        }
 
-        // Action buttons pinned cleanly on the right
-        float btnY = origin.Y + (bannerH - 22f) * 0.5f;
+        // Hover target over text area for full unclipped message tooltip
+        ImGui.SetCursorScreenPos(new Vector2(origin.X + 4f, origin.Y + 2f));
+        ImGui.Dummy(new Vector2(MathF.Max(32f, (maxPos.X - rightAreaW - 6f) - (origin.X + 4f)), bannerH - 4f));
+        if (ImGui.IsItemHovered() && !string.IsNullOrEmpty(textTooltip))
+        {
+            ImGui.BeginTooltip();
+            ImGui.PushTextWrapPos(360f);
+            ImGui.TextUnformatted(textTooltip);
+            ImGui.PopTextWrapPos();
+            ImGui.EndTooltip();
+        }
+
+        // Action button pinned cleanly on the right (PopStyleColor BEFORE SetTooltip so Light Theme tooltips stay readable!)
+        float btnY = origin.Y + (bannerH - btnH) * 0.5f;
         ImGui.SetCursorScreenPos(new Vector2(maxPos.X - rightAreaW + 2f, btnY));
         ImGui.PushStyleColor(ImGuiCol.Button,        isLight ? new Vector4(0.80f, 0.48f, 0.06f, 0.96f) : new Vector4(0.92f, 0.58f, 0.08f, 0.34f));
         ImGui.PushStyleColor(ImGuiCol.ButtonHovered, isLight ? new Vector4(0.88f, 0.56f, 0.10f, 1.00f) : new Vector4(0.98f, 0.68f, 0.14f, 0.52f));
@@ -1867,23 +2041,46 @@ public sealed partial class Plugin
         ImGui.PushStyleColor(ImGuiCol.Text,          isLight ? new Vector4(1.00f, 1.00f, 1.00f, 1.00f) : new Vector4(1.00f, 0.95f, 0.82f, 1.00f));
         ImGui.PushStyleVar(ImGuiStyleVar.FrameBorderSize, 1.0f);
         ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 4.0f);
-        if (ImGui.Button($"{btnLabel}##fx_upd_banner", new Vector2(btnW, 22f)))
-            ExecuteOneClickShaderUpdateAndReload();
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip($"Install/update bundled shaders ({namesSummary}) and run Smart Fast Reload.");
+        bool actionClicked = ImGui.Button($"{actionLabel}##{id}_act", new Vector2(btnW, btnH));
+        bool actionHovered = ImGui.IsItemHovered();
         ImGui.PopStyleVar(2);
         ImGui.PopStyleColor(5);
 
-        ImGui.SetCursorScreenPos(new Vector2(maxPos.X - closeW - 4f, btnY));
-        ImGui.PushStyleColor(ImGuiCol.Button,        new Vector4(0f, 0f, 0f, 0f));
-        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, isLight ? new Vector4(0.80f, 0.48f, 0.06f, 0.18f) : new Vector4(1f, 0.80f, 0.30f, 0.20f));
-        ImGui.PushStyleColor(ImGuiCol.ButtonActive,  isLight ? new Vector4(0.80f, 0.48f, 0.06f, 0.30f) : new Vector4(1f, 0.80f, 0.30f, 0.32f));
-        ImGui.PushStyleColor(ImGuiCol.Text,          isLight ? new Vector4(0.48f, 0.28f, 0.04f, 0.88f) : new Vector4(1f, 0.88f, 0.60f, 0.78f));
-        if (ImGui.Button("x##fx_upd_dismiss", new Vector2(closeW, 22f)))
-            _shaderUpdateBannerDismissed = true;
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Dismiss banner for this session (you can still update anytime in Settings).");
-        ImGui.PopStyleColor(4);
+        if (actionHovered && !string.IsNullOrEmpty(actionTooltip))
+        {
+            ImGui.BeginTooltip();
+            ImGui.PushTextWrapPos(360f);
+            ImGui.TextUnformatted(actionTooltip);
+            ImGui.PopTextWrapPos();
+            ImGui.EndTooltip();
+        }
+        if (actionClicked)
+            onAction();
+
+        // Vector close button pinned at far right
+        Vector2 closeMin = new(maxPos.X - closeW - 4f, btnY);
+        ImGui.SetCursorScreenPos(closeMin);
+        bool closeClicked = ImGui.InvisibleButton($"##{id}_dismiss", new Vector2(closeW, btnH));
+        bool closeHov = ImGui.IsItemHovered();
+        bool closeAct = ImGui.IsItemActive();
+        if (closeHov || closeAct)
+        {
+            uint closeBg = ImGui.ColorConvertFloat4ToU32(isLight
+                ? new Vector4(0.80f, 0.48f, 0.06f, closeAct ? 0.30f : 0.18f)
+                : new Vector4(1.00f, 0.80f, 0.30f, closeAct ? 0.32f : 0.20f));
+            dl.AddRectFilled(closeMin, closeMin + new Vector2(closeW, btnH), closeBg, 4f);
+        }
+        uint closeXCol = ImGui.ColorConvertFloat4ToU32(isLight
+            ? new Vector4(0.48f, 0.28f, 0.04f, closeHov ? 1.00f : 0.82f)
+            : new Vector4(1.00f, 0.88f, 0.60f, closeHov ? 1.00f : 0.78f));
+        Vector2 xc = closeMin + new Vector2(closeW * 0.5f, btnH * 0.5f);
+        dl.AddLine(xc + new Vector2(-3.8f, -3.8f), xc + new Vector2(3.8f,  3.8f), closeXCol, 1.55f);
+        dl.AddLine(xc + new Vector2(-3.8f,  3.8f), xc + new Vector2(3.8f, -3.8f), closeXCol, 1.55f);
+
+        if (closeHov && !string.IsNullOrEmpty(dismissTooltip))
+            ImGui.SetTooltip(dismissTooltip);
+        if (closeClicked)
+            onDismiss();
 
         // Advance cursor cleanly past the banner
         ImGui.SetCursorScreenPos(new Vector2(origin.X, maxPos.Y));
@@ -2025,6 +2222,24 @@ public sealed partial class Plugin
             "Hold to Preview Original FFXIV\nPress and hold left mouse button to temporarily bypass all active Lumia shaders."))
         {
             _holdCompareOriginal = true;
+        }
+    }
+
+    private void DrawHistogramToolbarButton(string id, Vector2 toolSize)
+    {
+        bool open = _liveHistogramOverlay.IsOpen;
+        bool locked = _config.HistogramLocked;
+        string tip = open
+            ? $"Floating Live Histogram: ON{(locked ? " (Click-Through Locked)" : "")}\nLeft-click: hide Histogram (0% GPU overhead when closed)\nRight-click: {(locked ? "Unlock" : "Lock")} click-through."
+            : "Floating Live Histogram: OFF\nLeft-click: open real-time RGB / Luma Histogram with Shadow & Highlight Clipping monitor.";
+        if (StudioIconButtons.DrawToolHistogramButton(id, open, locked, toolSize, tip, out bool rightClicked))
+        {
+            _liveHistogramOverlay.IsOpen = !open;
+        }
+        else if (rightClicked)
+        {
+            _config.HistogramLocked = !locked;
+            SaveConfig();
         }
     }
 

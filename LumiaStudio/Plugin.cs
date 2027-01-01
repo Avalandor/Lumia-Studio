@@ -35,6 +35,9 @@ public sealed partial class Plugin : IDalamudPlugin
     // 5-Channel Bridge IPCs + Companion IES Photometric Manager + Auto-Loaded Embedded Bridge & Opt-In Shader Installer
     private readonly BridgeIpc? _lightIpc;
     private readonly ColorBridgeIpc? _colorIpc;
+    private readonly ColorLutBridgeIpc? _colorLutIpc;
+    private readonly ColorLutLiveBakeIpc? _colorLutBakeIpc;
+    private readonly LiveHistogramBridgeIpc? _liveHistogramIpc;
     private readonly OpticsBridgeIpc? _opticsIpc;
     private readonly SsgiBridgeIpc? _ssgiIpc;
     private readonly GodRaysBridgeIpc? _godRaysIpc;
@@ -42,8 +45,11 @@ public sealed partial class Plugin : IDalamudPlugin
     private readonly StageDepthBridgeIpc? _stageDepthIpc;
     private readonly ParticlesBridgeIpc? _particlesIpc;
     private readonly EngineV2BridgeIpc? _engineV2Ipc;
+    private readonly HdrExrBridgeIpc? _hdrExrIpc;
     private readonly ReShadeComposerIpc? _composerIpc;
     private readonly StackedDofController? _stackedDof;
+    private readonly LongExposureController _longExposure = new();
+    private readonly GposeTimeLapseDriver _timeLapseDriver = new();
     private readonly IesProfileManager? _iesManager;
     private readonly EmbeddedBridgeLoader? _bridgeLoader;
     private readonly ShaderInstaller? _shaderInstaller;
@@ -72,6 +78,7 @@ public sealed partial class Plugin : IDalamudPlugin
     private readonly VerticalPreviewerOverlay _verticalPreviewer;
     private readonly CameraViewfinderOverlay _cameraViewfinder;
     private readonly StickerOverlay _stickerOverlay;
+    private readonly LiveHistogramOverlay _liveHistogramOverlay = new();
     private readonly string _configRoot;
     private readonly string _lightPresetDir;
     private readonly string _colorPresetDir;
@@ -101,7 +108,6 @@ public sealed partial class Plugin : IDalamudPlugin
     private bool _windowOpen = false;
     private bool _miniBarOpen = false;
     private bool _welcomePopupOpen = false;
-    private bool _welcomePopupPending = false;
     private int _workspaceMode = 0; // 0 = Studio Hub, 1 = Lighting & GI, 2 = Camera & Color, 3 = Settings
     private int _hubSubTab = 0;     // 0 = Full Scene Presets, 1 = User Guide, 2 = Patch Notes
     private bool _popoutLighting = false;
@@ -206,6 +212,9 @@ public sealed partial class Plugin : IDalamudPlugin
 
             _lightIpc   = new BridgeIpc();
             _colorIpc   = new ColorBridgeIpc();
+            _colorLutIpc = new ColorLutBridgeIpc();
+            _colorLutBakeIpc = new ColorLutLiveBakeIpc();
+            _liveHistogramIpc = new LiveHistogramBridgeIpc();
             _opticsIpc  = new OpticsBridgeIpc();
             _ssgiIpc    = new SsgiBridgeIpc();
             _godRaysIpc = new GodRaysBridgeIpc();
@@ -213,6 +222,12 @@ public sealed partial class Plugin : IDalamudPlugin
             _stageDepthIpc = new StageDepthBridgeIpc();
             _particlesIpc = new ParticlesBridgeIpc();
             _engineV2Ipc = new EngineV2BridgeIpc(_configRoot);
+            _hdrExrIpc = new HdrExrBridgeIpc(Path.Combine(_configRoot, "RAW_EXR"));
+            _hdrExrIpc.OnChatNotify = (ok, msg) =>
+            {
+                if (ok) _chatGui.Print($"[Lumia Studio] {msg}");
+                else _chatGui.PrintError($"[Lumia Studio] {msg}");
+            };
             _composerIpc = new ReShadeComposerIpc();
             _stackedDof = new StackedDofController(sigScanner, gameInterop, pluginLog);
             _iesManager = new IesProfileManager(Path.Combine(_configRoot, "IESProfiles"));
@@ -234,7 +249,12 @@ public sealed partial class Plugin : IDalamudPlugin
             _particlesState.InitializeSpriteLibrary(pluginDir, _configRoot);
 
             _lightingView = new LightingView(_studioState, _ssgiState, _godRaysState, _cam, _clientState, _targetManager, _objectTable, _lightPresetDir, _iesManager, keyState, _config, SaveConfig, _presetProfileWindow);
-            _colorView    = new ColorView(_colorState, _cameraCatalog, _cam, _clientState, _colorPresetDir, _stackedDof, _config, SaveConfig, _presetProfileWindow);
+            _colorView    = new ColorView(
+                _colorState, _cameraCatalog, _cam, _clientState, _colorPresetDir,
+                _stackedDof, _config, SaveConfig, _presetProfileWindow,
+                _longExposure, _timeLapseDriver, _engineV2Ipc, _hdrExrIpc,
+                () => TriggerHdrExrCapture(notifyChat: false),
+                () => _verticalPreviewer?.DetectedScreenshotDir ?? string.Empty);
             _stageView    = new StageView(textureProvider);
             StudioTheme.InitializeOrnamentTextures(_configRoot, textureProvider);
 
@@ -326,8 +346,6 @@ public sealed partial class Plugin : IDalamudPlugin
 
         _prevLightOn   = _studioState.BridgeActive;
         _prevSsgiOn    = _ssgiState.Enabled;
-        if (!_config.HasSeenWelcomePopup)
-            _welcomePopupPending = true;
         _prevGodRaysOn = _godRaysState.Enabled;
         _prevColorOn   = _colorState.GradingEnabled;
         _prevDofOn     = _colorState.DoFEnabled;
@@ -380,16 +398,23 @@ public sealed partial class Plugin : IDalamudPlugin
 
     private void OpenWelcomePopup()
     {
-        if (_shaderInstaller != null && !string.IsNullOrWhiteSpace(_shaderInstaller.DetectedTargetDir))
-            _shaderInstaller.RefreshStatuses(_shaderInstaller.DetectedTargetDir);
-        _welcomePopupPending = false;
+        if (_shaderInstaller != null)
+        {
+            if (!string.IsNullOrWhiteSpace(_shaderInstaller.DetectedTargetDir))
+                _shaderInstaller.RefreshStatuses(_shaderInstaller.DetectedTargetDir);
+            if (!string.IsNullOrWhiteSpace(_shaderInstaller.DetectedPresetDir))
+                _shaderInstaller.RefreshPresetStatuses(_shaderInstaller.DetectedPresetDir);
+        }
+        _welcomePopup.ResetToStart();
         _welcomePopupOpen = true;
     }
 
     private void HandleMainCommand(string args)
     {
         string sub = args.Trim();
-        if (sub.Equals("welcome", StringComparison.OrdinalIgnoreCase))
+        if (sub.Equals("welcome", StringComparison.OrdinalIgnoreCase) ||
+            sub.Equals("setup", StringComparison.OrdinalIgnoreCase) ||
+            sub.Equals("wizard", StringComparison.OrdinalIgnoreCase))
         {
             OpenWelcomePopup();
             return;
@@ -419,6 +444,14 @@ public sealed partial class Plugin : IDalamudPlugin
                 _themeBuilder.ClearPreview();
             return;
         }
+        if (sub.Equals("exr", StringComparison.OrdinalIgnoreCase) ||
+            sub.Equals("raw", StringComparison.OrdinalIgnoreCase))
+        {
+            string res = TriggerHdrExrCapture(notifyChat: true);
+            if (_hdrExrIpc == null || !_hdrExrIpc.IsCapturePending)
+                _chatGui.PrintError($"[Lumia Studio] {res}");
+            return;
+        }
         if (sub.Equals("mini", StringComparison.OrdinalIgnoreCase) ||
             sub.Equals("minibar", StringComparison.OrdinalIgnoreCase))
         {
@@ -427,16 +460,44 @@ public sealed partial class Plugin : IDalamudPlugin
                 _windowOpen = false;
             return;
         }
+        if (!_config.HasSeenWelcomePopup && !_windowOpen)
+        {
+            if (_welcomePopupOpen)
+                _welcomePopupOpen = false;
+            else
+                OpenWelcomePopup();
+            return;
+        }
         _windowOpen = !_windowOpen;
         if (_windowOpen)
             _miniBarOpen = false;
+    }
+
+    private string TriggerHdrExrCapture(bool notifyChat)
+    {
+        if (!_config.EnableExperimentalFeatures)
+            return "Enable 'Experimental Features' in Settings -> General & UI first to use 16-bit RAW EXR export.";
+        if (_hdrExrIpc == null)
+            return "RAW EXR exporter is unavailable.";
+        if (!_config.EnablePreTonemapHdr)
+            return "Enable 'Native Pre-Tonemap Linear HDR' in Settings -> Engine v2.0 first to capture 16-bit RAW EXR.";
+        if (_engineV2Ipc == null || !_engineV2Ipc.IsBridgeAlive)
+            return "ReShade Bridge is not connected yet.";
+        if (_engineV2Ipc.PreTonemapState != EngineV2FeatureState.Active)
+            return "Pre-Tonemap HDR buffer is not active yet (enter an active 3D scene first).";
+
+        string outDir = _hdrExrIpc.ResolveOutputDirectory(
+            _config.HdrExrOutputDir,
+            _verticalPreviewer?.DetectedScreenshotDir);
+        _hdrExrIpc.RequestCapture(outDir, notifyChat, out string msg);
+        return msg;
     }
 
     private void RegisterCommands()
     {
         TryRegisterCommand(CmdStudio, new CommandInfo((_, args) => HandleMainCommand(args))
         {
-            HelpMessage = "Open Lumia Studio (use '/lumia mini' for Mini Bar, '/lumia welcome' for Welcome Guide)."
+            HelpMessage = "Open Lumia Studio ('/lumia setup' Wizard, '/lumia mini' Mini Bar, '/lumia exr' Capture 16-bit RAW HDR)."
         });
         TryRegisterCommand(CmdAlt, new CommandInfo((_, args) => HandleMainCommand(args))
         {
@@ -468,7 +529,16 @@ public sealed partial class Plugin : IDalamudPlugin
         });
     }
 
-    private void OnOpenUi() => _windowOpen = true;
+    private void OnOpenUi()
+    {
+        if (!_config.HasSeenWelcomePopup && !_windowOpen)
+        {
+            OpenWelcomePopup();
+            return;
+        }
+        _windowOpen = true;
+        _miniBarOpen = false;
+    }
     private void OnOpenConfigUi()
     {
         _workspaceMode = 3;
@@ -520,9 +590,11 @@ public sealed partial class Plugin : IDalamudPlugin
         SafeDispose(_verticalPreviewer);
         SafeDispose(_bridgeLoader);
         SafeDispose(_iesManager);
+        SafeDispose(_timeLapseDriver);
         SafeDispose(_stackedDof);
         SafeDispose(_composerView);
         SafeDispose(_composerIpc);
+        SafeDispose(_hdrExrIpc);
         SafeDispose(_engineV2Ipc);
         SafeDispose(_particlesIpc);
         SafeDispose(_stageDepthIpc);
@@ -530,6 +602,9 @@ public sealed partial class Plugin : IDalamudPlugin
         SafeDispose(_godRaysIpc);
         SafeDispose(_ssgiIpc);
         SafeDispose(_opticsIpc);
+        SafeDispose(_liveHistogramIpc);
+        SafeDispose(_colorLutBakeIpc);
+        SafeDispose(_colorLutIpc);
         SafeDispose(_colorIpc);
         SafeDispose(_lightIpc);
     }

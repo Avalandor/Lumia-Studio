@@ -216,7 +216,6 @@ public sealed class StageView
     }
 
     public void DrawWorkspace(
-        Action drawUnifiedStatusBar,
         StageDepthState stageState,
         ShaderConnectionStatus stageStatus,
         StageDepthBridgeIpc? stageIpc,
@@ -240,7 +239,6 @@ public sealed class StageView
         Action<Vector2>? drawCompareTool = null)
     {
         DrawStickyHeader(
-            drawUnifiedStatusBar,
             stageState, stageStatus, enableStageShader,
             particlesState, particlesStatus, enableParticlesShader,
             vertPrevStatus, enableVertPrevShader,
@@ -272,7 +270,6 @@ public sealed class StageView
     }
 
     private void DrawStickyHeader(
-        Action drawUnifiedStatusBar,
         StageDepthState stageState,
         ShaderConnectionStatus stageStatus,
         Action enableStageShader,
@@ -375,11 +372,10 @@ public sealed class StageView
             saveConfig();
         }
 
-        // Contextual GPose-Only guard for the active sub-tab
-        ImGui.SetCursorPosY(row1Y + (togSize.Y - 24f) * 0.5f);
-        StudioIconButtons.DrawToolbarDivider(24f);
-        ImGui.SameLine(0, 6);
-        ImGui.SetCursorPosY(row1Y + centerOffsetY);
+        // Contextual GPose-Only guard for the active sub-tab + consistent right-aligned Status Badge
+        float ctrlY = row1Y + centerOffsetY;
+        ImGui.SameLine(0, 10);
+        ImGui.SetCursorPosY(ctrlY);
         switch (_activeSubTab)
         {
             case 0:
@@ -426,6 +422,44 @@ public sealed class StageView
                 }
                 break;
         }
+
+        ImGui.SameLine(0, 10);
+        ImGui.SetCursorPosY(ctrlY);
+        ImGui.AlignTextToFramePadding();
+        bool anyStageActive = sdState  == StudioIconButtons.ToggleVisualState.Active
+                           || ptState  == StudioIconButtons.ToggleVisualState.Active
+                           || vfState  == StudioIconButtons.ToggleVisualState.Active
+                           || stkState == StudioIconButtons.ToggleVisualState.Active
+                           || vpState  == StudioIconButtons.ToggleVisualState.Active;
+        bool anyStageStandby = sdState  == StudioIconButtons.ToggleVisualState.Standby
+                            || ptState  == StudioIconButtons.ToggleVisualState.Standby
+                            || vfState  == StudioIconButtons.ToggleVisualState.Standby
+                            || stkState == StudioIconButtons.ToggleVisualState.Standby
+                            || vpState  == StudioIconButtons.ToggleVisualState.Standby;
+        string stageStatusText;
+        Vector4? stageStatusCol;
+        if (anyStageActive)
+        {
+            stageStatusText = inGpose ? "LIVE (GPose)" : "LIVE";
+            stageStatusCol = StudioTheme.StatusGreen;
+        }
+        else if (anyStageStandby)
+        {
+            stageStatusText = "STANDBY";
+            stageStatusCol = StudioTheme.StatusAmber;
+        }
+        else
+        {
+            stageStatusText = "OFF";
+            stageStatusCol = null;
+        }
+        float badgeTargetX = ImGui.GetWindowContentRegionMax().X - ImGui.CalcTextSize(stageStatusText).X;
+        if (badgeTargetX > ImGui.GetCursorPosX())
+            ImGui.SetCursorPosX(badgeTargetX);
+        if (stageStatusCol.HasValue)
+            ImGui.TextColored(stageStatusCol.Value, stageStatusText);
+        else
+            ImGui.TextDisabled(stageStatusText);
 
         ImGui.SetCursorPosY(row1Y + togSize.Y + ImGui.GetStyle().ItemSpacing.Y);
 
@@ -520,9 +554,7 @@ public sealed class StageView
 
         ImGui.SetCursorPosY(row2Y + toolSize.Y + ImGui.GetStyle().ItemSpacing.Y);
 
-        // Row 3: Unified Bridge Status Bar + Compact Active Module Summary
-        drawUnifiedStatusBar();
-
+        // Row 3: Compact Active Module Summary + Separator (aligned identically to Lighting & Color)
         int activeCount =
             (sdState == StudioIconButtons.ToggleVisualState.Active ? 1 : 0) +
             (ptState == StudioIconButtons.ToggleVisualState.Active ? 1 : 0) +
@@ -530,12 +562,11 @@ public sealed class StageView
             (stkState == StudioIconButtons.ToggleVisualState.Active ? 1 : 0) +
             (vpState == StudioIconButtons.ToggleVisualState.Active ? 1 : 0);
         ImGui.TextDisabled($"Tab: {SubTabNames[_activeSubTab]}  |  Active Stage Modules: {activeCount}/5");
-        ImGui.Spacing();
+        ImGui.Separator();
 
-        // Row 4: 5-Icon Vector Tab Bar (aligned at the bottom of sticky header like Lighting & Color)
+        // Row 4: 5-Icon Vector Tab Bar
         _activeSubTab = StudioIconButtons.DrawStageTabBar(_activeSubTab);
         ImGui.Spacing();
-        ImGui.Separator();
     }
 
     private void DrawStageDepthTab(

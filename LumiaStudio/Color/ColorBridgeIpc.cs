@@ -129,6 +129,7 @@ public sealed unsafe class ColorBridgeIpc : BridgeChannelBase<HCBridgeDataV1, HC
         data.CurveSequence    = state.CurveSequence;
         data.RequestEnableSeq = requestEnableSeq;
         data.MasterStrength   = Math.Clamp(look.MasterStrength, 0f, 1f);
+        data.Pad0             = 0f; // Dedicated to Object/Subject Masking below (Base 3D LUT strength travels via HSColorLutIpcV1.Active)
 
         data.SplitMode        = state.SplitMode;
         data.ShowClipping     = state.ShowClipping ? 1 : 0;
@@ -137,7 +138,23 @@ public sealed unsafe class ColorBridgeIpc : BridgeChannelBase<HCBridgeDataV1, HC
         data.SplitPos         = Math.Clamp(state.SplitPos, 0f, 1f);
         data.ClipShadow       = state.ClipShadow;
         data.ClipHighlight    = state.ClipHighlight;
-        data.EnableDither     = look.EnableDithering ? 1 : 0;
+
+        // Zero-ABI-break bit-packing in EnableDither (int32):
+        // bit 0 = EnableDithering, bits 1..7 = SkinSmooth (0..100), bits 8..14 = SkinTexturePreserve (0..100),
+        // bits 15..21 = SkinWarmth (0..100), bits 22..28 = SkinAntiShine (0..100),
+        // bit 29 = SkinDebugMask, bit 30 = sentinel flag (1 = explicit skin payload)
+        uint skinSmoothQ = (uint)Math.Clamp((int)MathF.Round(Math.Clamp(look.SkinSmooth, 0f, 1f) * 100f), 0, 100);
+        uint skinTexQ    = (uint)Math.Clamp((int)MathF.Round(Math.Clamp(look.SkinTexturePreserve, 0f, 1f) * 100f), 0, 100);
+        uint skinWarmQ   = (uint)Math.Clamp((int)MathF.Round(Math.Clamp(look.SkinWarmth, 0f, 1f) * 100f), 0, 100);
+        uint skinShineQ  = (uint)Math.Clamp((int)MathF.Round(Math.Clamp(look.SkinAntiShine, 0f, 1f) * 100f), 0, 100);
+        uint packedDitherSkin = (look.EnableDithering ? 1u : 0u)
+                              | ((skinSmoothQ & 0x7Fu) << 1)
+                              | ((skinTexQ & 0x7Fu) << 8)
+                              | ((skinWarmQ & 0x7Fu) << 15)
+                              | ((skinShineQ & 0x7Fu) << 22)
+                              | (look.SkinDebugMask ? (1u << 29) : 0u)
+                              | (1u << 30);
+        data.EnableDither     = unchecked((int)packedDitherSkin);
 
         // Stage 1: Camera ISP
         Set4(data.CamMat0, cam.MatrixRow0.X, cam.MatrixRow0.Y, cam.MatrixRow0.Z, look.ProfileStrength);
@@ -150,7 +167,20 @@ public sealed unsafe class ColorBridgeIpc : BridgeChannelBase<HCBridgeDataV1, HC
         Set4(data.CamHal1, cam.ShadowTint.X, cam.ShadowTint.Y, cam.ShadowTint.Z, cam.HalationTint.Z);
         Set4(data.CamTint, cam.HighlightTint.X, cam.HighlightTint.Y, cam.HighlightTint.Z, cam.CamSatScale);
 
-        // Zero-ABI-break packing for Stage 10 Anti-Aliasing + CAS Micro-Sharpening in CamCalib[0..4][3]
+        // Zero-ABI-break packing in CamCalib[0..5][3]:
+        // [0..4] = Stage 10 Anti-Aliasing + CAS Micro-Sharpening
+        // [5]    = Optical Convolution PSF (24-bit exact integer inside float32:
+        //          bits 0..6 = convCore, bits 7..13 = starStrength, bits 14..15 = starBlades, bits 16..22 = chromaDisp, bit 23 = sentinel)
+        uint psfCoreQ   = (uint)Math.Clamp((int)MathF.Round(Math.Clamp(look.BloomConvCore, 0f, 1f) * 100f), 0, 100);
+        uint psfStarQ   = (uint)Math.Clamp((int)MathF.Round(Math.Clamp(look.BloomStarStrength, 0f, 1f) * 100f), 0, 100);
+        uint psfBladesQ = (uint)Math.Clamp(look.BloomStarBlades, 0, 3);
+        uint psfChromaQ = (uint)Math.Clamp((int)MathF.Round(Math.Clamp(look.BloomChromaDispersion, 0f, 1f) * 100f), 0, 100);
+        uint psfPacked  = (1u << 23)
+                        | (psfCoreQ & 0x7Fu)
+                        | ((psfStarQ & 0x7Fu) << 7)
+                        | ((psfBladesQ & 0x3u) << 14)
+                        | ((psfChromaQ & 0x7Fu) << 16);
+
         float[] aaPacked =
         [
             Math.Clamp(look.AaMode, 0, 2),
@@ -158,7 +188,7 @@ public sealed unsafe class ColorBridgeIpc : BridgeChannelBase<HCBridgeDataV1, HC
             Math.Clamp(look.AaThreshold, 0.02f, 0.25f),
             Math.Clamp(look.AaSharpness, 0f, 1f),
             look.AaDebugEdges ? 1f : 0f,
-            0f,
+            (float)psfPacked,
         ];
         for (int i = 0; i < 6; i++)
         {

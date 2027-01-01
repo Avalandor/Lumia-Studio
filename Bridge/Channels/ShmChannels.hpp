@@ -111,16 +111,21 @@ struct ColorUniforms
     effect_uniform_variable curveLUT = { 0 };
     effect_uniform_variable hasHdrScene = { 0 };   // Engine v2.0 Phase 4: 1 when HS_HDR_SCENE is bound
     effect_uniform_variable hdrInspector = { 0 };  // Engine v2.0 Phase 4: 0=Off, 1=HDR Heatmap, 2=Raw Linear HDR
+    effect_uniform_variable hasGBuffer = { 0 };    // Engine v2.0 Phase 3A: 1 when HS_GBUF_RT1/RT2 are bound
+    effect_uniform_variable skin0 = { 0 };         // Portrait Skin Retouch: (smooth, texPreserve, warmth, antiShine)
+    effect_uniform_variable skinDebug = { 0 };     // Portrait Skin Retouch: 1 = Live Skin Mask Overlay
     effect_uniform_variable mask0 = { 0 };         // Object/Subject Masking: (mode, depthM, zoneM, featherM)
     effect_uniform_variable mask1 = { 0 };         // Object/Subject Masking: (bgSat, bgExpEV, showOverlay, farM)
     effect_uniform_variable bloom0 = { 0 };        // Solaris Bloom: (intensity, threshold, exposure, radius)
     effect_uniform_variable bloom1 = { 0 };        // Solaris Bloom: (saturation, softKnee, blendMode, showBloomOnly)
     effect_uniform_variable bloom2 = { 0 };        // Solaris Bloom: (tintR, tintG, tintB, hdrBoost)
+    effect_uniform_variable bloom3 = { 0 };        // Optical PSF:   (convCore, starStrength, starBlades, chromaDispersion)
     effect_uniform_variable ca0        = { 0 };    // Spectral CA:   (strength, mode, edgeFalloff, fringeSat)
     effect_uniform_variable grain0     = { 0 };    // Film Grain:    (amount, size, colorChroma, highlightProtect + 10*anim)
     effect_uniform_variable optFinish0 = { 0 };    // Optical Finish:(proMistStr, proMistSpread, streakStr, streakLen)
     effect_uniform_variable optFinish1 = { 0 };    // Optical Finish:(streakThresh, streakTintR, streakTintG, streakTintB)
     effect_uniform_variable leak0      = { 0 };    // Light Leaks:   (intensity, style, angleDeg, spread)
+    effect_uniform_variable baseLut    = { 0 };    // Base 3D LUT:   (hasGpuLut, strength)
 
     bool resolved = false;
 };
@@ -153,6 +158,7 @@ struct OpticsUniforms
     effect_uniform_variable bokeh1   = { 0 };
     effect_uniform_variable bokehInt = { 0 };
     effect_uniform_variable portrait0 = { 0 };     // (subjectZoneM [0=Off], bgFalloffM, blurForeground, applyToStack)
+    effect_uniform_variable longExp0  = { 0 };     // (param [LP thresh / Trail length], includeDof [0/1], 0, 0)
     effect_uniform_variable hasHdrScene = { 0 };   // Engine v2.0 Phase 4: 1 when HS_HDR_SCENE is bound
     bool resolved = false;
 };

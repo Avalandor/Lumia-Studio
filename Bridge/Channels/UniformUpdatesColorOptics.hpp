@@ -59,6 +59,12 @@ static void UpdateColorChannel(effect_runtime *runtime, uint32_t frameTick)
     const int32_t colorState = (g_cStaleFrames < 90) ? SafeInt(static_cast<int32_t>(snap.active), 0, 1) : 0;
     SetInt1(runtime, g_cu.active, colorState);
 
+    // Sync optional 1024x32 Base 3D LUT texture (0 KB VRAM when inactive)
+    SyncColorLutTextureForChannel2(runtime, frameTick, colorState == 1);
+    const float baseLutStr   = (colorState == 1) ? GetColorLutGpuStrength() : 0.0f;
+    const float baseLutReady = (colorState == 1 && baseLutStr > 0.001f && HasColorLutGpuTexture()) ? 1.0f : 0.0f;
+    SetFloat4(runtime, g_cu.baseLut, baseLutReady, baseLutStr, 0.0f, 0.0f);
+
     if (colorState != 1)
         return;
 
@@ -68,11 +74,26 @@ static void UpdateColorChannel(effect_runtime *runtime, uint32_t frameTick)
         SafeInt(snap.showClipping, 0, 1),
         SafeInt(snap.curveMode, 0, 2),
         SafeInt(snap.masterBlendMode, 0, 2));
+    // Zero-ABI-break bit-packing inside snap.enableDither:
+    // bit 0 = enableDither, bits 1..7 = skinSmooth (0..100), bits 8..14 = skinTexPreserve (0..100),
+    // bits 15..21 = skinWarmth (0..100), bits 22..28 = skinAntiShine (0..100),
+    // bit 29 = skinDebugMask, bit 30 = sentinel flag (1 = explicit skin payload)
+    const uint32_t ditherAndSkin = static_cast<uint32_t>(snap.enableDither);
+    const float    enableDitherF = ((ditherAndSkin & 1u) != 0u) ? 1.0f : 0.0f;
+    const bool     hasSkinPack   = (ditherAndSkin & (1u << 30)) != 0u;
+    const float    skinSmooth    = hasSkinPack ? (static_cast<float>((std::min)((ditherAndSkin >> 1)  & 0x7Fu, 100u)) * 0.01f) : 0.0f;
+    const float    skinTexPres   = hasSkinPack ? (static_cast<float>((std::min)((ditherAndSkin >> 8)  & 0x7Fu, 100u)) * 0.01f) : 0.55f;
+    const float    skinWarmth    = hasSkinPack ? (static_cast<float>((std::min)((ditherAndSkin >> 15) & 0x7Fu, 100u)) * 0.01f) : 0.0f;
+    const float    skinAntiShine = hasSkinPack ? (static_cast<float>((std::min)((ditherAndSkin >> 22) & 0x7Fu, 100u)) * 0.01f) : 0.0f;
+    const int32_t  skinDebug     = (hasSkinPack && ((ditherAndSkin & (1u << 29)) != 0u)) ? 1 : 0;
+
     SetFloat4(runtime, g_cu.diagFloat,
         SafeFloat(snap.splitPos, 0.0f, 1.0f, 0.5f),
         SafeFloat(snap.clipShadow, 0.0f, 0.5f, 0.005f),
         SafeFloat(snap.clipHighlight, 0.0f, 0.5f, 0.005f),
-        snap.enableDither ? 1.0f : 0.0f);
+        enableDitherF);
+    SetFloat4(runtime, g_cu.skin0, skinSmooth, skinTexPres, skinWarmth, skinAntiShine);
+    SetInt1  (runtime, g_cu.skinDebug, skinDebug);
 
     // Stage 1: Universal Camera ISP
     SetFloat4Sanitized(runtime, g_cu.camMat0,   snap.camMat0,   -10.0f, 10.0f, 0.0f);
@@ -153,7 +174,7 @@ static void UpdateColorChannel(effect_runtime *runtime, uint32_t frameTick)
     SetFloat4(runtime, g_cu.mask0, SafeFloat(maskMode, 0.0f, 2.0f, 0.0f), maskDepthM, maskZoneM, maskFeatherM);
     SetFloat4(runtime, g_cu.mask1, maskBgSat, maskBgExpEV, maskOverlay, maskFarM);
 
-    // Stage 6: Solaris-Class 6-Mip HDR Bloom & Spectral Chromatic Aberration
+    // Stage 6: Solaris-Class 6-Mip HDR Bloom, Optical Convolution PSF & Spectral Chromatic Aberration
     SetFloat4(runtime, g_cu.bloom0,
         SafeFloat(snap.bloom0[0],  0.0f, 2.5f, 0.0f),
         SafeFloat(snap.bloom0[1],  0.0f, 1.5f, 0.35f),
@@ -162,13 +183,24 @@ static void UpdateColorChannel(effect_runtime *runtime, uint32_t frameTick)
     SetFloat4(runtime, g_cu.bloom1,
         SafeFloat(snap.bloom1[0], 0.0f, 2.0f, 1.15f),
         SafeFloat(snap.bloom1[1], 0.0f, 1.0f, 0.65f),
-        SafeFloat(snap.bloom1[2], 0.0f, 1.0f, 0.0f),
+        SafeFloat(snap.bloom1[2], 0.0f, 3.0f, 0.0f),
         SafeFloat(snap.bloom1[3], 0.0f, 1.0f, 0.0f));
     SetFloat4(runtime, g_cu.bloom2,
         SafeFloat(snap.bloom2[0], 0.0f, 2.0f, 1.0f),
         SafeFloat(snap.bloom2[1], 0.0f, 2.0f, 1.0f),
         SafeFloat(snap.bloom2[2], 0.0f, 2.0f, 1.0f),
         SafeFloat(snap.bloom2[3], 0.0f, 2.0f, 1.0f));
+    // Optical Convolution PSF zero-ABI-break unpack from camCalib[5][3] (24-bit exact int in float32):
+    // bits 0..6 = convCore (0..100), bits 7..13 = starStrength (0..100), bits 14..15 = starBlades (0..3),
+    // bits 16..22 = chromaDisp (0..100), bit 23 = sentinel flag (1 = explicit values, 0 = legacy default)
+    const float rawPsfPack = SafeFloat(snap.camCalib[5][3], 0.0f, 16777215.0f, 0.0f);
+    const uint32_t psfBits = static_cast<uint32_t>(std::llround(static_cast<double>(rawPsfPack)));
+    const bool hasPsfPack  = (psfBits & (1u << 23)) != 0u;
+    const float bloomConvCore   = hasPsfPack ? (static_cast<float>((std::min)(psfBits & 0x7Fu, 100u)) * 0.01f) : 0.55f;
+    const float bloomStarStr    = hasPsfPack ? (static_cast<float>((std::min)((psfBits >> 7) & 0x7Fu, 100u)) * 0.01f) : 0.0f;
+    const float bloomStarBlades = hasPsfPack ? static_cast<float>((psfBits >> 14) & 0x3u) : 0.0f;
+    const float bloomChromaDisp = hasPsfPack ? (static_cast<float>((std::min)((psfBits >> 16) & 0x7Fu, 100u)) * 0.01f) : 0.25f;
+    SetFloat4(runtime, g_cu.bloom3, bloomConvCore, bloomStarStr, bloomStarBlades, bloomChromaDisp);
     SetFloat4(runtime, g_cu.ca0,
         SafeFloat(snap.ca0[0], -1.0f, 1.0f, 0.0f),
         SafeFloat(snap.ca0[1],  0.0f, 2.0f, 0.0f),
@@ -308,14 +340,19 @@ static void UpdateOpticsChannel(effect_runtime *runtime, uint32_t frameTick)
     // Portrait Auto-Blur (zero-ABI-break packed in focus0[3] + _pad0)
     const float subjZoneM    = SafeFloat(snap.focus0[3], 0.0f, 10.0f, 0.0f);
     const uint32_t pFlags    = snap._pad0;
-    const uint32_t fallMm    = pFlags & 0xFFFFu;
+    const uint32_t fallMm    = pFlags & 0x7FFFu;
     const float bgFalloffM   = (fallMm >= 50u && fallMm <= 10000u) ? (static_cast<float>(fallMm) * 0.001f) : 0.65f;
+    const float leRejectMoon = ((pFlags & (1u << 15)) != 0u) ? 1.0f : 0.0f;
     const float blurFg       = ((pFlags & (1u << 16)) != 0u) ? 1.0f : 0.0f;
     const float applyStack   = ((pFlags & (1u << 17)) != 0u) ? 1.0f : 0.0f;
     const uint32_t pStrQ     = (pFlags >> 18) & 0xFFu;
     const float portraitStr  = (pStrQ == 0u)
         ? 1.0f
         : (static_cast<float>((std::min)(pStrQ - 1u, 200u)) * 0.005f);
+    // GPose Long Exposure (zero-ABI-break packed in _pad0 bits 15 & 26..31)
+    const uint32_t leParamQ  = (pFlags >> 26) & 0x1Fu;
+    const float leParam      = static_cast<float>(leParamQ) / 31.0f;
+    const float leIncludeDof = ((pFlags & (1u << 31)) != 0u) ? 1.0f : 0.0f;
 
     SetFloat4(runtime, g_ou.focus0,
         SafeFloat(snap.focus0[0], 0.0f, 1.0f, 0.5f),
@@ -344,4 +381,5 @@ static void UpdateOpticsChannel(effect_runtime *runtime, uint32_t frameTick)
         snap.bokehInt[3]);
 
     SetFloat4(runtime, g_ou.portrait0, subjZoneM, bgFalloffM, blurFg, applyStack);
+    SetFloat4(runtime, g_ou.longExp0,  leParam, leIncludeDof, leRejectMoon, 0.0f);
 }

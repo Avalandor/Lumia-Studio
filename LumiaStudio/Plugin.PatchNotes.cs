@@ -8,7 +8,7 @@ public sealed partial class Plugin
 {
     // ========================================================================
     //  HUB SUB-TAB 2 — OVERHAULED PATCH NOTES (OPTION 1: 2-COLUMN RELEASE TIMELINE)
-    //  Top search bar · Left version sidebar (v1.3.7..v1.1.0) · Right structured cards
+    //  Top search bar · Left version sidebar (v1.3.8..v1.1.0) · Right structured cards
     // ========================================================================
     private int _patchSelectedIdx = 0;
     private string _patchSearch = string.Empty;
@@ -18,6 +18,29 @@ public sealed partial class Plugin
 
     private static readonly PatchRelease[] PatchReleases =
     [
+        new(
+            "v1.3.8",
+            "New Year Edition: Pixel-Shift Super-Res, Optical PSF Bloom, Live Histogram & LUT Hub",
+            false,
+            "Happy New Year! Wishing you a bright, creative year ahead filled with unforgettable GPose shots. To kick off the year, v1.3.8 brings real camera-body tricks straight into FFXIV — sharper hair and fine details without resizing your game window, optical lens bloom with sunstars, a floating Live Histogram, a Universal .cube & .png LUT Hub, and an opt-in Experimental Lab packed with four new preview tools.",
+            [
+                new("NEW", 0, "Multi-Frame Pixel-Shift Super-Resolution (8x / 16x / 32x)",
+                    "Capture 4K- and 8K-crisp hair strands, eyelashes, delicate jewelry, and fabric weaves right at your native screen resolution — no window upscaling required. Works even when Depth of Field is OFF, and lets you tweak Color Grading, Bloom, or Live Lens DoF in real time on top of your frozen shot."),
+                new("NEW", 0, "Optical Convolution PSF Bloom & Aperture Starburst",
+                    "Try the new Optical PSF preset under Camera & Color -> Camera ISP for physical lens glow: crisp pinpoint specular cores, deep untouched shadows, subtle glass color dispersion, and 4-, 6-, 8-, or 12-blade aperture sunstars on night lamps, crystals, and stars."),
+                new("NEW", 0, "Floating Live Histogram (RGB Overlay, Luma & Split)",
+                    "Monitor shadows, midtones, color balance, and blown highlights in real time from a compact floating scope (toggle from the Color toolbar or Mini Bar). Includes Log/Linear scaling, Shadow & Highlight clipping indicators, adjustable opacity, click-through lock, full Dark & Light theme contrast adaptation, and zero overhead when closed."),
+                new("NEW", 0, "Universal .cube & .png 3D LUT Hub (Color Studio Tab 6)",
+                    "Browse and live-preview standard Adobe .cube (1D & 3D, 16³–65³) and ReShade/Hald CLUT .png LUTs right inside Color Studio with single-click or Up/Down arrow-key browsing, subfolder groups, External Folder links, ★ Favorites, and a live Base 3D LUT strength slider — automatically embedded inside your saved Lumia presets."),
+                new("NEW", 4, "Opt-In Experimental Features (Settings -> General & UI)",
+                    "Keep your everyday workspace clean, or flip on Experimental Features whenever you feel adventurous to unlock four preview tools right inside their natural tabs (0% GPU impact when turned off or unused):"),
+                new("NEW", 1, "[Experimental] GPose Long Exposure & Time-Lapse Star Trails",
+                    "Shoot silky waterfalls, glowing Light Painting, and smooth night-sky Star Trails right inside GPose with automatic time sweep, Clear Skies lock, live Brio/Ktisis time & weather conflict warnings, an early Moon Glow Rejection toggle, and full Color Grading & DoF after the shutter closes."),
+                new("NEW", 1, "[Experimental] Composer 1-Frame GPU Live-Bake ('Bake' Pill)",
+                    "Capture the exact color grading of any active ReShade/GShade preset in Preset Composer into a self-contained native Lumia Look in a single click — zero external shaders required afterwards, with all Lumia grading sliders starting clean at 0."),
+                new("NEW", 1, "[Experimental] Portrait Skin Retouching & 16-Bit RAW (.exr) Export",
+                    "Soften portrait skin tones naturally on both matte and wet-skin/body-oil materials with surface-aware smoothing, peach subsurface warmth, and anti-shine while keeping eyes, hair bangs, and necklaces razor-sharp — or export clean, UI-free 16-bit linear HDR RAW (.exr) files via /lumia exr for Lightroom, Photoshop, and DaVinci Resolve."),
+            ]),
         new(
             "v1.3.7",
             "Floating Mini Bar, StageDepth Optical Stack Bokeh, Preset Save As & StudioLight Fix",

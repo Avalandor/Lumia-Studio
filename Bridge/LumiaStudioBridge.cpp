@@ -16,6 +16,9 @@
 #include "Core/BridgeCommon.hpp"
 #include "Engine/StageTextureLoader.hpp"
 #include "Engine/ParticleTextureLoader.hpp"
+#include "Engine/ColorLutTextureLoader.hpp"
+#include "Engine/ColorLutLiveBaker.hpp"
+#include "Engine/LiveHistogramCapture.hpp"
 #include "Channels/IpcStructs.hpp"
 #include "Channels/ShmChannels.hpp"
 #include "Channels/UniformUpdates.hpp"
@@ -26,6 +29,7 @@
 #include "Engine/PreUiInjector.hpp"
 #include "Engine/GBufferCapture.hpp"
 #include "Engine/HdrCapture.hpp"
+#include "Engine/HdrExrExporter.hpp"
 #include "Engine/FramePassLogger.hpp"
 
 // Dirty-check cache for per-frame Engine v2.0 shader uniforms (Camera Basis & G-Buffer/HDR flags)
@@ -33,6 +37,7 @@ struct EngineV2UniformCache
 {
     bool    valid      = false;
     int32_t hasGb      = -1;
+    int32_t hasGbTex   = -1;
     int32_t hasHdr     = -1;
     int32_t hdrInsp    = -1;
     float   camR[4]    = {};
@@ -55,6 +60,7 @@ static void HandleRuntimeSwitch(effect_runtime *runtime)
     MarkHdrBindingsDirtyForReload();
     MarkStageTextureBindingsDirtyForReload();
     MarkParticleTextureBindingsDirtyForReload();
+    MarkColorLutBindingsDirtyForReload();
 }
 
 // Safely resets Engine v2.0 shader uniforms & detaches ReShade SRVs on the render thread
@@ -71,12 +77,14 @@ static void PerformRenderThreadTeardown(effect_runtime *runtime)
         if (g_gu.hasGBuffer.handle   != 0) runtime->set_uniform_value_int(g_gu.hasGBuffer,   &zero, 1);
         if (g_cu.hasHdrScene.handle  != 0) runtime->set_uniform_value_int(g_cu.hasHdrScene,  &zero, 1);
         if (g_cu.hdrInspector.handle != 0) runtime->set_uniform_value_int(g_cu.hdrInspector, &zero, 1);
+        if (g_cu.hasGBuffer.handle   != 0) runtime->set_uniform_value_int(g_cu.hasGBuffer,   &zero, 1);
         if (g_ou.hasHdrScene.handle  != 0) runtime->set_uniform_value_int(g_ou.hasHdrScene,  &zero, 1);
 
         UnbindGBufferOnRenderThread(runtime);
         UnbindHdrOnRenderThread(runtime);
         UnbindStageTextureOnRenderThread(runtime);
         UnbindParticleTextureOnRenderThread(runtime);
+        UnbindColorLutOnRenderThread(runtime);
     }
 
     SyncEngineV2OnDemandHooks(false, false);
@@ -101,6 +109,7 @@ static void OnBridgeReloadedEffects(effect_runtime *runtime)
     MarkHdrBindingsDirtyForReload();
     MarkStageTextureBindingsDirtyForReload();
     MarkParticleTextureBindingsDirtyForReload();
+    MarkColorLutBindingsDirtyForReload();
 }
 
 static void OnBridgeSetCurrentPresetPath(effect_runtime *runtime, const char *)
@@ -135,6 +144,9 @@ static void OnBridgeDestroyEffectRuntime(effect_runtime *runtime)
     OnHdrDestroyRuntimeOrSwapchain(runtime, runtime != nullptr ? runtime->get_device() : nullptr);
     OnStageTextureDestroyRuntimeOrSwapchain(runtime, runtime != nullptr ? runtime->get_device() : nullptr);
     OnParticleTextureDestroyRuntimeOrSwapchain(runtime, runtime != nullptr ? runtime->get_device() : nullptr);
+    OnColorLutDestroyRuntimeOrSwapchain(runtime, runtime != nullptr ? runtime->get_device() : nullptr);
+    OnColorLutBakeDestroyRuntimeOrSwapchain(runtime, runtime != nullptr ? runtime->get_device() : nullptr);
+    OnLiveHistogramDestroyRuntimeOrSwapchain(runtime, runtime != nullptr ? runtime->get_device() : nullptr);
     OnPreUiDestroyEffectRuntime(runtime);
     InvalidateEngineV2UniformCache();
 }
@@ -148,6 +160,9 @@ static void OnBridgeDestroySwapchain(swapchain *swp)
     OnHdrDestroyRuntimeOrSwapchain(nullptr, swp != nullptr ? swp->get_device() : nullptr);
     OnStageTextureDestroyRuntimeOrSwapchain(nullptr, swp != nullptr ? swp->get_device() : nullptr);
     OnParticleTextureDestroyRuntimeOrSwapchain(nullptr, swp != nullptr ? swp->get_device() : nullptr);
+    OnColorLutDestroyRuntimeOrSwapchain(nullptr, swp != nullptr ? swp->get_device() : nullptr);
+    OnColorLutBakeDestroyRuntimeOrSwapchain(nullptr, swp != nullptr ? swp->get_device() : nullptr);
+    OnLiveHistogramDestroyRuntimeOrSwapchain(nullptr, swp != nullptr ? swp->get_device() : nullptr);
     OnPreUiDestroySwapchain(swp);
 }
 
@@ -159,7 +174,7 @@ static inline bool Vec4NearlyEqual(const float a[4], const float b[4])
            (std::fabs(a[3] - b[3]) <= 1e-5f);
 }
 
-static void OnBeginEffects(effect_runtime *runtime, command_list *, resource_view, resource_view)
+static void OnBeginEffects(effect_runtime *runtime, command_list *cmdList, resource_view rtv, resource_view rtvSrgb)
 {
     CallbackGuard guard;
     if (!guard.entered || runtime == nullptr) return;
@@ -217,17 +232,19 @@ static void OnBeginEffects(effect_runtime *runtime, command_list *, resource_vie
         }
     }
 
-    const int32_t hasGb   = (IsGBufferAvailableForShaders() && hasCamBasis) ? 1 : 0;
-    const int32_t hasHdr  = IsHdrSceneAvailableForShaders() ? 1 : 0;
-    const int32_t hdrInsp = GetHdrInspectorModeForShaders();
+    const int32_t hasGbTex = IsGBufferAvailableForShaders() ? 1 : 0;
+    const int32_t hasGb    = (hasGbTex != 0 && hasCamBasis) ? 1 : 0;
+    const int32_t hasHdr   = IsHdrSceneAvailableForShaders() ? 1 : 0;
+    const int32_t hdrInsp  = GetHdrInspectorModeForShaders();
 
-    const bool gbDirty   = !g_e2UniformCache.valid || (g_e2UniformCache.hasGb   != hasGb);
-    const bool hdrDirty  = !g_e2UniformCache.valid || (g_e2UniformCache.hasHdr  != hasHdr);
-    const bool inspDirty = !g_e2UniformCache.valid || (g_e2UniformCache.hdrInsp != hdrInsp);
-    const bool camDirty  = !g_e2UniformCache.valid ||
-                           !Vec4NearlyEqual(g_e2UniformCache.camR, camR) ||
-                           !Vec4NearlyEqual(g_e2UniformCache.camU, camU) ||
-                           !Vec4NearlyEqual(g_e2UniformCache.camF, camF);
+    const bool gbDirty    = !g_e2UniformCache.valid || (g_e2UniformCache.hasGb    != hasGb);
+    const bool gbTexDirty = !g_e2UniformCache.valid || (g_e2UniformCache.hasGbTex != hasGbTex);
+    const bool hdrDirty   = !g_e2UniformCache.valid || (g_e2UniformCache.hasHdr   != hasHdr);
+    const bool inspDirty  = !g_e2UniformCache.valid || (g_e2UniformCache.hdrInsp  != hdrInsp);
+    const bool camDirty   = !g_e2UniformCache.valid ||
+                            !Vec4NearlyEqual(g_e2UniformCache.camR, camR) ||
+                            !Vec4NearlyEqual(g_e2UniformCache.camU, camU) ||
+                            !Vec4NearlyEqual(g_e2UniformCache.camF, camF);
 
     UpdateStudioChannel(runtime, frameTick);
     if (gbDirty  && g_u.hasGBuffer.handle != 0) runtime->set_uniform_value_int(g_u.hasGBuffer, &hasGb, 1);
@@ -236,8 +253,9 @@ static void OnBeginEffects(effect_runtime *runtime, command_list *, resource_vie
     if (camDirty && g_u.camFwd.handle     != 0) runtime->set_uniform_value_float(g_u.camFwd,   camF, 4);
 
     UpdateColorChannel(runtime, frameTick);
-    if (hdrDirty  && g_cu.hasHdrScene.handle  != 0) runtime->set_uniform_value_int(g_cu.hasHdrScene,  &hasHdr,  1);
-    if (inspDirty && g_cu.hdrInspector.handle != 0) runtime->set_uniform_value_int(g_cu.hdrInspector, &hdrInsp, 1);
+    if (hdrDirty   && g_cu.hasHdrScene.handle  != 0) runtime->set_uniform_value_int(g_cu.hasHdrScene,  &hasHdr,   1);
+    if (inspDirty  && g_cu.hdrInspector.handle != 0) runtime->set_uniform_value_int(g_cu.hdrInspector, &hdrInsp,  1);
+    if (gbTexDirty && g_cu.hasGBuffer.handle   != 0) runtime->set_uniform_value_int(g_cu.hasGBuffer,   &hasGbTex, 1);
 
     UpdateOpticsChannel(runtime, frameTick);
     if (hdrDirty && g_ou.hasHdrScene.handle != 0) runtime->set_uniform_value_int(g_ou.hasHdrScene, &hasHdr, 1);
@@ -248,10 +266,11 @@ static void OnBeginEffects(effect_runtime *runtime, command_list *, resource_vie
     if (camDirty && g_gu.camUp.handle      != 0) runtime->set_uniform_value_float(g_gu.camUp,    camU, 4);
     if (camDirty && g_gu.camFwd.handle     != 0) runtime->set_uniform_value_float(g_gu.camFwd,   camF, 4);
 
-    g_e2UniformCache.valid   = true;
-    g_e2UniformCache.hasGb   = hasGb;
-    g_e2UniformCache.hasHdr  = hasHdr;
-    g_e2UniformCache.hdrInsp = hdrInsp;
+    g_e2UniformCache.valid    = true;
+    g_e2UniformCache.hasGb    = hasGb;
+    g_e2UniformCache.hasGbTex = hasGbTex;
+    g_e2UniformCache.hasHdr   = hasHdr;
+    g_e2UniformCache.hdrInsp  = hdrInsp;
     std::memcpy(g_e2UniformCache.camR, camR, sizeof(camR));
     std::memcpy(g_e2UniformCache.camU, camU, sizeof(camU));
     std::memcpy(g_e2UniformCache.camF, camF, sizeof(camF));
@@ -260,6 +279,22 @@ static void OnBeginEffects(effect_runtime *runtime, command_list *, resource_vie
     UpdateVertPrevChannel(runtime, frameTick);
     UpdateStageDepthChannel(runtime, frameTick);
     UpdateParticlesChannel(runtime, frameTick);
+
+    // Optional 1-frame GPU Live-Bake capture (0% overhead when idle)
+    TryBeginColorLutLiveBake(runtime, cmdList, rtv, rtvSrgb, frameTick);
+}
+
+static void OnFinishEffects(effect_runtime *runtime, command_list *cmdList, resource_view rtv, resource_view rtvSrgb)
+{
+    CallbackGuard guard;
+    if (!guard.entered || runtime == nullptr) return;
+    if (g_shuttingDown.load(std::memory_order_acquire)) return;
+
+    static uint32_t finishTick = 0;
+    ++finishTick;
+
+    FinishColorLutLiveBake(runtime, cmdList, rtv, rtvSrgb);
+    CaptureLiveHistogramOnFinishEffects(runtime, cmdList, rtv, rtvSrgb, finishTick);
 }
 
 static void OnPresent(effect_runtime *runtime)
@@ -357,6 +392,8 @@ static int32_t InitBridgeInternal(HMODULE addonMod, HMODULE reshadeMod)
     TryOpenParticlesSharedMemory();
     TryOpenEngineV2StatusMemory();
     TryOpenEngineV2ConfigMemory();
+    TryOpenHdrExrIpcMemory();
+    TryOpenColorLutIpcMemory();
 
     g_shuttingDown.store(false, std::memory_order_seq_cst);
     g_renderTeardownDone.store(false, std::memory_order_seq_cst);
@@ -369,6 +406,7 @@ static int32_t InitBridgeInternal(HMODULE addonMod, HMODULE reshadeMod)
     reshade::register_event<reshade::addon_event::reshade_set_technique_state>(OnBridgeSetTechniqueState);
     reshade::register_event<reshade::addon_event::reshade_reorder_techniques>(OnBridgeReorderTechniques);
     reshade::register_event<reshade::addon_event::reshade_begin_effects>(OnBeginEffects);
+    reshade::register_event<reshade::addon_event::reshade_finish_effects>(OnFinishEffects);
     reshade::register_event<reshade::addon_event::reshade_present>(OnPresent);
 
     // Engine v2.0 lifecycle hooks (heavy draw/bind/pipeline hooks are registered strictly on-demand)
@@ -413,6 +451,7 @@ static void ShutdownBridgeInternal()
     reshade::unregister_event<reshade::addon_event::destroy_effect_runtime>(OnBridgeDestroyEffectRuntime);
     reshade::unregister_event<reshade::addon_event::init_effect_runtime>(OnPreUiInitEffectRuntime);
     reshade::unregister_event<reshade::addon_event::reshade_present>(OnPresent);
+    reshade::unregister_event<reshade::addon_event::reshade_finish_effects>(OnFinishEffects);
     reshade::unregister_event<reshade::addon_event::reshade_begin_effects>(OnBeginEffects);
     reshade::unregister_event<reshade::addon_event::reshade_reorder_techniques>(OnBridgeReorderTechniques);
     reshade::unregister_event<reshade::addon_event::reshade_set_technique_state>(OnBridgeSetTechniqueState);
@@ -434,6 +473,10 @@ static void ShutdownBridgeInternal()
     }
 
     // 4. Destroy GPU views/textures (no effect_runtime* access from shutdown thread) & unregister addon
+    ShutdownHdrExrExporter();
+    ShutdownColorLutLiveBaker();
+    ShutdownLiveHistogramCapture();
+    ShutdownColorLutLoader();
     ShutdownParticleTextureLoader();
     ShutdownStageTextureLoader();
     ShutdownHdrCapture();

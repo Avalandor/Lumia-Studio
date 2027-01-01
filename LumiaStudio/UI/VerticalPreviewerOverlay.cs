@@ -91,6 +91,7 @@ public sealed class VerticalPreviewerOverlay : IDisposable
 
     public bool IsAutoCropWatching => _autoCropper.IsWatching;
     public string AutoCropWatchDir => _autoCropper.ActiveWatchDir;
+    public string DetectedScreenshotDir => _autoCropper.DetectedScreenshotDir;
 
     public void SetOnAutoCroppedScreenshot(Action<string>? callback)
         => _autoCropper.OnFileProcessed = callback;

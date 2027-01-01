@@ -293,9 +293,15 @@ public sealed partial class ColorView
         {
             try
             {
-                string code = FullScenePresetDto.ExportColorLookCode(_state.Current.DeepClone());
+                var exportSnap = _state.Current.DeepClone();
+                bool hadBaseLut = !string.IsNullOrWhiteSpace(exportSnap.BaseLutPngBase64);
+                if (hadBaseLut)
+                    exportSnap.BaseLutPngBase64 = string.Empty;
+                string code = FullScenePresetDto.ExportColorLookCode(exportSnap);
                 ImGui.SetClipboardText(code);
-                _statusToast = "Copied shareable Color Look code to clipboard!";
+                _statusToast = hadBaseLut
+                    ? "Copied Color Look code (note: embedded Base 3D LUT omitted to fit Discord — share the .json file to include the 3D LUT)."
+                    : "Copied shareable Color Look code to clipboard!";
             }
             catch (Exception ex) { _statusToast = $"Copy failed: {ex.Message}"; }
         }

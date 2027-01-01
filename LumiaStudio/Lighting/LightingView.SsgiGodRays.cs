@@ -67,7 +67,7 @@ public sealed partial class LightingView
         ImGui.SetCursorPos(new Vector2(gBaseX, gRowY + gBtn.Y + 6f));
         ImGui.Separator();
 
-        if (ImGui.CollapsingHeader("Global Illumination (Indirect Bounce)", ImGuiTreeNodeFlags.DefaultOpen))
+        if (StudioTheme.GlassCollapsingHeader("Global Illumination (Indirect Bounce)", StudioTheme.AccentLighting, ImGuiTreeNodeFlags.DefaultOpen))
         {
             float v = s.GIIntensity;
             if (SliderWithUndo("GI Bounce Intensity", ref v, 0f, 4.0f, "%.2f", 1.35f)) s.GIIntensity = v;
@@ -81,7 +81,7 @@ public sealed partial class LightingView
             if (SliderWithUndo("Anti-Firefly Clamp", ref v, 0.5f, 8.0f, "%.1f", 3.0f)) s.HighlightClamp = v;
         }
 
-        if (ImGui.CollapsingHeader("Ambient Occlusion (Contact Shadows)", ImGuiTreeNodeFlags.DefaultOpen))
+        if (StudioTheme.GlassCollapsingHeader("Ambient Occlusion (Contact Shadows)", StudioTheme.AccentLighting, ImGuiTreeNodeFlags.DefaultOpen))
         {
             float v = s.AOIntensity;
             if (SliderWithUndo("AO Intensity", ref v, 0f, 2.5f, "%.2f", 0.85f)) s.AOIntensity = v;
@@ -91,7 +91,7 @@ public sealed partial class LightingView
             if (SliderWithUndo("Multi-Bounce AO Color", ref v, 0f, 1.0f, "%.2f", 0.75f)) s.MultiBounceAOStrength = v;
         }
 
-        if (ImGui.CollapsingHeader("Ray & 3D Geometry Physics"))
+        if (StudioTheme.GlassCollapsingHeader("Ray & 3D Geometry Physics", StudioTheme.AccentLighting))
         {
             bool syncFov = s.SyncLiveCameraFov;
             if (ImGui.Checkbox("Sync 3D Projection to Live Camera FOV", ref syncFov)) { PushUndo(); s.SyncLiveCameraFov = syncFov; }
@@ -121,7 +121,7 @@ public sealed partial class LightingView
             if (SliderWithUndo("Normal Offset Bias", ref v, 0.0f, 0.25f, "%.3f", 0.035f)) s.NormalBias = v;
         }
 
-        if (ImGui.CollapsingHeader("Motion-Aware Temporal & Spatial Denoise"))
+        if (StudioTheme.GlassCollapsingHeader("Motion-Aware Temporal & Spatial Denoise", StudioTheme.AccentLighting))
         {
             bool enT = s.EnableTemporal;
             if (ImGui.Checkbox("Enable SVGF-Lite Temporal", ref enT)) { PushUndo(); s.EnableTemporal = enT; }
@@ -145,7 +145,7 @@ public sealed partial class LightingView
             if (SliderWithUndo("Distance Fade End (Sky)", ref v, 0.05f, 1.0f, "%.2f", 0.96f)) s.FadeOutEnd = v;
         }
 
-        if (ImGui.CollapsingHeader("SSGI Debug & Split Preview"))
+        if (StudioTheme.GlassCollapsingHeader("SSGI Debug & Split Preview", StudioTheme.AccentLighting))
         {
             int dbg = _ssgi.DebugView;
             if (ImGui.Combo("View Mode", ref dbg, SsgiDebugViews, SsgiDebugViews.Length)) _ssgi.DebugView = dbg;
@@ -229,21 +229,30 @@ public sealed partial class LightingView
 
         ImGui.Spacing();
 
-        // Quick Mood Presets + Reset
+        // Quick Mood Presets + Reset (Unified Equal-Width Pill Row)
         ImGui.TextDisabled("Mood Presets:");
-        ImGui.SameLine(0, 8);
-        string[] moodNames = ["Golden Sunbeam", "Cathedral", "Misty Backlight", "Cyber Neon"];
+        float moodAvailW = MathF.Max(220f, ImGui.GetContentRegionAvail().X);
+        const float moodGap = 4f;
+        float moodPillW = MathF.Max(48f, MathF.Floor((moodAvailW - moodGap * 4f) / 5f));
+        string[] moodNames = ["Golden Sun", "Cathedral", "Misty Back", "Cyber Neon"];
+        string[] moodTips =
+        [
+            "Golden Sunbeam — Warm golden hour volumetric rays",
+            "Cathedral — Crisp high-contrast temple light shafts",
+            "Misty Backlight — Dreamy diffused backlit atmosphere",
+            "Cyber Neon — Saturated cool-magenta neon shafts",
+        ];
         for (int i = 0; i < moodNames.Length; i++)
         {
-            if (i > 0) ImGui.SameLine(0, 4);
-            if (ImGui.SmallButton($"{moodNames[i]}##gr_mood_{i}"))
+            if (i > 0) ImGui.SameLine(0, moodGap);
+            if (StudioTheme.DrawOptionPill($"##gr_mood_{i}", moodNames[i], new Vector2(moodPillW, 24f), false, hdrGold, moodTips[i]))
             {
                 PushUndo();
                 _godRays.ApplyMoodPreset(i);
             }
         }
-        ImGui.SameLine(0, 8);
-        if (ImGui.SmallButton("Reset##gr_rst"))
+        ImGui.SameLine(0, moodGap);
+        if (StudioTheme.DrawOptionPill("##gr_rst", "Reset", new Vector2(moodAvailW - moodPillW * 4f - moodGap * 4f, 24f), false, hdrGold, "Reset GodRays settings to defaults."))
         {
             PushUndo();
             _godRays.ResetDefaults();
@@ -290,10 +299,16 @@ public sealed partial class LightingView
                     ("Right",      90f),
                     ("Bot-Left",  225f),
                 ];
+                float curPortraitDeg = GodRaysState.BufferAngleToPortraitAngle(s.RayAngleDeg, grRotMode);
+                float dirGridW = MathF.Max(186f, MathF.Min(256f, ImGui.GetContentRegionAvail().X - 4f));
+                const float dirGap = 4f;
+                float dirPillW = MathF.Floor((dirGridW - dirGap * 2f) / 3f);
                 for (int i = 0; i < quickAngles.Length; i++)
                 {
-                    if (i % 3 != 0) ImGui.SameLine(0, 4);
-                    if (ImGui.SmallButton($"{quickAngles[i].Label}##gr_ang_{i}"))
+                    if (i % 3 != 0) ImGui.SameLine(0, dirGap);
+                    float diff = MathF.Abs(((curPortraitDeg - quickAngles[i].Deg + 540f) % 360f) - 180f);
+                    bool isAct = diff < 8f;
+                    if (StudioTheme.DrawOptionPill($"##gr_ang_{i}", quickAngles[i].Label, new Vector2(dirPillW, 22f), isAct, hdrGold))
                     {
                         PushUndo();
                         s.RayAngleDeg = GodRaysState.PortraitAngleToBufferAngle(quickAngles[i].Deg, grRotMode);
@@ -337,15 +352,20 @@ public sealed partial class LightingView
                     s.LightPosY = buf.Y;
                 }
 
-                if (ImGui.SmallButton("Top-Left##gr2d_tl"))  SetQuickPortraitUv(0.15f, 0.12f);
-                ImGui.SameLine(0, 4);
-                if (ImGui.SmallButton("Top##gr2d_t"))        SetQuickPortraitUv(0.50f, 0.10f);
-                ImGui.SameLine(0, 4);
-                if (ImGui.SmallButton("Top-Right##gr2d_tr")) SetQuickPortraitUv(0.85f, 0.12f);
+                float padGridW = MathF.Max(186f, MathF.Min(256f, ImGui.GetContentRegionAvail().X - 4f));
+                const float padGap = 4f;
+                float padW3 = MathF.Floor((padGridW - padGap * 2f) / 3f);
+                float padW2 = MathF.Floor((padGridW - padGap) * 0.5f);
 
-                if (ImGui.SmallButton("Center##gr2d_c"))     SetQuickPortraitUv(0.50f, 0.48f);
-                ImGui.SameLine(0, 4);
-                if (ImGui.SmallButton("Off-Top##gr2d_ot"))   SetQuickPortraitUv(0.50f, -0.20f);
+                if (StudioTheme.DrawOptionPill("##gr2d_tl", "Top-Left", new Vector2(padW3, 22f), false, hdrGold)) SetQuickPortraitUv(0.15f, 0.12f);
+                ImGui.SameLine(0, padGap);
+                if (StudioTheme.DrawOptionPill("##gr2d_t", "Top", new Vector2(padW3, 22f), false, hdrGold)) SetQuickPortraitUv(0.50f, 0.10f);
+                ImGui.SameLine(0, padGap);
+                if (StudioTheme.DrawOptionPill("##gr2d_tr", "Top-Right", new Vector2(padGridW - padW3 * 2f - padGap * 2f, 22f), false, hdrGold)) SetQuickPortraitUv(0.85f, 0.12f);
+
+                if (StudioTheme.DrawOptionPill("##gr2d_c", "Center", new Vector2(padW2, 22f), false, hdrGold)) SetQuickPortraitUv(0.50f, 0.48f);
+                ImGui.SameLine(0, padGap);
+                if (StudioTheme.DrawOptionPill("##gr2d_ot", "Off-Top", new Vector2(padGridW - padW2 - padGap, 22f), false, hdrGold)) SetQuickPortraitUv(0.50f, -0.20f);
                 ImGui.Spacing();
                 ImGui.TextDisabled(grRotMode != 0 ? "Portrait mode auto-aligned." : "Inner box = visible screen.");
                 ImGui.TextDisabled("Outer margin = off-screen sun.");

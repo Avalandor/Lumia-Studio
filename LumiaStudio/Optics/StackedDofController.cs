@@ -9,6 +9,12 @@ using SceneCameraManager = FFXIVClientStructs.FFXIV.Client.Graphics.Scene.Camera
 
 namespace LumiaStudio.Optics;
 
+public enum OpticalStackMode
+{
+    OpticalBokeh = 0,
+    PixelShiftSuperRes = 1,
+}
+
 public enum OpticalStackPhase
 {
     Idle = 0,
@@ -32,6 +38,8 @@ public sealed unsafe class StackedDofController : IDisposable
     private const string SetMatricesCallSig = "E8 ?? ?? ?? ?? 0F 10 43 ?? C6 83";
 
     public static readonly int[] FrameCountPresets = [32, 64, 128, 256];
+    public static readonly int[] PixelShiftFramePresets = [8, 16, 32];
+    public static readonly float[] PixelShiftSpreadPresets = [0.75f, 0.90f, 1.00f];
     private const int StillFramesRequired = 6;
     private const int WarmUpFrames = 4;
     private const int TailFrames = 6;
@@ -50,9 +58,13 @@ public sealed unsafe class StackedDofController : IDisposable
 
     private sealed class StackPlan
     {
-        public required ApertureSampler Aperture;
+        public OpticalStackMode Mode;
+        public ApertureSampler? Aperture;
         public double RadiusMeters;
         public float FocusMeters;
+        public float PixelShiftSpreadPx;
+        public uint ViewportWidth;
+        public uint ViewportHeight;
         public int TargetFrames;
         public volatile uint RenewedFrame;
     }
@@ -86,8 +98,13 @@ public sealed unsafe class StackedDofController : IDisposable
     public bool IsStackingOrHolding => Phase is OpticalStackPhase.WarmUp or OpticalStackPhase.Run or OpticalStackPhase.Tail or OpticalStackPhase.Hold;
 
     // Main-thread state machine
+    public OpticalStackMode Mode { get; set; } = OpticalStackMode.OpticalBokeh;
     public OpticalStackPhase Phase { get; private set; } = OpticalStackPhase.Idle;
     public int SelectedFramesIndex { get; set; } = 1; // Default: 64 frames (~2 sec at 30fps)
+    public int SelectedPixelShiftFramesIndex { get; set; } = 1; // Default: 16x SSAA (4K Crisp)
+    public int SelectedPixelShiftSpreadIndex { get; set; } = 1; // Default: 0.90px Balanced
+    public bool PixelShiftIncludeLiveDof { get; set; } = true;  // Allow post-capture live DoF when Lens DoF is ON
+    public bool IsPixelShiftActiveOrHolding => Mode == OpticalStackMode.PixelShiftSuperRes && IsStackingOrHolding;
     public int TargetFrames { get; private set; } = 64;
     public bool AutoRestackOnUpscale { get; set; } = false; // Auto-triggers Optical Stack on 4K/8K XIVWindowResizer upscale
     public uint Epoch { get; private set; } = (uint)(Environment.TickCount64 & 0xFFFF) + 1u;
@@ -202,7 +219,8 @@ public sealed unsafe class StackedDofController : IDisposable
             _lastSwpH = swpHeight;
         }
 
-        if (!inGpose || !dofEnabled)
+        bool isPixelShift = Mode == OpticalStackMode.PixelShiftSuperRes;
+        if (!inGpose || (!isPixelShift && !dofEnabled))
         {
             if (Phase != OpticalStackPhase.Idle)
                 StopAndClear(inGpose ? "Cleared (Lens DoF turned off)." : "Cleared (exited GPose).");
@@ -290,7 +308,9 @@ public sealed unsafe class StackedDofController : IDisposable
             }
 
             _activePlan = null;
-            TargetFrames = FrameCountPresets[Math.Clamp(SelectedFramesIndex, 0, FrameCountPresets.Length - 1)];
+            TargetFrames = isPixelShift
+                ? PixelShiftFramePresets[Math.Clamp(SelectedPixelShiftFramesIndex, 0, PixelShiftFramePresets.Length - 1)]
+                : FrameCountPresets[Math.Clamp(SelectedFramesIndex, 0, FrameCountPresets.Length - 1)];
             Phase = OpticalStackPhase.Waiting;
             _stillTicks = 0;
             _waitTicks = 0;
@@ -304,25 +324,6 @@ public sealed unsafe class StackedDofController : IDisposable
                 _stillTicks = cameraMoved ? 0 : _stillTicks + 1;
                 if (_stillTicks >= StillFramesRequired)
                 {
-                    float focusM = ResolveFocusDistanceMeters(opt, cam);
-                    double radiusM = ApertureSampler.ComputeApertureRadiusMeters(effectiveFocalMm, opt.FNumber, opt.BlurScale);
-
-                    // Portrait Auto-Blur mode: compute physical aperture radius directly from MaxBlur & Depth Control (f/1.4..f/16)
-                    // so wide-angle / stopped-down camera settings still obey Portrait Depth Control cleanly
-                    // while Keep-Subject-Sharp protects the character!
-                    bool portraitBoost = opt.PortraitAutoBlur;
-                    if (portraitBoost)
-                    {
-                        double fovYRad = cam.HasCamera
-                            ? Math.Clamp((double)cam.FovDeg, 5.0, 120.0) * (Math.PI / 180.0)
-                            : Math.Clamp((double)fov, 0.08, 2.2);
-                        double portraitStr = OpticsDofSettings.ComputePortraitBlurStrength(opt.PortraitFNumber);
-                        double portraitRadiusM = focusM * (Math.Clamp((double)opt.MaxBlur, 4.0, 80.0) / 540.0) * Math.Tan(fovYRad * 0.5) * 1.15 * portraitStr;
-                        radiusM = Math.Clamp(portraitRadiusM, 0.0, 0.25);
-                    }
-
-                    LockedFocusMeters = focusM;
-                    ApertureDiameterMm = radiusM * 2000.0;
                     unchecked { Epoch = (Epoch + 1u) & 0xFFFFFFu; }
                     if (Epoch == 0u) Epoch = 1u;
 
@@ -331,17 +332,62 @@ public sealed unsafe class StackedDofController : IDisposable
                     _notPerspAtBegin = Interlocked.Read(ref _notPerspectiveCount);
                     _ticksWithoutApply = 0;
 
-                    _activePlan = new StackPlan
+                    if (isPixelShift)
                     {
-                        Aperture = new ApertureSampler(opt.Blades, opt.BladeRotation, opt.BladeCurvature, opt.EdgeBright, opt.AnamorphicRatio),
-                        RadiusMeters = radiusM,
-                        FocusMeters = focusM,
-                        TargetFrames = TargetFrames,
-                        RenewedFrame = frameCounter,
-                    };
-                    Phase = OpticalStackPhase.WarmUp;
-                    string modeNote = portraitBoost ? "Portrait Auto-Blur, " : string.Empty;
-                    StatusMessage = $"Warming up optical stack ({modeNote}Focus {focusM:F2}m, Ø{ApertureDiameterMm:F1}mm)...";
+                        float spreadPx = PixelShiftSpreadPresets[Math.Clamp(SelectedPixelShiftSpreadIndex, 0, PixelShiftSpreadPresets.Length - 1)];
+                        uint effW = swpWidth >= 16u ? swpWidth : (_lastSwpW >= 16u ? _lastSwpW : 1920u);
+                        uint effH = swpHeight >= 16u ? swpHeight : (_lastSwpH >= 16u ? _lastSwpH : 1080u);
+                        LockedFocusMeters = ResolveFocusDistanceMeters(opt, cam);
+                        ApertureDiameterMm = 0.0;
+
+                        _activePlan = new StackPlan
+                        {
+                            Mode = OpticalStackMode.PixelShiftSuperRes,
+                            Aperture = null,
+                            PixelShiftSpreadPx = spreadPx,
+                            ViewportWidth = effW,
+                            ViewportHeight = effH,
+                            TargetFrames = TargetFrames,
+                            RenewedFrame = frameCounter,
+                        };
+                        Phase = OpticalStackPhase.WarmUp;
+                        StatusMessage = $"Warming up {TargetFrames}x Pixel-Shift Super-Resolution ({effW}x{effH})...";
+                    }
+                    else
+                    {
+                        float focusM = ResolveFocusDistanceMeters(opt, cam);
+                        double radiusM = ApertureSampler.ComputeApertureRadiusMeters(effectiveFocalMm, opt.FNumber, opt.BlurScale);
+
+                        // Portrait Auto-Blur mode: compute physical aperture radius directly from MaxBlur & Depth Control (f/1.4..f/16)
+                        // so wide-angle / stopped-down camera settings still obey Portrait Depth Control cleanly
+                        // while Keep-Subject-Sharp protects the character!
+                        bool portraitBoost = opt.PortraitAutoBlur;
+                        if (portraitBoost)
+                        {
+                            double fovYRad = cam.HasCamera
+                                ? Math.Clamp((double)cam.FovDeg, 5.0, 120.0) * (Math.PI / 180.0)
+                                : Math.Clamp((double)fov, 0.08, 2.2);
+                            double portraitStr = OpticsDofSettings.ComputePortraitBlurStrength(opt.PortraitFNumber);
+                            double portraitRadiusM = focusM * (Math.Clamp((double)opt.MaxBlur, 4.0, 80.0) / 540.0) * Math.Tan(fovYRad * 0.5) * 1.15 * portraitStr;
+                            radiusM = Math.Clamp(portraitRadiusM, 0.0, 0.25);
+                        }
+
+                        LockedFocusMeters = focusM;
+                        ApertureDiameterMm = radiusM * 2000.0;
+
+                        _activePlan = new StackPlan
+                        {
+                            Mode = OpticalStackMode.OpticalBokeh,
+                            Aperture = new ApertureSampler(opt.Blades, opt.BladeRotation, opt.BladeCurvature, opt.EdgeBright, opt.AnamorphicRatio),
+                            RadiusMeters = radiusM,
+                            FocusMeters = focusM,
+                            TargetFrames = TargetFrames,
+                            RenewedFrame = frameCounter,
+                        };
+                        Phase = OpticalStackPhase.WarmUp;
+                        string modeNote = portraitBoost ? "Portrait Auto-Blur, " : string.Empty;
+                        StatusMessage = $"Warming up optical stack ({modeNote}Focus {focusM:F2}m, Ø{ApertureDiameterMm:F1}mm)...";
+                    }
                 }
                 else if (++_waitTicks > 300)
                 {
@@ -384,7 +430,9 @@ public sealed unsafe class StackedDofController : IDisposable
                 {
                     Phase = OpticalStackPhase.Run;
                     _runStartApplied = applied;
-                    StatusMessage = $"Capturing optical bokeh (0 / {TargetFrames})...";
+                    StatusMessage = isPixelShift
+                        ? $"Capturing {TargetFrames}x Pixel-Shift Super-Res (0 / {TargetFrames})..."
+                        : $"Capturing optical bokeh (0 / {TargetFrames})...";
                 }
                 else if (Phase == OpticalStackPhase.Run)
                 {
@@ -393,18 +441,22 @@ public sealed unsafe class StackedDofController : IDisposable
                     {
                         Phase = OpticalStackPhase.Tail;
                         _tailStartApplied = applied;
-                        StatusMessage = "Finalizing stack...";
+                        StatusMessage = isPixelShift ? "Finalizing Pixel-Shift Super-Res..." : "Finalizing stack...";
                     }
                     else
                     {
-                        StatusMessage = $"Capturing optical bokeh ({done} / {TargetFrames})...";
+                        StatusMessage = isPixelShift
+                            ? $"Capturing {TargetFrames}x Pixel-Shift Super-Res ({done} / {TargetFrames})..."
+                            : $"Capturing optical bokeh ({done} / {TargetFrames})...";
                     }
                 }
                 else if (Phase == OpticalStackPhase.Tail && applied - _tailStartApplied >= TailFrames)
                 {
                     _activePlan = null; // Return camera to lens center immediately!
                     Phase = OpticalStackPhase.Hold;
-                    StatusMessage = $"Ready ({TargetFrames} frames stacked @ {LockedFocusMeters:F2}m) — take screenshot! Move camera to clear.";
+                    StatusMessage = isPixelShift
+                        ? $"Ready ({TargetFrames}x Pixel-Shift Super-Res) — Tweak Color/Bloom/DoF live & screenshot! Move camera to clear."
+                        : $"Ready ({TargetFrames} frames stacked @ {LockedFocusMeters:F2}m) — take screenshot! Move camera to clear.";
                 }
                 break;
             }
@@ -588,6 +640,51 @@ public sealed unsafe class StackedDofController : IDisposable
 
         var v = (float*)&rc->ViewMatrix;
         float* sv = (view == (nint)(&sc->ViewMatrix)) ? (float*)view : null;
+
+        // Mode B: Pixel-Shift Super-Resolution (pure sub-pixel projection jitter, zero camera translation)
+        if (p.Mode == OpticalStackMode.PixelShiftSuperRes)
+        {
+            if (_shiftHeld)
+                Unshift(cam);
+
+            float jx, jy;
+            if (sv != null)
+            {
+                if (!_haveFrame || frame != _lastFrameCounter)
+                {
+                    _haveFrame = true;
+                    _lastFrameCounter = frame;
+                    _sampleIndex++;
+                    Interlocked.Increment(ref _appliedFrames);
+                }
+
+                ApertureSampler.ComputeHaltonSubPixelJitter(_sampleIndex, p.TargetFrames, p.PixelShiftSpreadPx, out jx, out jy);
+                _havePoint = true;
+                _pointAx = jx;
+                _pointAy = jy;
+                _pointCam = cam;
+            }
+            else
+            {
+                if (!_havePoint || _pointCam != cam)
+                    return;
+                jx = _pointAx;
+                jy = _pointAy;
+            }
+
+            _currentStackShiftU = 0f;
+            _currentStackShiftV = 0f;
+            ApertureSampler.ShiftProjectionSubPixel(proj, jx, jy, p.ViewportWidth, p.ViewportHeight);
+            if (ApertureSampler.IsShiftablePerspective(proj2))
+                ApertureSampler.ShiftProjectionSubPixel(proj2, jx, jy, p.ViewportWidth, p.ViewportHeight);
+            return;
+        }
+
+        // Mode A: Optical DoF Stack (thin-lens aperture camera shift + focal-plane projection shear)
+        var aperture = p.Aperture;
+        if (aperture == null)
+            return;
+
         float ax, ay;
 
         if (sv != null)
@@ -601,8 +698,8 @@ public sealed unsafe class StackedDofController : IDisposable
                 Interlocked.Increment(ref _appliedFrames);
             }
 
-            p.Aperture.SamplePoint(_sampleIndex, p.TargetFrames, out double bx, out double by);
-            p.Aperture.ComputeCameraOffset(bx, by, p.RadiusMeters, out ax, out ay);
+            aperture.SamplePoint(_sampleIndex, p.TargetFrames, out double bx, out double by);
+            aperture.ComputeCameraOffset(bx, by, p.RadiusMeters, out ax, out ay);
 
             float b41 = v[12], b42 = v[13];
             if (IsOurShiftedView(v)) { b41 = _baseV41; b42 = _baseV42; }

@@ -32,7 +32,10 @@
     <Compile Include="..\..\LumiaStudio\Color\CameraCatalog.cs" Link="Src\Color\CameraCatalog.cs" />
     <Compile Include="..\..\LumiaStudio\Color\StarterLooks.cs" Link="Src\Color\StarterLooks.cs" />
     <Compile Include="..\..\LumiaStudio\Color\ColorLabImporter.cs" Link="Src\Color\ColorLabImporter.cs" Condition="Exists('..\..\LumiaStudio\Color\ColorLabImporter.cs')" />
-    <Compile Include="..\..\LumiaStudio\Color\ColorLabLutDistiller.cs" Link="Src\Color\ColorLabLutDistiller.cs" Condition="Exists('..\..\LumiaStudio\Color\ColorLabLutDistiller.cs')" />
+    <Compile Include="..\..\LumiaStudio\Color\LutHubLoader.cs" Link="Src\Color\LutHubLoader.cs" />
+    <Compile Include="..\..\LumiaStudio\Color\ColorLutBridgeIpc.cs" Link="Src\Color\ColorLutBridgeIpc.cs" />
+    <Compile Include="..\..\LumiaStudio\Color\ColorLutLiveBakeIpc.cs" Link="Src\Color\ColorLutLiveBakeIpc.cs" />
+    <Compile Include="..\..\LumiaStudio\Color\LiveHistogramBridgeIpc.cs" Link="Src\Color\LiveHistogramBridgeIpc.cs" />
     <Compile Include="..\..\LumiaStudio\Color\ColorBridgeIpc.cs" Link="Src\Color\ColorBridgeIpc.cs" />
     <Compile Include="..\..\LumiaStudio\Color\OpticsBridgeIpc.cs" Link="Src\Color\OpticsBridgeIpc.cs" />
 
@@ -43,6 +46,7 @@
     <Compile Include="..\..\LumiaStudio\Lighting\GodRaysBridgeIpc.cs" Link="Src\Lighting\GodRaysBridgeIpc.cs" />
 
     <Compile Include="..\..\LumiaStudio\Optics\ApertureSampler.cs" Link="Src\Optics\ApertureSampler.cs" />
+    <Compile Include="..\..\LumiaStudio\Optics\LongExposureController.cs" Link="Src\Optics\LongExposureController.cs" />
 
     <Compile Include="..\..\LumiaStudio\Core\SafeShellHelper.cs" Link="Src\Core\SafeShellHelper.cs" />
     <Compile Include="..\..\LumiaStudio\Core\UserPresetStore.cs" Link="Src\Core\UserPresetStore.cs" />
@@ -57,6 +61,7 @@
     <Compile Include="..\..\LumiaStudio\Core\BridgeAbiContract.cs" Link="Src\Core\BridgeAbiContract.cs" />
     <Compile Include="..\..\LumiaStudio\Core\BridgeChannelBase.cs" Link="Src\Core\BridgeChannelBase.cs" />
     <Compile Include="..\..\LumiaStudio\Core\EngineV2BridgeIpc.cs" Link="Src\Core\EngineV2BridgeIpc.cs" />
+    <Compile Include="..\..\LumiaStudio\Core\HdrExrBridgeIpc.cs" Link="Src\Core\HdrExrBridgeIpc.cs" />
     <Compile Include="..\..\LumiaStudio\Core\VerticalPreviewBridgeIpc.cs" Link="Src\Core\VerticalPreviewBridgeIpc.cs" />
     <Compile Include="..\..\LumiaStudio\Core\StageDepthBridgeIpc.cs" Link="Src\Core\StageDepthBridgeIpc.cs" />
     <Compile Include="..\..\LumiaStudio\Core\ParticlesBridgeIpc.cs" Link="Src\Core\ParticlesBridgeIpc.cs" />

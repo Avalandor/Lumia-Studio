@@ -89,6 +89,9 @@ public sealed partial class Plugin
                     dofState == StudioIconButtons.ToggleVisualState.Active ? "Optics DoF: ON\nClick to disable." : "Optics DoF: OFF\nClick to enable."))
                     _colorState.DoFEnabled = !_colorState.DoFEnabled;
 
+                ImGui.SameLine(0, 3);
+                DrawHistogramToolbarButton("##mb_tog_hist", btnSize);
+
                 DrawMiniBarInlineDivider(dl, divCol);
 
                 // Group 3: Stage & Framing (5)
@@ -470,7 +473,8 @@ public sealed partial class Plugin
         else
         {
             bool shaderClicked = StudioTheme.DrawStatusPillInteractive(
-                shaderLabel, summaryLevel, clickable: summaryLevel == 1, out bool shaderHov, "##mb_pill_shaders");
+                shaderLabel, summaryLevel, clickable: summaryLevel == 1, out bool shaderHov, "##mb_pill_shaders",
+                appendStateSuffix: !reshadeEffectsPaused && !anyOutdatedFx);
 
             if (shaderHov)
             {
@@ -533,7 +537,8 @@ public sealed partial class Plugin
         }
         string bridgeLabel = bridgeReady ? _miniBarCachedBridgeLabel : "Bridge Offline";
         bool bridgeClicked = StudioTheme.DrawStatusPillInteractive(
-            bridgeLabel, bridgeReady ? 2 : 0, clickable: !bridgeReady, out bool bridgeHov, "##mb_pill_bridge");
+            bridgeLabel, bridgeReady ? 2 : 0, clickable: !bridgeReady, out bool bridgeHov, "##mb_pill_bridge",
+            appendStateSuffix: false);
 
         if (bridgeHov)
         {

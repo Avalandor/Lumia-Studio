@@ -17,7 +17,7 @@ public sealed partial class LightingView
     {
         ImGui.PushItemWidth(Math.Max(180f, ImGui.GetContentRegionAvail().X * 0.56f));
 
-        if (ImGui.CollapsingHeader("Studio Darkroom & Backdrop Falloff", ImGuiTreeNodeFlags.DefaultOpen))
+        if (StudioTheme.GlassCollapsingHeader("Studio Darkroom & Backdrop Falloff", StudioTheme.AccentLighting, ImGuiTreeNodeFlags.DefaultOpen))
         {
             bool darkroomOn = _studio.DarkroomEnabled;
             if (ImGui.Checkbox("Enable Studio Darkroom (Dim Ambient Scene)", ref darkroomOn))
@@ -48,7 +48,7 @@ public sealed partial class LightingView
             if (SliderWithUndo("Depth Scale Calibration", ref dScale, 0.1f, 5f, "%.2fx", 1.0f)) _studio.DepthScaleMultiplier = dScale;
         }
 
-        if (ImGui.CollapsingHeader("Material Response & Skin SSS", ImGuiTreeNodeFlags.DefaultOpen))
+        if (StudioTheme.GlassCollapsingHeader("Material Response & Skin SSS", StudioTheme.AccentLighting, ImGuiTreeNodeFlags.DefaultOpen))
         {
             float spec = _studio.SpecularStrength;
             if (SliderWithUndo("Specular Sheen", ref spec, 0f, 2f, "%.2f", 0.45f)) _studio.SpecularStrength = spec;
@@ -73,7 +73,7 @@ public sealed partial class LightingView
             if (ImGui.SmallButton("Reset Material Defaults")) { PushUndo(); _studio.ResetMaterialDefaults(); }
         }
 
-        if (ImGui.CollapsingHeader("Lighting Debug View"))
+        if (StudioTheme.GlassCollapsingHeader("Lighting Debug View", StudioTheme.AccentLighting))
         {
             int dbg = _studio.DebugView;
             if (ImGui.Combo("Debug Mode", ref dbg, LightDebugViews, LightDebugViews.Length)) _studio.DebugView = dbg;

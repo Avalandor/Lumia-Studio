@@ -205,7 +205,7 @@ public static partial class StudioIconButtons
 
     public static bool DrawToolClipWarningButton(string id, bool showClipping, Vector2 size, string tooltip)
     {
-        var warnAccent = new Vector4(1.00f, 0.38f, 0.30f, 1f);
+        var warnAccent = new Vector4(0.96f, 0.20f, 0.22f, 1f);
         bool clicked = DrawToolButtonBase(id, size, showClipping, true, false, warnAccent, tooltip, out var c, out uint col, out _);
         var dl = ImGui.GetWindowDrawList();
 
@@ -215,13 +215,62 @@ public static partial class StudioIconButtons
         Vector2 pBR  = new(c.X + 6.8f, c.Y + 5.2f);
 
         if (showClipping)
-            dl.AddTriangleFilled(pTop, pBR, pBL, U32(1.00f, 0.34f, 0.26f, 0.26f));
+        {
+            // Vivid solid red warning button glow + crisp white '!' (crystal clear in Dark & Light themes without text clutter)
+            Vector2 half = size * 0.5f;
+            dl.AddRectFilled(c - half + new Vector2(1f, 1f), c + half - new Vector2(1f, 1f), U32(0.90f, 0.14f, 0.18f, 0.34f), 4f);
+            dl.AddTriangleFilled(pTop, pBR, pBL, U32(0.92f, 0.15f, 0.18f, 0.96f));
+            dl.AddTriangle(pTop, pBR, pBL, U32(1.00f, 0.42f, 0.44f, 1.00f), 1.35f);
 
-        dl.AddTriangle(pTop, pBR, pBL, col, 1.5f);
+            uint whiteCol = U32(1.00f, 1.00f, 1.00f, 0.98f);
+            dl.AddLine(new Vector2(c.X, c.Y - 2.2f), new Vector2(c.X, c.Y + 1.6f), whiteCol, 1.7f);
+            dl.AddCircleFilled(new Vector2(c.X, c.Y + 3.5f), 1.05f, whiteCol, 8);
+        }
+        else
+        {
+            dl.AddTriangle(pTop, pBR, pBL, col, 1.5f);
+            dl.AddLine(new Vector2(c.X, c.Y - 2.2f), new Vector2(c.X, c.Y + 1.6f), col, 1.6f);
+            dl.AddCircleFilled(new Vector2(c.X, c.Y + 3.5f), 1.0f, col, 8);
+        }
 
-        // Exclamation mark inside triangle
-        dl.AddLine(new Vector2(c.X, c.Y - 2.2f), new Vector2(c.X, c.Y + 1.6f), col, 1.6f);
-        dl.AddCircleFilled(new Vector2(c.X, c.Y + 3.5f), 1.0f, col, 8);
+        return clicked;
+    }
+
+    public static bool DrawToolHistogramButton(string id, bool active, bool locked, Vector2 size, string tooltip, out bool rightClicked)
+    {
+        var histAccent = StudioTheme.AccentColor;
+        bool clicked = DrawToolButtonBase(id, size, active, true, false, histAccent, tooltip, out var c, out uint col, out _);
+        rightClicked = ImGui.IsItemClicked(ImGuiMouseButton.Right);
+        var dl = ImGui.GetWindowDrawList();
+
+        // Crisp 5-bar / mountain histogram silhouette (adapts automatically to Dark & Light themes)
+        float baseY = c.Y + 5.2f;
+        float barW  = 2.0f;
+        float[] heights = [3.6f, 8.2f, 10.2f, 6.8f, 4.4f];
+        float startX = c.X - 6.6f;
+
+        bool isLight = StudioTheme.IsLightTheme;
+        for (int i = 0; i < 5; i++)
+        {
+            float x0 = startX + i * 2.8f;
+            float y0 = baseY - heights[i];
+            uint barCol = col;
+            if (active)
+            {
+                // Subtle R / G / B studio tint on center bars when active (ink-vivid on Light, luminous on Dark)
+                if (i == 1) barCol = isLight ? U32(0.84f, 0.16f, 0.20f, 0.94f) : U32(0.98f, 0.42f, 0.42f, 0.96f);
+                else if (i == 2) barCol = isLight ? U32(0.06f, 0.56f, 0.26f, 0.94f) : U32(0.32f, 0.92f, 0.52f, 0.96f);
+                else if (i == 3) barCol = isLight ? U32(0.12f, 0.38f, 0.88f, 0.94f) : U32(0.42f, 0.68f, 1.00f, 0.96f);
+            }
+            dl.AddRectFilled(new Vector2(x0, y0), new Vector2(x0 + barW, baseY), barCol, 0.6f);
+        }
+
+        // Baseline hairline
+        dl.AddLine(new Vector2(c.X - 7.4f, baseY + 0.6f), new Vector2(c.X + 7.4f, baseY + 0.6f), col, 1.1f);
+
+        // Amber dot indicator in top-right corner when Click-Through Locked
+        if (active && locked)
+            dl.AddCircleFilled(c + new Vector2(6.8f, -6.0f), 2.3f, ImGui.ColorConvertFloat4ToU32(StudioTheme.StatusAmber), 10);
 
         return clicked;
     }

@@ -1,6 +1,6 @@
 // ============================================================================
-//  Lumia_ColorStudio.fx  (v1.3.3)
-//  @version 1.3.3
+//  Lumia_ColorStudio.fx  (v1.3.8)
+//  @version 1.3.8
 //  Pure Plugin-Driven Universal Camera ISP, Solaris-Class HDR Bloom,
 //  Spectral Chromatic Aberration & 32-Bit Color Grading Engine for FFXIV
 //  100% Controlled by Lumia Studio Dalamud Plugin (/lumia)
@@ -90,19 +90,26 @@ uniform float4 HCB_CurveLUT[HCS_CURVE_STEPS] < hidden = true; >;
 uniform int    HCB_HasHdrScene  < hidden = true; > = 0; // 1 when HS_HDR_SCENE is live
 uniform int    HCB_HdrInspector < hidden = true; > = 0; // 0=Off, 1=HDR Heatmap (>1.0), 2=Raw Linear HDR Preview
 
+// Engine v2.0 Phase 3A — Native G-Buffer Portrait & Skin Retouching (Frequency Separation)
+uniform int    HCB_HasGBuffer   < hidden = true; > = 0; // 1 when HS_GBUF_RT1/RT2 are live
+uniform float4 HCB_Skin0        < hidden = true; > = float4(0.0, 0.55, 0.0, 0.0); // smooth, texturePreserve, warmth, antiShine
+uniform int    HCB_SkinDebug    < hidden = true; > = 0; // 1 = Live Skin Mask Overlay
+
 // Object / Subject Depth Masking
 uniform float4 HCB_Mask0        < hidden = true; > = float4(0.0, 3.0, 1.2, 0.35);  // mode (0=Off,1=Subject,2=Background), depthM, zoneM, featherM
 uniform float4 HCB_Mask1        < hidden = true; > = float4(0.0, 0.0, 0.0, 120.0); // bgSat (-1=B&W..0.5), bgExpEV (-3..1.5), showOverlay, farM
 
-// Solaris-Class 6-Mip HDR Bloom & Spectral Chromatic Aberration
+// Solaris-Class 6-Mip HDR Bloom, Optical Convolution PSF & Spectral Chromatic Aberration
 uniform float4 HCB_Bloom0       < hidden = true; > = float4(0.0, 0.35, 0.0, 1.0);  // intensity, threshold, exposure, radius
-uniform float4 HCB_Bloom1       < hidden = true; > = float4(1.15, 0.65, 0.0, 0.0); // saturation, softKnee, blendMode (0=FilmicHDR,1=DreamyScreen), showBloomOnly
+uniform float4 HCB_Bloom1       < hidden = true; > = float4(1.15, 0.65, 0.0, 0.0); // saturation, softKnee, blendMode (0=FilmicHDR,1=DreamyScreen,2=OpticalPSF,3=VelvetPSF), showBloomOnly
 uniform float4 HCB_Bloom2       < hidden = true; > = float4(1.0, 1.0, 1.0, 1.0);   // tintR, tintG, tintB, hdrBoost
+uniform float4 HCB_Bloom3       < hidden = true; > = float4(0.55, 0.0, 0.0, 0.25); // convCore (0..1), starStrength (0..1), starBlades (0=6,1=8,2=4,3=12), chromaDispersion (0..1)
 uniform float4 HCB_CA0          < hidden = true; > = float4(0.0, 0.0, 0.35, 1.0);  // strength (-1..1), mode (0=RadialPrism,1=Anamorphic,2=ClassicRGB), edgeFalloff, fringeSat
 uniform float4 HCB_Grain0       < hidden = true; > = float4(0.0, 1.35, 0.30, 0.65); // amount, size (0.5..3), colorChroma (0..1), highlightProtect (+10 if 24fps animated)
 uniform float4 HCB_OptFinish0   < hidden = true; > = float4(0.0, 1.0, 0.0, 1.0);    // proMistStrength, proMistSpread, streakStrength, streakLength
 uniform float4 HCB_OptFinish1   < hidden = true; > = float4(0.78, 0.38, 0.70, 1.0); // streakThreshold, streakTintR, streakTintG, streakTintB
 uniform float4 HCB_Leak0        < hidden = true; > = float4(0.0, 0.0, 0.0, 0.55);   // intensity, style (0=Off,1=Edge,2=Corner,3=Prism), angleDeg, spread
+uniform float4 HCB_BaseLut      < hidden = true; > = float4(0.0, 0.0, 0.0, 0.0);    // (hasGpuLut, strength, 0, 0)
 uniform float  HCB_Timer        < source = "timer"; >;
 
 namespace LumiaColorStudio
@@ -152,6 +159,30 @@ namespace LumiaColorStudio
         Texture = TexHSHdrScene;
         AddressU = CLAMP; AddressV = CLAMP;
         MagFilter = LINEAR; MinFilter = LINEAR; MipFilter = POINT;
+    };
+
+    // Native Base 3D LUT (1024x32 = 32^3 strip, dynamically bound via Bridge HS_COLORLAB_LUT; 0 KB VRAM when off)
+    texture TexHSColorLabLut : HS_COLORLAB_LUT;
+    sampler sHSColorLabLut
+    {
+        Texture = TexHSColorLabLut;
+        AddressU = CLAMP; AddressV = CLAMP;
+        MagFilter = LINEAR; MinFilter = LINEAR; MipFilter = POINT;
+    };
+
+    texture TexHSGBuf1 : HS_GBUF_RT1;
+    texture TexHSGBuf2 : HS_GBUF_RT2;
+    sampler sHSGBuf1
+    {
+        Texture = TexHSGBuf1;
+        AddressU = CLAMP; AddressV = CLAMP;
+        MagFilter = POINT; MinFilter = POINT; MipFilter = POINT;
+    };
+    sampler sHSGBuf2
+    {
+        Texture = TexHSGBuf2;
+        AddressU = CLAMP; AddressV = CLAMP;
+        MagFilter = POINT; MinFilter = POINT; MipFilter = POINT;
     };
 
     float3 SampleSafeHdrScene(float2 uv)
@@ -861,6 +892,134 @@ namespace LumiaColorStudio
         return s * 0.0625;
     }
 
+    // Physical Optical PSF Upsample with subtle glass spectral dispersion (Red scatters wider, Blue tighter)
+    float3 Upsample9TapOpticalPSF(sampler sCoarse, float2 uv, float2 texel, float spread, float chromaDisp)
+    {
+        float3 baseCol = Upsample9TapTent(sCoarse, uv, texel, spread);
+        if (chromaDisp <= 0.01)
+            return baseCol;
+
+        float2 dR = texel * (spread * (1.0 + chromaDisp * 0.20));
+        float2 dB = texel * (spread * max(1.0 - chromaDisp * 0.18, 0.35));
+
+        float rSum = tex2Dlod(sCoarse, float4(uv, 0.0, 0.0)).r * 4.0
+                   + tex2Dlod(sCoarse, float4(uv + float2(-dR.x,  0.0), 0.0, 0.0)).r * 2.0
+                   + tex2Dlod(sCoarse, float4(uv + float2( dR.x,  0.0), 0.0, 0.0)).r * 2.0
+                   + tex2Dlod(sCoarse, float4(uv + float2( 0.0, -dR.y), 0.0, 0.0)).r * 2.0
+                   + tex2Dlod(sCoarse, float4(uv + float2( 0.0,  dR.y), 0.0, 0.0)).r * 2.0;
+
+        float bSum = tex2Dlod(sCoarse, float4(uv, 0.0, 0.0)).b * 4.0
+                   + tex2Dlod(sCoarse, float4(uv + float2(-dB.x,  0.0), 0.0, 0.0)).b * 2.0
+                   + tex2Dlod(sCoarse, float4(uv + float2( dB.x,  0.0), 0.0, 0.0)).b * 2.0
+                   + tex2Dlod(sCoarse, float4(uv + float2( 0.0, -dB.y), 0.0, 0.0)).b * 2.0
+                   + tex2Dlod(sCoarse, float4(uv + float2( 0.0,  dB.y), 0.0, 0.0)).b * 2.0;
+
+        float3 dispCol = float3(rSum * (1.0 / 12.0), baseCol.g, bSum * (1.0 / 12.0));
+        return lerp(baseCol, dispCol, saturate(chromaDisp * 0.85));
+    }
+
+    // Per-octave Lorentzian / Power-Law PSF scatter weight (keeps M0/M1 pinpoint core crisp while wide M3-M5 veil glides softly)
+    float ComputeBloomScatter(int octave, float radius)
+    {
+        if (HCB_Bloom1.z < 1.5)
+            return clamp(0.18 + radius * 0.42, 0.16, 0.92);
+
+        float convCore = saturate(HCB_Bloom3.x);
+        float octFrac  = float(octave) * 0.25; // 0.0 at M0 .. 1.0 at M4
+        float wideVal  = lerp(0.56, 0.78, octFrac);
+        float coreVal  = lerp(0.20, 0.56, octFrac);
+        float baseScat = lerp(wideVal, coreVal, convCore);
+        float radScale = clamp(0.55 + radius * 0.45, 0.40, 1.25);
+        return clamp(baseScat * radScale, 0.14, 0.88);
+    }
+
+    float ComputeBloomSpread(int octave, float radius)
+    {
+        float baseSpread = clamp(0.75 + radius * 0.55, 0.65, 1.85);
+        if (HCB_Bloom1.z < 1.5)
+            return baseSpread;
+
+        // Tighter inner PSF core on M0/M1, wider optical veiling glare on M3/M4
+        float octScale = lerp(0.82, 1.32, float(octave) * 0.25);
+        return clamp(baseSpread * octScale, 0.50, 2.35);
+    }
+
+    // Single symmetric aperture diffraction ray with exponential falloff and subtle spectral fringe
+    float3 SampleDiffractionAxis(float2 uv, float2 axisDir, float2 aspectScale, float stepScale, float chromaDisp)
+    {
+        float3 acc = float3(0.0, 0.0, 0.0);
+        float2 d = axisDir * aspectScale * stepScale;
+        [unroll]
+        for (int s = 1; s <= 6; s++)
+        {
+            float sf  = float(s);
+            float w   = exp(-sf * 0.46) * 0.26;
+            float2 o  = d * (sf * (0.85 + sf * 0.14));
+            float3 tP = max(tex2Dlod(sBloomM1, float4(uv + o, 0.0, 0.0)).rgb - 0.10, 0.0);
+            float3 tN = max(tex2Dlod(sBloomM1, float4(uv - o, 0.0, 0.0)).rgb - 0.10, 0.0);
+            // Subtle optical diffraction rainbow modulation along the spike
+            float phase = sf * 0.65;
+            float3 specTint = lerp(
+                float3(1.0, 1.0, 1.0),
+                float3(0.92 + 0.22 * cos(phase), 0.96 + 0.16 * cos(phase - 2.094), 0.92 + 0.22 * cos(phase - 4.188)),
+                chromaDisp * 0.65);
+            acc += (tP + tN) * (w * specTint);
+        }
+        return acc;
+    }
+
+    // Aperture blade diffraction starburst (0=6-Blade, 1=8-Blade, 2=4-Blade, 3=12-Blade; FXC-safe constant loops)
+    float3 EvaluateApertureStarburst(float2 uv, float radius)
+    {
+        float starStr = saturate(HCB_Bloom3.y);
+        if (starStr <= 1e-4)
+            return float3(0.0, 0.0, 0.0);
+
+        int   bladeMode  = int(floor(HCB_Bloom3.z + 0.5));
+        float chromaDisp = saturate(HCB_Bloom3.w);
+        float2 aspectScl = float2(1.0 / max(HCS_ASPECT, 0.5), 1.0);
+        float stepScale  = (0.0085 + radius * 0.0065);
+
+        float3 star = float3(0.0, 0.0, 0.0);
+        if (bladeMode == 2)
+        {
+            // 4-Blade Classic Cross (45, 135 deg)
+            star += SampleDiffractionAxis(uv, float2( 0.707107,  0.707107), aspectScl, stepScale, chromaDisp);
+            star += SampleDiffractionAxis(uv, float2(-0.707107,  0.707107), aspectScl, stepScale, chromaDisp);
+            star *= 0.62;
+        }
+        else if (bladeMode == 1)
+        {
+            // 8-Blade Prime Sunstar (0, 45, 90, 135 deg)
+            star += SampleDiffractionAxis(uv, float2( 1.0,       0.0),      aspectScl, stepScale, chromaDisp);
+            star += SampleDiffractionAxis(uv, float2( 0.0,       1.0),      aspectScl, stepScale, chromaDisp);
+            star += SampleDiffractionAxis(uv, float2( 0.707107,  0.707107), aspectScl, stepScale, chromaDisp);
+            star += SampleDiffractionAxis(uv, float2(-0.707107,  0.707107), aspectScl, stepScale, chromaDisp);
+            star *= 0.36;
+        }
+        else if (bladeMode == 3)
+        {
+            // 12-Blade Luxury Sunstar (15, 45, 75, 105, 135, 165 deg)
+            star += SampleDiffractionAxis(uv, float2( 0.965926,  0.258819), aspectScl, stepScale, chromaDisp);
+            star += SampleDiffractionAxis(uv, float2( 0.707107,  0.707107), aspectScl, stepScale, chromaDisp);
+            star += SampleDiffractionAxis(uv, float2( 0.258819,  0.965926), aspectScl, stepScale, chromaDisp);
+            star += SampleDiffractionAxis(uv, float2(-0.258819,  0.965926), aspectScl, stepScale, chromaDisp);
+            star += SampleDiffractionAxis(uv, float2(-0.707107,  0.707107), aspectScl, stepScale, chromaDisp);
+            star += SampleDiffractionAxis(uv, float2(-0.965926,  0.258819), aspectScl, stepScale, chromaDisp);
+            star *= 0.26;
+        }
+        else
+        {
+            // 6-Blade Cinema Hexagon (30, 90, 150 deg — default)
+            star += SampleDiffractionAxis(uv, float2( 0.866025,  0.5),      aspectScl, stepScale, chromaDisp);
+            star += SampleDiffractionAxis(uv, float2( 0.0,       1.0),      aspectScl, stepScale, chromaDisp);
+            star += SampleDiffractionAxis(uv, float2(-0.866025,  0.5),      aspectScl, stepScale, chromaDisp);
+            star *= 0.45;
+        }
+
+        return star * (starStr * 1.15);
+    }
+
     float4 PS_BloomDown1(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
         [branch]
@@ -921,8 +1080,8 @@ namespace LumiaColorStudio
             discard;
         }
         float radius  = clamp(HCB_Bloom0.w, 0.1, 2.0);
-        float scatter = clamp(0.18 + radius * 0.42, 0.16, 0.92);
-        float spread  = clamp(0.75 + radius * 0.55, 0.65, 1.85);
+        float scatter = ComputeBloomScatter(4, radius);
+        float spread  = ComputeBloomSpread(4, radius);
         float3 coarse = Upsample9TapTent(sBloomM5, uv, float2(1.0 / float(HCS_B5_W), 1.0 / float(HCS_B5_H)), spread);
         return float4(coarse, scatter);
     }
@@ -935,8 +1094,8 @@ namespace LumiaColorStudio
             discard;
         }
         float radius  = clamp(HCB_Bloom0.w, 0.1, 2.0);
-        float scatter = clamp(0.18 + radius * 0.42, 0.16, 0.92);
-        float spread  = clamp(0.75 + radius * 0.55, 0.65, 1.85);
+        float scatter = ComputeBloomScatter(3, radius);
+        float spread  = ComputeBloomSpread(3, radius);
         float3 coarse = Upsample9TapTent(sBloomM4, uv, float2(1.0 / float(HCS_B4_W), 1.0 / float(HCS_B4_H)), spread);
         return float4(coarse, scatter);
     }
@@ -949,9 +1108,12 @@ namespace LumiaColorStudio
             discard;
         }
         float radius  = clamp(HCB_Bloom0.w, 0.1, 2.0);
-        float scatter = clamp(0.18 + radius * 0.42, 0.16, 0.92);
-        float spread  = clamp(0.75 + radius * 0.55, 0.65, 1.85);
-        float3 coarse = Upsample9TapTent(sBloomM3, uv, float2(1.0 / float(HCS_B3_W), 1.0 / float(HCS_B3_H)), spread);
+        float scatter = ComputeBloomScatter(2, radius);
+        float spread  = ComputeBloomSpread(2, radius);
+        float2 texel  = float2(1.0 / float(HCS_B3_W), 1.0 / float(HCS_B3_H));
+        float3 coarse = (HCB_Bloom1.z >= 1.5)
+            ? Upsample9TapOpticalPSF(sBloomM3, uv, texel, spread, saturate(HCB_Bloom3.w) * 0.70)
+            : Upsample9TapTent(sBloomM3, uv, texel, spread);
         return float4(coarse, scatter);
     }
 
@@ -963,9 +1125,12 @@ namespace LumiaColorStudio
             discard;
         }
         float radius  = clamp(HCB_Bloom0.w, 0.1, 2.0);
-        float scatter = clamp(0.18 + radius * 0.42, 0.16, 0.92);
-        float spread  = clamp(0.75 + radius * 0.55, 0.65, 1.85);
-        float3 coarse = Upsample9TapTent(sBloomM2, uv, float2(1.0 / float(HCS_B2_W), 1.0 / float(HCS_B2_H)), spread);
+        float scatter = ComputeBloomScatter(1, radius);
+        float spread  = ComputeBloomSpread(1, radius);
+        float2 texel  = float2(1.0 / float(HCS_B2_W), 1.0 / float(HCS_B2_H));
+        float3 coarse = (HCB_Bloom1.z >= 1.5)
+            ? Upsample9TapOpticalPSF(sBloomM2, uv, texel, spread, saturate(HCB_Bloom3.w) * 0.85)
+            : Upsample9TapTent(sBloomM2, uv, texel, spread);
         return float4(coarse, scatter);
     }
 
@@ -977,9 +1142,14 @@ namespace LumiaColorStudio
             discard;
         }
         float radius  = clamp(HCB_Bloom0.w, 0.1, 2.0);
-        float scatter = clamp(0.18 + radius * 0.42, 0.16, 0.92);
-        float spread  = clamp(0.75 + radius * 0.55, 0.65, 1.85);
-        float3 coarse = Upsample9TapTent(sBloomM1, uv, float2(1.0 / float(HCS_B1_W), 1.0 / float(HCS_B1_H)), spread);
+        float scatter = ComputeBloomScatter(0, radius);
+        float spread  = ComputeBloomSpread(0, radius);
+        float2 texel  = float2(1.0 / float(HCS_B1_W), 1.0 / float(HCS_B1_H));
+        float3 coarse = (HCB_Bloom1.z >= 1.5)
+            ? Upsample9TapOpticalPSF(sBloomM1, uv, texel, spread, saturate(HCB_Bloom3.w))
+            : Upsample9TapTent(sBloomM1, uv, texel, spread);
+        if (HCB_Bloom1.z >= 1.5 && HCB_Bloom3.y > 1e-4)
+            coarse += EvaluateApertureStarburst(uv, radius) / max(scatter, 0.18);
         return float4(coarse, scatter);
     }
 
@@ -1059,11 +1229,22 @@ namespace LumiaColorStudio
                 // Mode 0: Filmic HDR Add (enters Camera ISP & AgX/ACES Tonemap physically)
                 c += bloomCol * (bloomIntensity * 0.85);
             }
-            else
+            else if (HCB_Bloom1.z < 1.5)
             {
                 // Mode 1: Dreamy Soft Screen (Solaris-style atmospheric wrap without harsh highlight clipping)
                 float3 b = bloomCol * (bloomIntensity * 0.95);
                 c = c + b * rcp(1.0 + c * 1.15);
+            }
+            else if (HCB_Bloom1.z < 2.5)
+            {
+                // Mode 2: Optical Convolution PSF (Physical Lens — crisp core + exponential veil, deep blacks preserved)
+                c += bloomCol * (bloomIntensity * 0.95);
+            }
+            else
+            {
+                // Mode 3: Optical Convolution PSF — Velvety Portrait Roll-Off (C1 soft-compressed HDR bloom peaks)
+                float3 b = bloomCol * (bloomIntensity * 1.05);
+                c += b * rcp(1.0 + b * 0.42);
             }
         }
 
@@ -1101,6 +1282,27 @@ namespace LumiaColorStudio
         //  STAGE 1B: UNIVERSAL DATA-DRIVEN CAMERA SENSOR ISP
         // --------------------------------------------------------------------
         c = ApplyCameraISP(c);
+
+        // --------------------------------------------------------------------
+        //  STAGE 1C: NATIVE BASE 3D LUT (32x32x32 Baked Look — 0% GPU cost when OFF)
+        // --------------------------------------------------------------------
+        [branch]
+        if (HCB_BaseLut.x > 0.5 && HCB_BaseLut.y > 0.001)
+        {
+            float3 lutIn = LinearToSRGB(saturate(c));
+            const float lutN = 32.0;
+            const float lutMax = 31.0;
+            float bScaled = lutIn.b * lutMax;
+            float z0 = floor(bScaled);
+            float z1 = min(z0 + 1.0, lutMax);
+            float zf = bScaled - z0;
+            float uBase = (lutIn.r * lutMax + 0.5) / (lutN * lutN);
+            float vCoord = (lutIn.g * lutMax + 0.5) / lutN;
+            float3 lutS0 = tex2D(sHSColorLabLut, float2(uBase + z0 / lutN, vCoord)).rgb;
+            float3 lutS1 = tex2D(sHSColorLabLut, float2(uBase + z1 / lutN, vCoord)).rgb;
+            float3 lutOut = lerp(lutS0, lutS1, zf);
+            c = SRGBToLinear(lerp(lutIn, lutOut, saturate(HCB_BaseLut.y)));
+        }
 
         // --------------------------------------------------------------------
         //  STAGE 2: PRIMARY GRADING (WB LMS, Exposure, Pivot Contrast, Tone)
@@ -1958,6 +2160,237 @@ namespace LumiaColorStudio
         return saturate(1.0 - (1.0 - saturate(baseCol)) * (1.0 - softLeak));
     }
 
+    // ========================================================================
+    //  STAGE 9B: G-BUFFER PORTRAIT & SKIN RETOUCHING (FREQUENCY SEPARATION)
+    //  Uses FFXIV's Native G-Buffer Skin SSS Mask (HS_GBUF_RT1.b) with hair,
+    //  jewelry & depth-edge guards (0 extra VRAM, graceful Oklab fallback).
+    // ========================================================================
+    float EvaluatePortraitSkinMask(float2 uv, float3 srgbCol)
+    {
+        float depth = ReShade::GetLinearizedDepth(uv);
+        float skyGuard = 1.0 - smoothstep(0.86, 0.99, depth);
+        if (skyGuard <= 0.001)
+            return 0.0;
+
+        // Perceptual Oklab skin color mask on sGraded (100% uniform on both dry & wet skin, even on greyscale-RT2 mods!)
+        float3 lin    = SRGBToLinear(srgbCol);
+        float3 lab    = LinearSRGBToOklab(lin);
+        float  chroma = length(lab.yz);
+        float  hueAng = (chroma > 1e-4) ? atan2(lab.z, lab.y) : 0.0;
+        float  hueMask = exp(-pow((hueAng - 0.80) / 0.48, 2.0));
+        float  chrMask = smoothstep(0.015, 0.042, chroma) * (1.0 - smoothstep(0.16, 0.28, chroma));
+        float  lumMask = smoothstep(0.14, 0.30, lab.x) * (1.0 - smoothstep(0.93, 0.99, lab.x));
+
+        float colLuma     = dot(srgbCol, float3(0.299, 0.587, 0.114));
+        float colMax      = max(srgbCol.r, max(srgbCol.g, srgbCol.b));
+        float colMin      = min(srgbCol.r, min(srgbCol.g, srgbCol.b));
+        float colSat      = (colMax > 1e-4) ? ((colMax - colMin) / colMax) : 0.0;
+        float irisGuard   = 1.0 - smoothstep(0.02, 0.10, srgbCol.g - max(srgbCol.r, srgbCol.b));
+        float scleraGuard = 1.0 - smoothstep(0.58, 0.80, colLuma) * (1.0 - smoothstep(0.03, 0.09, colSat));
+        float baseSkin    = saturate(hueMask * chrMask * lumMask * irisGuard * scleraGuard);
+        if (baseSkin <= 0.001)
+            return 0.0;
+
+        if (HCB_HasGBuffer != 0)
+        {
+            // Foreground/portrait depth gate excludes distant sunlit walls while keeping full-body portraits 100%
+            float subjectDepthGuard = 1.0 - smoothstep(0.10, 0.30, depth);
+            if (subjectDepthGuard <= 0.001)
+                return 0.0;
+
+            float4 gb1 = tex2Dlod(sHSGBuf1, float4(uv, 0.0, 0.0));
+            float3 gb2 = tex2Dlod(sHSGBuf2, float4(uv, 0.0, 0.0)).rgb;
+
+            // 5-tap RT2 (Unlit Albedo) dark-edge moat: in FFXIV RT2, skin is flat mid-grey (~0.5) while
+            // eyelashes, hair bangs, sunglasses rims, jackets & tank tops are pitch-black (< 0.12) -> razor-sharp protection!
+            float2 hPx  = ReShade::PixelSize * 1.5;
+            float  lC   = dot(gb2, float3(0.299, 0.587, 0.114));
+            float  lL   = dot(tex2Dlod(sHSGBuf2, float4(uv + float2(-hPx.x,   0.0), 0.0, 0.0)).rgb, float3(0.299, 0.587, 0.114));
+            float  lR   = dot(tex2Dlod(sHSGBuf2, float4(uv + float2( hPx.x,   0.0), 0.0, 0.0)).rgb, float3(0.299, 0.587, 0.114));
+            float  lU   = dot(tex2Dlod(sHSGBuf2, float4(uv + float2(  0.0, -hPx.y), 0.0, 0.0)).rgb, float3(0.299, 0.587, 0.114));
+            float  lD   = dot(tex2Dlod(sHSGBuf2, float4(uv + float2(  0.0,  hPx.y), 0.0, 0.0)).rgb, float3(0.299, 0.587, 0.114));
+            float  minN = min(min(lL, lR), min(lU, lD));
+            float  darkMoat   = smoothstep(0.12, 0.26, lC) * smoothstep(0.10, 0.22, minN);
+
+            // FFXIV G-Buffer RT1.r is Specular Intensity (NOT pure metalness!), while RT1.b is Skin SSS.
+            // Wet-skin / body-oil mods boost RT1.r (0.65..1.0) along vertical water streaks even in shadows!
+            // Exclude real skin materials (gb1.b > 0.08) + RT2-flat horizontal neighbor hole-fill so
+            // wet-skin streaks stay 100% solid while non-skin metal jewelry/zippers stay strictly protected.
+            float  skinSssSelf = smoothstep(0.08, 0.26, gb1.b);
+            float2 sPx         = ReShade::PixelSize * 2.5;
+            float4 gb1L        = tex2Dlod(sHSGBuf1, float4(uv + float2(-sPx.x, 0.0), 0.0, 0.0));
+            float4 gb1R        = tex2Dlod(sHSGBuf1, float4(uv + float2( sPx.x, 0.0), 0.0, 0.0));
+            float  sssNeigh    = smoothstep(0.16, 0.34, max(gb1L.b, gb1R.b));
+            float  rt2Flat     = 1.0 - smoothstep(0.04, 0.14, abs(lC - 0.5 * (lL + lR)));
+            float  isSkinMat   = max(skinSssSelf, sssNeigh * rt2Flat);
+            float  metalGuard  = 1.0 - smoothstep(0.55, 0.85, gb1.r) * (1.0 - isSkinMat);
+
+            return saturate(baseSkin * darkMoat * metalGuard * subjectDepthGuard);
+        }
+
+        return saturate(baseSkin * skyGuard);
+    }
+
+    // Branchless FXC-safe highlight shoulder used to separate specular glare before Frequency Separation
+    float3 SoftCompressSkinHighlight(float3 c, float knee)
+    {
+        float l = dot(c, float3(0.2126, 0.7152, 0.0722));
+        float excess = max(l - knee, 0.0);
+        float compressedL = knee + excess / (1.0 + excess * 3.0);
+        return (excess > 0.0) ? (c * (compressedL / max(l, 1e-5))) : c;
+    }
+
+    float3 ApplyPortraitSkinRetouch(float2 uv, float3 centerCol)
+    {
+        float skinSmooth = saturate(HCB_Skin0.x);
+        float texPres    = saturate(HCB_Skin0.y);
+        float skinWarmth = saturate(HCB_Skin0.z);
+        float antiShine  = saturate(HCB_Skin0.w);
+        bool  debugMask  = (HCB_SkinDebug != 0);
+
+        float skinMask = EvaluatePortraitSkinMask(uv, centerCol);
+        if (debugMask)
+        {
+            float3 dbgCol = (HCB_HasGBuffer != 0)
+                ? float3(1.00, 0.24, 0.56)  // Exact G-Buffer Skin SSS Mask (Rose)
+                : float3(1.00, 0.68, 0.16); // Fallback Hue Skin Mask (Amber)
+            return lerp(centerCol, dbgCol, skinMask * 0.55);
+        }
+
+        if (skinMask <= 0.01)
+            return centerCol;
+
+        float  masterMix = saturate(HCB_MasterStrength);
+
+        // Specular-preserving decomposition: separate bright water/oil glare before bilateral smoothing
+        // so specular micro-facets never break wColor weights or get amplified as grainy pores
+        const float specKnee = 0.65;
+        float3 baseCenter    = SoftCompressSkinHighlight(centerCol, specKnee);
+        float3 specResidual  = centerCol - baseCenter;
+        float3 res           = baseCenter;
+        float3 lowFreq       = baseCenter;
+
+        // 1. Dual-Ring 12-Tap Frequency Separation (smooths underlying skin while preserving pores & features)
+        if (skinSmooth > 1e-4 || antiShine > 1e-4 || skinWarmth > 1e-4)
+        {
+            float  rs         = GetResolutionScale();
+            float2 px         = ReShade::PixelSize * rs;
+            float  outerScale = lerp(0.95, 1.85, skinSmooth);
+            float  dCenter    = ReShade::GetLinearizedDepth(uv);
+            float  invD       = rcp(max(dCenter * 0.018, 0.00025));
+
+            // 4 inner micro-ring + 8 outer shading-ring offsets (FXC-safe constant array)
+            static const float2 kSkinOff[12] = {
+                float2( 1.60,  0.00), float2(-1.60,  0.00), float2( 0.00,  1.60), float2( 0.00, -1.60),
+                float2( 4.00,  0.00), float2(-4.00,  0.00), float2( 0.00,  4.00), float2( 0.00, -4.00),
+                float2( 2.85,  2.85), float2(-2.85,  2.85), float2( 2.85, -2.85), float2(-2.85, -2.85)
+            };
+            static const float kSkinSpatW[12] = {
+                0.95, 0.95, 0.95, 0.95,
+                0.78, 0.78, 0.78, 0.78,
+                0.82, 0.82, 0.82, 0.82
+            };
+
+            float3 gb2Center = (HCB_HasGBuffer != 0)
+                ? tex2Dlod(sHSGBuf2, float4(uv, 0.0, 0.0)).rgb
+                : float3(0.0, 0.0, 0.0);
+
+            float3 lowAcc = baseCenter;
+            float  lowW   = 1.0;
+            float3 midAcc = baseCenter;
+            float  midW   = 1.0;
+
+            [unroll]
+            for (int i = 0; i < 12; i++)
+            {
+                float  ringScale = (i < 4) ? 1.0 : outerScale;
+                float2 suv       = saturate(uv + kSkinOff[i] * (px * ringScale));
+                float3 tapCol    = tex2Dlod(sGraded, float4(suv, 0.0, 0.0)).rgb;
+                float3 baseTap   = SoftCompressSkinHighlight(tapCol, specKnee);
+                float  dTap      = ReShade::GetLinearizedDepth(suv);
+                float  wDepth    = exp(-abs(dTap - dCenter) * invD);
+
+                float3 diff      = baseTap - baseCenter;
+                float  wColor    = exp(-dot(diff, diff) * 11.0);
+
+                float wSkin = 1.0;
+                if (HCB_HasGBuffer != 0)
+                {
+                    float4 gb1Tap   = tex2Dlod(sHSGBuf1, float4(suv, 0.0, 0.0));
+                    float3 gb2Tap   = tex2Dlod(sHSGBuf2, float4(suv, 0.0, 0.0)).rgb;
+                    float3 albDiff  = gb2Tap - gb2Center;
+                    float  wAlbedo  = exp(-dot(albDiff, albDiff) * 42.0);
+                    float  tapSss   = smoothstep(0.08, 0.26, gb1Tap.b);
+                    float  wMetal   = 1.0 - smoothstep(0.55, 0.85, gb1Tap.r) * (1.0 - tapSss);
+                    wSkin = wAlbedo * wMetal;
+                }
+
+                float w = kSkinSpatW[i] * wDepth * wColor * wSkin;
+                lowAcc += baseTap * w;
+                lowW   += w;
+                if (i < 4)
+                {
+                    midAcc += baseTap * w;
+                    midW   += w;
+                }
+            }
+
+            lowFreq = lowAcc / max(lowW, 1e-4);
+            if (skinSmooth > 1e-4)
+            {
+                float3 midFreq     = midAcc / max(midW, 1e-4);
+                float3 microDetail = baseCenter - midFreq;
+                // Soft-knee limiter: passes subtle skin pores cleanly while taming sharp wet-skin normal ripples
+                const float microKnee = 0.035;
+                microDetail = microDetail / (1.0 + abs(microDetail) / microKnee);
+
+                float3 freqSep = saturate(lowFreq + microDetail * (texPres * 0.85));
+                res = lerp(baseCenter, freqSep, saturate(skinSmooth * 0.96) * skinMask * masterMix);
+            }
+        }
+
+        // 2. Anti-Shine / Oil Control + Low-Frequency Subsurface Peach Glow in Linear Space
+        if (antiShine > 1e-4 || skinWarmth > 1e-4)
+        {
+            float3 resLin = SRGBToLinear(res);
+            float3 lowLin = SRGBToLinear(lowFreq);
+
+            if (antiShine > 1e-4)
+            {
+                float  peak      = max(resLin.r, max(resLin.g, resLin.b));
+                float  lowPeak   = max(lowLin.r, max(lowLin.g, lowLin.b));
+                float  shineMask  = smoothstep(0.18, 0.56, peak);
+                float  localSpec  = smoothstep(0.015, 0.14, peak - lowPeak * 0.92);
+                float  specGate   = max(shineMask * 0.85, localSpec);
+                float  matteAmt   = saturate(antiShine * 0.90) * specGate * skinMask * masterMix;
+                float  softPeak   = (peak > 0.24) ? (0.24 + (peak - 0.24) * 0.42) : peak;
+                float3 shoulderCol = resLin * (softPeak / max(peak, 1e-4));
+                float3 targetCol   = lerp(shoulderCol, min(resLin, lowLin * 1.02), 0.52);
+                // Keep subtle warm chroma so matte skin never looks grey/chalky
+                float  tLum = Luma(targetCol);
+                targetCol = max(lerp(float3(tLum, tLum, tLum), targetCol, 1.12), 0.0);
+                resLin = lerp(resLin, targetCol, matteAmt);
+            }
+
+            if (skinWarmth > 1e-4)
+            {
+                // Physically low-frequency subsurface scatter (driven by lowLin beneath epidermis -> zero wet-ripple accentuation!)
+                float  lowLum = Luma(lowLin);
+                float  sssBand = smoothstep(0.02, 0.30, lowLum) * (1.0 - smoothstep(0.58, 0.96, lowLum));
+                float3 peachScatter = float3(1.00, 0.46, 0.32) * (lowLin * 0.95 + 0.055);
+                resLin += peachScatter * (sssBand * skinWarmth * 0.62 * skinMask * masterMix);
+            }
+
+            res = LinearToSRGB(saturate(resLin));
+        }
+
+        // 3. Re-inject original specular highlights cleanly (100% crisp wet-skin shine at Anti-Shine = 0, smoothly tamed as Anti-Shine rises)
+        float specKeep = 1.0 - saturate(antiShine * 0.92) * skinMask * masterMix;
+        res = saturate(res + specResidual * specKeep);
+
+        return res;
+    }
+
     float4 PS_LensFinish(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     {
         float3 origSRGB = tex2Dlod(ReShade::BackBuffer, float4(uv, 0.0, 0.0)).rgb;
@@ -2003,6 +2436,15 @@ namespace LumiaColorStudio
         }
 
         float3 finalCol = tex2Dlod(sGraded, float4(uv, 0.0, 0.0)).rgb;
+
+        // Stage 9B: G-Buffer Portrait & Skin Retouching (Frequency Separation; 0% cost when OFF)
+        [branch]
+        if ((HCB_Skin0.x > 1e-4 || HCB_Skin0.z > 1e-4 || HCB_Skin0.w > 1e-4 || HCB_SkinDebug != 0) && HCB_Bloom1.w < 0.5)
+        {
+            finalCol = ApplyPortraitSkinRetouch(uv, finalCol);
+            if (HCB_SkinDebug != 0)
+                return float4(finalCol, 1.0);
+        }
 
         // Stage 10: Edge-Aware Anti-Aliasing (Luma + Depth) & Halo-Free Micro-Sharpening (CAS)
         int   aaMode      = HCB_FinishInt.z;
@@ -2072,7 +2514,7 @@ namespace LumiaColorStudio
 //  TECHNIQUE
 // ============================================================================
 technique Lumia_ColorStudio <
-    ui_label = "Lumia Color Studio v1.3.3 (Plugin-Driven + Solaris HDR Bloom + Pro-Mist + Anamorphic + Grain)";
+    ui_label = "Lumia Color Studio v1.3.8 (Optical PSF Bloom + Skin Retouching + Pro-Mist + Anamorphic + Grain)";
     ui_tooltip = "100% Plugin-Driven Universal Camera ISP, Solaris-Class 6-Mip HDR Bloom, 7-Tap Spectral Chromatic Aberration & 32-bit Color Grading Engine controlled via /lumia. Supports Native Pre-Tonemap HDR, Object Masking, and zero-cost passthrough when disabled.";
 >
 {

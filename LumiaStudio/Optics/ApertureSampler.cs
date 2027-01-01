@@ -144,4 +144,48 @@ public sealed class ApertureSampler
         p[8] += ax * p[0] * p[11] * invS; // M31 += ax * M11 * M34 / S
         p[9] += ay * p[5] * p[11] * invS; // M32 += ay * M22 * M34 / S
     }
+
+    /// <summary>
+    /// Computes the radical inverse in <paramref name="radix"/> (Halton low-discrepancy sequence in [0, 1)).
+    /// </summary>
+    public static double Halton(long index, int radix)
+    {
+        if (index <= 0 || radix < 2)
+            return 0.0;
+        double f = 1.0;
+        double r = 0.0;
+        long i = index;
+        while (i > 0)
+        {
+            f /= radix;
+            r += f * (i % radix);
+            i /= radix;
+        }
+        return r;
+    }
+
+    /// <summary>
+    /// Computes the i-th centered Halton(2, 3) sub-pixel jitter offset in pixels within [-0.5 * spreadPx, +0.5 * spreadPx].
+    /// Wraps cleanly over <paramref name="period"/> frames so 8x / 16x / 32x Pixel-Shift captures cover every sub-pixel evenly.
+    /// </summary>
+    public static void ComputeHaltonSubPixelJitter(long index, int period, float spreadPx, out float jitterXPx, out float jitterYPx)
+    {
+        int n = Math.Clamp(period, 1, 64);
+        long k = (((index % n) + n) % n) + 1; // 1-based Halton index avoids trivial (0,0) bias on index 0
+        float spread = float.IsFinite(spreadPx) ? Math.Clamp(spreadPx, 0.25f, 1.50f) : 0.90f;
+        jitterXPx = (float)((Halton(k, 2) - 0.5) * spread);
+        jitterYPx = (float)((Halton(k, 3) - 0.5) * spread);
+    }
+
+    /// <summary>
+    /// Applies a pure sub-pixel frustum offset (zero camera translation) to FFXIV's row-vector DX11 projection matrix
+    /// for multi-frame Pixel-Shift Super-Resolution (true geometric &amp; alpha-hair SSAA across all depths).
+    /// </summary>
+    public static unsafe void ShiftProjectionSubPixel(float* p, float jitterXPx, float jitterYPx, uint viewportWidth, uint viewportHeight)
+    {
+        uint w = viewportWidth >= 16u ? viewportWidth : 1920u;
+        uint h = viewportHeight >= 16u ? viewportHeight : 1080u;
+        p[8] += (2.0f * jitterXPx) / w;
+        p[9] += (2.0f * jitterYPx) / h;
+    }
 }

@@ -6,6 +6,10 @@ namespace LumiaStudio;
 public sealed class ColorGradingSnapshot
 {
     public string ActiveStarterLook { get; set; } = "None";
+    public string ConvertedFromPreset { get; set; } = string.Empty;
+    public string ConvertedNote { get; set; } = string.Empty;
+    public string BaseLutPngBase64 { get; set; } = string.Empty;
+    public float BaseLutStrength { get; set; } = 1.0f;
     public float MasterStrength { get; set; } = 1.0f;
 
     // Stage 1: Camera ISP & Matched Lens Optics (DoF)
@@ -76,9 +80,13 @@ public sealed class ColorGradingSnapshot
     public float BloomRadius { get; set; } = 1.05f;        // 0.1 .. 2.0 pyramid scatter/spread
     public float BloomSaturation { get; set; } = 1.15f;    // 0.0 .. 2.0 glow color richness
     public float BloomSoftKnee { get; set; } = 0.65f;      // 0.0 .. 1.0 C1 threshold softness
-    public int   BloomBlendMode { get; set; } = 0;         // 0 = Filmic HDR Add, 1 = Dreamy Soft Screen
+    public int   BloomBlendMode { get; set; } = 0;         // 0 = Filmic HDR Add, 1 = Dreamy Soft Screen, 2 = Optical Convolution PSF, 3 = Optical PSF Velvety
     public Vector3 BloomTint { get; set; } = Vector3.One;  // RGB tint multiplier
     public float BloomHdrBoost { get; set; } = 1.0f;       // 0.0 .. 2.0 native HDR / Inverse-Reinhard headroom boost
+    public float BloomConvCore { get; set; } = 0.55f;      // 0.0 .. 1.0 Optical PSF core focus (wide veil -> crisp pinpoint core)
+    public float BloomStarStrength { get; set; } = 0.0f;   // 0.0 .. 1.0 Aperture diffraction starburst strength (0 = Off)
+    public int   BloomStarBlades { get; set; } = 0;        // 0 = 6-Blade Cinema, 1 = 8-Blade Prime, 2 = 4-Blade Cross, 3 = 12-Blade Sunstar
+    public float BloomChromaDispersion { get; set; } = 0.25f; // 0.0 .. 1.0 Optical glass spectral dispersion (Red wider / Blue tighter)
     [JsonIgnore]
     public bool BloomShowOnly { get; set; } = false;       // Live bloom buffer debug preview (never saved)
 
@@ -118,6 +126,14 @@ public sealed class ColorGradingSnapshot
     public float LeakIntensity { get; set; } = 0.0f;       // 0.0 .. 1.0 (0 = zero-cost OFF)
     public float LeakAngle { get; set; } = 0.0f;           // 0 .. 360 deg (rotates entry edge/corner)
     public float LeakSpread { get; set; } = 0.55f;         // 0.15 .. 1.0 (reach & softness)
+
+    // Stage 14: G-Buffer Portrait & Skin Retouching (Frequency Separation)
+    public float SkinSmooth { get; set; } = 0.0f;          // 0.0 .. 1.0 (0 = zero-cost OFF)
+    public float SkinTexturePreserve { get; set; } = 0.55f;// 0.0 .. 1.0 (micro-pore preservation)
+    public float SkinWarmth { get; set; } = 0.0f;          // 0.0 .. 1.0 (subsurface peach glow in skin shadows)
+    public float SkinAntiShine { get; set; } = 0.0f;       // 0.0 .. 1.0 (tames oily skin specular hotspots)
+    [JsonIgnore]
+    public bool  SkinDebugMask { get; set; } = false;      // Live G-Buffer skin mask preview (never saved)
 
     public static readonly JsonSerializerSettings JsonSettings = new()
     {
@@ -379,9 +395,13 @@ public sealed class ColorState
         s.BloomRadius     = ClampF(s.BloomRadius, 0.1f, 2.0f, 1.05f);
         s.BloomSaturation = ClampF(s.BloomSaturation, 0.0f, 2.0f, 1.15f);
         s.BloomSoftKnee   = ClampF(s.BloomSoftKnee, 0.0f, 1.0f, 0.65f);
-        s.BloomBlendMode  = Math.Clamp(s.BloomBlendMode, 0, 1);
-        s.BloomTint       = ClampV3(s.BloomTint, 0.0f, 2.0f, Vector3.One);
-        s.BloomHdrBoost   = ClampF(s.BloomHdrBoost, 0.0f, 2.0f, 1.0f);
+        s.BloomBlendMode        = Math.Clamp(s.BloomBlendMode, 0, 3);
+        s.BloomTint             = ClampV3(s.BloomTint, 0.0f, 2.0f, Vector3.One);
+        s.BloomHdrBoost         = ClampF(s.BloomHdrBoost, 0.0f, 2.0f, 1.0f);
+        s.BloomConvCore         = ClampF(s.BloomConvCore, 0.0f, 1.0f, 0.55f);
+        s.BloomStarStrength     = ClampF(s.BloomStarStrength, 0.0f, 1.0f, 0.0f);
+        s.BloomStarBlades       = Math.Clamp(s.BloomStarBlades, 0, 3);
+        s.BloomChromaDispersion = ClampF(s.BloomChromaDispersion, 0.0f, 1.0f, 0.25f);
 
         s.CaStrength    = ClampF(s.CaStrength, -1.0f, 1.0f, 0.0f);
         s.CaMode        = Math.Clamp(s.CaMode, 0, 2);
@@ -410,5 +430,10 @@ public sealed class ColorState
         s.LeakIntensity = ClampF(s.LeakIntensity, 0.0f, 1.0f, 0.0f);
         s.LeakAngle     = float.IsFinite(s.LeakAngle) ? ((s.LeakAngle % 360f) + 360f) % 360f : 0.0f;
         s.LeakSpread    = ClampF(s.LeakSpread, 0.15f, 1.0f, 0.55f);
+
+        s.SkinSmooth          = ClampF(s.SkinSmooth, 0.0f, 1.0f, 0.0f);
+        s.SkinTexturePreserve = ClampF(s.SkinTexturePreserve, 0.0f, 1.0f, 0.55f);
+        s.SkinWarmth          = ClampF(s.SkinWarmth, 0.0f, 1.0f, 0.0f);
+        s.SkinAntiShine       = ClampF(s.SkinAntiShine, 0.0f, 1.0f, 0.0f);
     }
 }

@@ -39,6 +39,7 @@ public static unsafe class BridgeAbiContract
     public const int HSEngineV2ConfigV1Size       = 96;
     public const int HSRenderPassRecordV1Size     = 80;
     public const int HSEngineV2StatusHeaderV1Size = 64;
+    public const int HSHdrExrIpcV1Size            = 688;
 
     public const int HCompCmdSlotV2Size           = 608;
     public const int HCompCmdQueueV2Size          = 19488;
@@ -49,6 +50,9 @@ public static unsafe class BridgeAbiContract
     public const int HCompParamCmdQueueV2Size     = 5920;
     public const int HCompParamEntryV2Size        = 880;
     public const int HCompParamSnapshotV2Size     = 225384;
+    public const int HSColorLutIpcV1Size          = 131088;
+    public const int HSColorLutBakeIpcV1Size      = 98472;
+    public const int HSLiveHistogramIpcV1Size     = 4128;
 
     public static void EnsureSize<T>(int expectedBytes) where T : unmanaged
     {
@@ -170,6 +174,39 @@ public static unsafe class BridgeAbiContract
         EnsureOffset<HCompParamSnapshotV2>("Sequence", 8);
         EnsureOffset<HCompParamSnapshotV2>("EntriesVersion", 32);
 
-        return 28;
+        // Channel 8B — 16-Bit RAW OpenEXR Pre-Tonemap HDR Exporter
+        EnsureSize<HSHdrExrIpcV1>(HSHdrExrIpcV1Size);
+        EnsureOffset<HSHdrExrIpcV1>("Magic", 0);
+        EnsureOffset<HSHdrExrIpcV1>("Version", 4);
+        EnsureOffset<HSHdrExrIpcV1>("RequestSeq", 8);
+        EnsureOffset<HSHdrExrIpcV1>("CompletedSeq", 536);
+        EnsureOffset<HSHdrExrIpcV1>("StatusText", 560);
+
+        // Channel 2B — Live 1024x32 Base 3D LUT Texture Upload (Color Lab)
+        EnsureSize<HSColorLutIpcV1>(HSColorLutIpcV1Size);
+        EnsureOffset<HSColorLutIpcV1>("Magic", 0);
+        EnsureOffset<HSColorLutIpcV1>("Version", 4);
+        EnsureOffset<HSColorLutIpcV1>("Sequence", 8);
+        EnsureOffset<HSColorLutIpcV1>("Active", 12);
+
+        // Channel 2C — 1-Frame GPU Live-Bake 3D LUT Capture (Composer -> Lumia Look)
+        EnsureSize<HSColorLutBakeIpcV1>(HSColorLutBakeIpcV1Size);
+        EnsureOffset<HSColorLutBakeIpcV1>("Magic", 0);
+        EnsureOffset<HSColorLutBakeIpcV1>("Version", 4);
+        EnsureOffset<HSColorLutBakeIpcV1>("RequestSeq", 8);
+        EnsureOffset<HSColorLutBakeIpcV1>("CompletedSeq", 16);
+        EnsureOffset<HSColorLutBakeIpcV1>("StatusText", 40);
+        EnsureOffset<HSColorLutBakeIpcV1>("Rgb8Strip", 168);
+
+        // Channel 2D — Zero-Stall 20 Hz Floating Live Histogram
+        EnsureSize<HSLiveHistogramIpcV1>(HSLiveHistogramIpcV1Size);
+        EnsureOffset<HSLiveHistogramIpcV1>("Magic", 0);
+        EnsureOffset<HSLiveHistogramIpcV1>("Version", 4);
+        EnsureOffset<HSLiveHistogramIpcV1>("Enabled", 8);
+        EnsureOffset<HSLiveHistogramIpcV1>("FrameRev", 12);
+        EnsureOffset<HSLiveHistogramIpcV1>("BinR", 32);
+        EnsureOffset<HSLiveHistogramIpcV1>("BinLuma", 3104);
+
+        return 32;
     }
 }

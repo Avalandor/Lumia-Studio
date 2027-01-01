@@ -495,6 +495,9 @@ static void UpdateEngineV2OnPresent(effect_runtime *runtime, uint32_t presentTic
         else if ((cfg.featureFlags & HSE2_FEAT_HDR_INSPECT_HEAT) != 0u)
             hdrInspector = 1;
     }
+    // On-demand 16-bit RAW OpenEXR Pre-Tonemap HDR readback (must run BEFORE FinalizeHdrOnPresent resets per-frame state)
+    ProcessHdrExrExportOnPresent(runtime, presentTick);
+
     const uint32_t preUiState      = FinalizePreUiOnPresent(runtime, wantPreUi, presentTick, g_e2SwpWidth, g_e2SwpHeight);
     const uint32_t gBufferState    = FinalizeGBufferOnPresent(runtime, wantGBuffer, useSecMrt, g_e2SwpWidth, g_e2SwpHeight);
     const uint32_t preTonemapState = FinalizeHdrOnPresent(runtime, wantHdr, hdrPostVfx, hdrInspector, g_e2SwpWidth, g_e2SwpHeight);

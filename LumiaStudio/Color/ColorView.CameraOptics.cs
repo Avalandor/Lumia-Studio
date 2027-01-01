@@ -93,7 +93,64 @@ public sealed partial class ColorView
         float pStr = look.ProfileStrength;
         if (SliderWithUndo("Camera Profile Intensity", ref pStr, 0f, 1f, "%.2f")) look.ProfileStrength = pStr;
 
-        if (ImGui.CollapsingHeader("Optical Lens Character (Linear Space)", ImGuiTreeNodeFlags.DefaultOpen))
+        if (_hdrExrIpc != null && _captureHdrExr != null && _config != null && _config.EnableExperimentalFeatures)
+        {
+            if (StudioTheme.GlassCollapsingHeader("16-Bit RAW HDR (.exr) Export [Experimental]", StudioTheme.AccentColor))
+            {
+                bool hdrEnabled = _config.EnablePreTonemapHdr;
+                bool hdrReady   = hdrEnabled && _engineV2Ipc?.PreTonemapState == EngineV2FeatureState.Active;
+                string detDir   = _getDetectedScreenshotDir?.Invoke() ?? string.Empty;
+                string outDir   = _hdrExrIpc.ResolveOutputDirectory(_config.HdrExrOutputDir, detDir);
+
+                if (!hdrEnabled)
+                {
+                    ImGui.TextColored(StudioTheme.StatusAmber, "Pre-Tonemap Linear HDR is currently OFF.");
+                    if (ImGui.SmallButton("Enable Pre-Tonemap HDR##cam_exr_en"))
+                    {
+                        _config.EnablePreTonemapHdr = true;
+                        _saveConfig?.Invoke();
+                    }
+                    ImGui.SameLine(0, 8f);
+                    ImGui.TextDisabled("Required to capture unclipped >1.0 linear HDR RAW.");
+                }
+                else
+                {
+                    bool canCap = hdrReady && !_hdrExrIpc.IsCapturePending;
+                    ImGui.BeginDisabled(!canCap);
+                    string btnLabel = _hdrExrIpc.IsCapturePending
+                        ? "Writing 16-Bit RAW EXR..."
+                        : "Capture 16-Bit RAW (.exr)##cam_exr_cap";
+                    if (ImGui.Button(btnLabel))
+                        _statusToast = _captureHdrExr();
+                    ImGui.EndDisabled();
+                    if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                        ImGui.SetTooltip("Captures FFXIV's unclipped Pre-Tonemap 16-bit Linear HDR frame (zero UI, Rec.709 OpenEXR 2.0) for Lightroom, Photoshop, DaVinci Resolve or Blender.\nChat command / macro: /lumia exr");
+
+                    ImGui.SameLine(0, 6f);
+                    if (ImGui.Button("Open Folder##cam_exr_open"))
+                    {
+                        if (!SafeShellHelper.TryOpenDirectory(outDir, createIfMissing: true, out string openErr))
+                            _statusToast = openErr;
+                    }
+
+                    ImGui.SameLine(0, 8f);
+                    ImGui.AlignTextToFramePadding();
+                    ImGui.TextDisabled("/lumia exr");
+
+                    if (!hdrReady)
+                        ImGui.TextColored(StudioTheme.StatusAmber, "Waiting for active 3D scene Pre-Tonemap HDR buffer...");
+                    else if (!string.IsNullOrEmpty(_hdrExrIpc.LastStatus))
+                    {
+                        Vector4 stCol = _hdrExrIpc.IsCapturePending
+                            ? StudioTheme.StatusAmber
+                            : (_hdrExrIpc.LastCaptureSucceeded ? StudioTheme.StatusGreen : StudioTheme.StatusRed);
+                        ImGui.TextColored(stCol, _hdrExrIpc.LastStatus);
+                    }
+                }
+            }
+        }
+
+        if (StudioTheme.GlassCollapsingHeader("Optical Lens Character (Linear Space)", StudioTheme.AccentColor, ImGuiTreeNodeFlags.DefaultOpen))
         {
             float mc = cam.MicroContrast;
             if (SliderWithUndo("8-Tap Micro-Contrast (3D Pop)", ref mc, 0f, 1f, "%.2f")) cam.MicroContrast = mc;
@@ -114,71 +171,100 @@ public sealed partial class ColorView
             ImGui.EndDisabled();
         }
 
-        if (ImGui.CollapsingHeader("Solaris-Class HDR Bloom (6-Mip Pyramid)", ImGuiTreeNodeFlags.DefaultOpen))
+        if (StudioTheme.GlassCollapsingHeader("HDR Bloom & Optical Convolution PSF (6-Mip Pyramid)", StudioTheme.AccentColor, ImGuiTreeNodeFlags.DefaultOpen))
         {
-            ImGui.TextDisabled("Quick Solaris Presets:");
-            ImGui.SameLine(0, 6);
-            if (ImGui.SmallButton("Off##bloom"))
+            float blAvailW = ImGui.GetContentRegionAvail().X;
+            const float blGap = 4f;
+            float blPillW = MathF.Max(44f, MathF.Floor((blAvailW - blGap * 5f) / 6f));
+            string[] bloomLabels = ["Off", "Subtle", "Dreamy", "Golden", "Neon", "Optical PSF"];
+            string[] bloomTips =
+            [
+                "Off (0% GPU cost)",
+                "Subtle Cinema — Clean highlight bloom for portraits & film stills",
+                "Solaris Dreamy — Wide luminous full-scene atmosphere",
+                "Golden Haze — Warm sunlit glow with golden tint",
+                "Neon Glow — High-contrast cyberpunk / night glow",
+                "Optical Convolution PSF — Physical camera lens Point Spread Function:\ncrisp pinpoint specular core + exponential veil + subtle glass spectral dispersion & 6-blade diffraction sparkle (deep blacks preserved).",
+            ];
+            int activeBloom = look.BloomIntensity <= 0.001f ? 0
+                : (look.BloomBlendMode >= 2 ? 5
+                : (look.BloomTint.Z < 0.85f ? 3
+                : (look.BloomHdrBoost >= 1.25f ? 4
+                : (look.BloomBlendMode == 1 ? 2 : 1))));
+
+            for (int b = 0; b < 6; b++)
             {
-                _state.PushUndo();
-                look.BloomIntensity = 0f;
-                look.BloomShowOnly = false;
-            }
-            ImGui.SameLine(0, 4);
-            if (ImGui.SmallButton("Subtle Cinema##bloom"))
-            {
-                _state.PushUndo();
-                look.BloomIntensity = 0.28f;
-                look.BloomThreshold = 0.52f;
-                look.BloomExposure = 0.25f;
-                look.BloomRadius = 0.90f;
-                look.BloomSaturation = 1.10f;
-                look.BloomSoftKnee = 0.70f;
-                look.BloomBlendMode = 0;
-                look.BloomTint = Vector3.One;
-                look.BloomHdrBoost = 1.0f;
-            }
-            ImGui.SameLine(0, 4);
-            if (ImGui.SmallButton("Solaris Dreamy##bloom"))
-            {
-                _state.PushUndo();
-                look.BloomIntensity = 0.55f;
-                look.BloomThreshold = 0.12f;
-                look.BloomExposure = 0.45f;
-                look.BloomRadius = 1.45f;
-                look.BloomSaturation = 1.18f;
-                look.BloomSoftKnee = 0.85f;
-                look.BloomBlendMode = 1;
-                look.BloomTint = Vector3.One;
-                look.BloomHdrBoost = 1.10f;
-            }
-            ImGui.SameLine(0, 4);
-            if (ImGui.SmallButton("Golden Haze##bloom"))
-            {
-                _state.PushUndo();
-                look.BloomIntensity = 0.62f;
-                look.BloomThreshold = 0.22f;
-                look.BloomExposure = 0.55f;
-                look.BloomRadius = 1.55f;
-                look.BloomSaturation = 1.30f;
-                look.BloomSoftKnee = 0.80f;
-                look.BloomBlendMode = 1;
-                look.BloomTint = new Vector3(1.00f, 0.88f, 0.72f);
-                look.BloomHdrBoost = 1.15f;
-            }
-            ImGui.SameLine(0, 4);
-            if (ImGui.SmallButton("Neon Glow##bloom"))
-            {
-                _state.PushUndo();
-                look.BloomIntensity = 0.68f;
-                look.BloomThreshold = 0.45f;
-                look.BloomExposure = 0.80f;
-                look.BloomRadius = 1.15f;
-                look.BloomSaturation = 1.45f;
-                look.BloomSoftKnee = 0.60f;
-                look.BloomBlendMode = 0;
-                look.BloomTint = Vector3.One;
-                look.BloomHdrBoost = 1.35f;
+                if (b > 0) ImGui.SameLine(0, blGap);
+                if (StudioTheme.DrawOptionPill($"##bloom_p_{b}", bloomLabels[b], new Vector2(blPillW, 24f), activeBloom == b, StudioTheme.AccentColor, bloomTips[b]))
+                {
+                    _state.PushUndo();
+                    switch (b)
+                    {
+                        case 0:
+                            look.BloomIntensity = 0f;
+                            look.BloomShowOnly = false;
+                            break;
+                        case 1:
+                            look.BloomIntensity = 0.28f;
+                            look.BloomThreshold = 0.52f;
+                            look.BloomExposure = 0.25f;
+                            look.BloomRadius = 0.90f;
+                            look.BloomSaturation = 1.10f;
+                            look.BloomSoftKnee = 0.70f;
+                            look.BloomBlendMode = 0;
+                            look.BloomTint = Vector3.One;
+                            look.BloomHdrBoost = 1.0f;
+                            break;
+                        case 2:
+                            look.BloomIntensity = 0.55f;
+                            look.BloomThreshold = 0.12f;
+                            look.BloomExposure = 0.45f;
+                            look.BloomRadius = 1.45f;
+                            look.BloomSaturation = 1.18f;
+                            look.BloomSoftKnee = 0.85f;
+                            look.BloomBlendMode = 1;
+                            look.BloomTint = Vector3.One;
+                            look.BloomHdrBoost = 1.10f;
+                            break;
+                        case 3:
+                            look.BloomIntensity = 0.62f;
+                            look.BloomThreshold = 0.22f;
+                            look.BloomExposure = 0.55f;
+                            look.BloomRadius = 1.55f;
+                            look.BloomSaturation = 1.30f;
+                            look.BloomSoftKnee = 0.80f;
+                            look.BloomBlendMode = 1;
+                            look.BloomTint = new Vector3(1.00f, 0.88f, 0.72f);
+                            look.BloomHdrBoost = 1.15f;
+                            break;
+                        case 4:
+                            look.BloomIntensity = 0.68f;
+                            look.BloomThreshold = 0.45f;
+                            look.BloomExposure = 0.80f;
+                            look.BloomRadius = 1.15f;
+                            look.BloomSaturation = 1.45f;
+                            look.BloomSoftKnee = 0.60f;
+                            look.BloomBlendMode = 0;
+                            look.BloomTint = Vector3.One;
+                            look.BloomHdrBoost = 1.35f;
+                            break;
+                        case 5:
+                            look.BloomIntensity = 0.52f;
+                            look.BloomThreshold = 0.55f;
+                            look.BloomExposure = 0.65f;
+                            look.BloomRadius = 1.25f;
+                            look.BloomSaturation = 1.18f;
+                            look.BloomSoftKnee = 0.55f;
+                            look.BloomBlendMode = 2;
+                            look.BloomTint = Vector3.One;
+                            look.BloomHdrBoost = 1.35f;
+                            look.BloomConvCore = 0.65f;
+                            look.BloomChromaDispersion = 0.30f;
+                            look.BloomStarStrength = 0.22f;
+                            look.BloomStarBlades = 0;
+                            break;
+                    }
+                }
             }
 
             float bInt = look.BloomIntensity;
@@ -187,12 +273,46 @@ public sealed partial class ColorView
                 ImGui.SetTooltip("6-Mip HDR Pyramidal Bloom (runs in linear Pre-Tonemap space using Native HDR when active).\n0.00 = Zero-cost OFF. Right-click to reset.");
 
             ImGui.BeginDisabled(look.BloomIntensity <= 0.001f);
-            int bMode = look.BloomBlendMode;
+            int bMode = Math.Clamp(look.BloomBlendMode, 0, BloomBlendModes.Length - 1);
             ImGui.SetNextItemWidth(260);
             if (ImGui.Combo("Bloom Blend Mode", ref bMode, BloomBlendModes, BloomBlendModes.Length))
             {
                 _state.PushUndo();
                 look.BloomBlendMode = bMode;
+            }
+
+            if (look.BloomBlendMode >= 2)
+            {
+                ImGui.Indent(10f);
+                float convCore = look.BloomConvCore;
+                if (SliderWithUndo("PSF Core Focus##bl_core", ref convCore, 0f, 1f, "%.2f", 0.55f))
+                    look.BloomConvCore = convCore;
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("Controls the optical Point Spread Function curve.\nLower = Wider cinema veiling glare · Higher = Razor-crisp pinpoint specular core with dark-safe shadows.\nRight-click to reset.");
+
+                float chromaDisp = look.BloomChromaDispersion;
+                if (SliderWithUndo("Spectral Glass Dispersion##bl_chr", ref chromaDisp, 0f, 1f, "%.2f", 0.25f))
+                    look.BloomChromaDispersion = chromaDisp;
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("Physical glass optical dispersion inside the bloom halo (Red scatters slightly wider than Blue, like real coated cinema lenses).\nRight-click to reset.");
+
+                float starStr = look.BloomStarStrength;
+                if (SliderWithUndo("Aperture Starburst##bl_star", ref starStr, 0f, 1f, "%.2f", 0f))
+                    look.BloomStarStrength = starStr;
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("Optical aperture blade diffraction spikes on bright HDR light sources (lamps, stars, crystals, Neon Orbs).\n0.00 = Zero-cost OFF. Right-click to reset.");
+
+                if (look.BloomStarStrength > 0.001f)
+                {
+                    int bladeIdx = Math.Clamp(look.BloomStarBlades, 0, BloomStarBladeModes.Length - 1);
+                    ImGui.SetNextItemWidth(220);
+                    if (ImGui.Combo("Diffraction Pattern##bl_bld", ref bladeIdx, BloomStarBladeModes, BloomStarBladeModes.Length))
+                    {
+                        _state.PushUndo();
+                        look.BloomStarBlades = bladeIdx;
+                    }
+                }
+                ImGui.Unindent(10f);
             }
 
             float bRad = look.BloomRadius;
@@ -228,7 +348,7 @@ public sealed partial class ColorView
             ImGui.EndDisabled();
         }
 
-        if (ImGui.CollapsingHeader("Spectral Chromatic Aberration (Optical Prism)", ImGuiTreeNodeFlags.DefaultOpen))
+        if (StudioTheme.GlassCollapsingHeader("Spectral Chromatic Aberration (Optical Prism)", StudioTheme.AccentColor, ImGuiTreeNodeFlags.DefaultOpen))
         {
             float caStr = look.CaStrength;
             if (SliderWithUndo("Chromatic Aberration", ref caStr, -1.0f, 1.0f, "%+.2f", 0f)) look.CaStrength = caStr;
@@ -263,8 +383,8 @@ public sealed partial class ColorView
             ImGui.EndDisabled();
         }
 
-        // Opsi 1: Edge-Aware Anti-Aliasing (Mode Pills + 3 Sliders + Edge Debug)
-        if (ImGui.CollapsingHeader("Edge-Aware Anti-Aliasing & Micro-Sharpen (16F)", ImGuiTreeNodeFlags.DefaultOpen))
+        // Opsi 1: Edge-Aware Anti-Aliasing (Mode Pills + Clean Hide on Off)
+        if (StudioTheme.GlassCollapsingHeader("Edge-Aware Anti-Aliasing & Micro-Sharpen", StudioTheme.AccentColor, ImGuiTreeNodeFlags.DefaultOpen))
         {
             float availW = ImGui.GetContentRegionAvail().X;
             const float gap = 5f;
@@ -276,13 +396,12 @@ public sealed partial class ColorView
                 "Crisp (5-step Luma + Depth Edge AA — smooths hair, outfits & Stage Depth edges while keeping skin/eyes sharp)",
                 "Ultra (9-step Subpixel Edge AA — strongest smoothing for 1080p/1440p without DLSS)",
             ];
-            var cyanAccent = new Vector4(0.32f, 0.88f, 0.96f, 1f);
 
             for (int m = 0; m < 3; m++)
             {
                 if (m > 0) ImGui.SameLine(0, gap);
                 bool active = look.AaMode == m;
-                if (StudioTheme.DrawOptionPill($"##aaMode_{m}", aaModes[m], new Vector2(pillW, 24f), active, cyanAccent, aaTips[m]))
+                if (StudioTheme.DrawOptionPill($"##aaMode_{m}", aaModes[m], new Vector2(pillW, 24f), active, StudioTheme.AccentColor, aaTips[m]))
                 {
                     if (look.AaMode != m)
                     {
@@ -329,7 +448,7 @@ public sealed partial class ColorView
         }
 
         // Opsi 1: Organic Film Grain (ISO Stock Pills + 4 Sliders + 24fps Cinema Motion)
-        if (ImGui.CollapsingHeader("Organic Film Grain (35mm / Medium Format)", ImGuiTreeNodeFlags.DefaultOpen))
+        if (StudioTheme.GlassCollapsingHeader("Organic Film Grain (35mm / Medium Format)", StudioTheme.AccentColor, ImGuiTreeNodeFlags.DefaultOpen))
         {
             float availW = ImGui.GetContentRegionAvail().X;
             const float gap = 5f;
@@ -352,7 +471,7 @@ public sealed partial class ColorView
             {
                 if (i > 0) ImGui.SameLine(0, gap);
                 bool active = activeStock == i;
-                if (StudioTheme.DrawOptionPill($"##grainIso_{i}", isoLabels[i], new Vector2(pillW, 24f), active, goldAccent, isoTips[i]))
+                if (StudioTheme.DrawOptionPill($"##grainIso_{i}", isoLabels[i], new Vector2(pillW, 24f), active, StudioTheme.AccentColor, isoTips[i]))
                 {
                     _state.PushUndo();
                     switch (i)
@@ -426,7 +545,7 @@ public sealed partial class ColorView
         }
 
         // Opsi 1: Cinematic Optical Finish — Black Pro-Mist Diffusion & Anamorphic Streak
-        if (ImGui.CollapsingHeader("Black Pro-Mist & Anamorphic Streak", ImGuiTreeNodeFlags.DefaultOpen))
+        if (StudioTheme.GlassCollapsingHeader("Black Pro-Mist & Anamorphic Streak", StudioTheme.AccentColor, ImGuiTreeNodeFlags.DefaultOpen))
         {
             float availW = ImGui.GetContentRegionAvail().X;
             const float gap = 5f;
@@ -473,8 +592,7 @@ public sealed partial class ColorView
             {
                 if (i > 0) ImGui.SameLine(0, gap);
                 bool active = activeOpt == i;
-                Vector4 accent = (i == 2) ? blueAccent : tealAccent;
-                if (StudioTheme.DrawOptionPill($"##optFin_{i}", optLabels[i], new Vector2(pillW, 24f), active, accent, optTips[i]))
+                if (StudioTheme.DrawOptionPill($"##optFin_{i}", optLabels[i], new Vector2(pillW, 24f), active, StudioTheme.AccentColor, optTips[i]))
                 {
                     _state.PushUndo();
                     var pv = optPresets[i];
@@ -527,30 +645,35 @@ public sealed partial class ColorView
             Vector3 stTint = look.StreakTint;
             if (ColorEdit3WithUndo("Streak Tint##opt_stc", ref stTint)) look.StreakTint = stTint;
 
-            // Quick Cinema Coating Swatches (Blue / Warm Gold / Neutral) + Reset
-            ImGui.TextDisabled("Coating:");
-            ImGui.SameLine(0, 6);
-            if (ImGui.SmallButton("Cinema Blue##opt_cb"))
+            // Quick Cinema Coating Swatches (Blue / Warm Gold / Neutral) + Reset — Unified Equal-Width Pill Row
+            float coatW = ImGui.GetContentRegionAvail().X;
+            const float cGap = 4f;
+            float cPillW = MathF.Max(58f, MathF.Floor((coatW - cGap * 3f) / 4f));
+            bool isBlue = Vector3.Distance(look.StreakTint, new Vector3(0.38f, 0.70f, 1.00f)) < 0.05f;
+            bool isGold = Vector3.Distance(look.StreakTint, new Vector3(1.00f, 0.76f, 0.42f)) < 0.05f;
+            bool isNeut = Vector3.Distance(look.StreakTint, new Vector3(1.00f, 0.98f, 0.95f)) < 0.05f;
+
+            if (StudioTheme.DrawOptionPill("##opt_cb", "Cinema Blue", new Vector2(cPillW, 24f), isBlue, StudioTheme.AccentColor, "Classic Panavision cyan-blue lens coating."))
             {
                 _state.PushUndo();
                 look.StreakTint = new Vector3(0.38f, 0.70f, 1.00f);
             }
-            ImGui.SameLine(0, 4);
-            if (ImGui.SmallButton("Warm Gold##opt_cg"))
+            ImGui.SameLine(0, cGap);
+            if (StudioTheme.DrawOptionPill("##opt_cg", "Warm Gold", new Vector2(cPillW, 24f), isGold, StudioTheme.AccentColor, "Amber vintage anamorphic lens coating."))
             {
                 _state.PushUndo();
                 look.StreakTint = new Vector3(1.00f, 0.76f, 0.42f);
             }
-            ImGui.SameLine(0, 4);
-            if (ImGui.SmallButton("Neutral##opt_cn"))
+            ImGui.SameLine(0, cGap);
+            if (StudioTheme.DrawOptionPill("##opt_cn", "Neutral", new Vector2(cPillW, 24f), isNeut, StudioTheme.AccentColor, "Clean white neutral anamorphic flare."))
             {
                 _state.PushUndo();
                 look.StreakTint = new Vector3(1.00f, 0.98f, 0.95f);
             }
             ImGui.EndDisabled();
 
-            ImGui.SameLine(0, 8);
-            if (ImGui.SmallButton("Reset##opt_fin_rst"))
+            ImGui.SameLine(0, cGap);
+            if (StudioTheme.DrawOptionPill("##opt_fin_rst", "Reset", new Vector2(coatW - cPillW * 3f - cGap * 3f, 24f), false, StudioTheme.AccentColor, "Reset Black Pro-Mist & Anamorphic Streak."))
             {
                 _state.PushUndo();
                 look.ProMistStrength = 0.0f;
@@ -565,7 +688,7 @@ public sealed partial class ColorView
         }
 
         // Opsi 1: Procedural Analog Light Leaks & Crystal Prism
-        if (ImGui.CollapsingHeader("Analog Light Leaks & Crystal Prism", ImGuiTreeNodeFlags.DefaultOpen))
+        if (StudioTheme.GlassCollapsingHeader("Analog Light Leaks & Crystal Prism", StudioTheme.AccentColor, ImGuiTreeNodeFlags.DefaultOpen))
         {
             float availW = ImGui.GetContentRegionAvail().X;
             const float gap = 5f;
@@ -587,7 +710,7 @@ public sealed partial class ColorView
             {
                 if (i > 0) ImGui.SameLine(0, gap);
                 bool active = activeLeak == i;
-                if (StudioTheme.DrawOptionPill($"##leakStyle_{i}", leakLabels[i], new Vector2(pillW, 24f), active, coralAccent, leakTips[i]))
+                if (StudioTheme.DrawOptionPill($"##leakStyle_{i}", leakLabels[i], new Vector2(pillW, 24f), active, StudioTheme.AccentColor, leakTips[i]))
                 {
                     _state.PushUndo();
                     if (i == 0)
@@ -646,7 +769,7 @@ public sealed partial class ColorView
             }
         }
 
-        if (ImGui.CollapsingHeader("Sensor Color Science & Tone Tuning (Data-Driven ISP)"))
+        if (StudioTheme.GlassCollapsingHeader("Sensor Color Science & Tone Tuning (Data-Driven ISP)", StudioTheme.AccentColor))
         {
             float dens = cam.ColorDensity;
             if (SliderWithUndo("16-Bit Color Density (Sky/Foliage)", ref dens, 0f, 1f, "%.2f")) cam.ColorDensity = dens;
@@ -718,48 +841,122 @@ public sealed partial class ColorView
         ImGui.Separator();
         ImGui.PushItemWidth(Math.Max(180f, ImGui.GetContentRegionAvail().X * 0.56f));
 
-        if (_stackedDof != null && ImGui.CollapsingHeader("GPose Optical Stack (True Physical Bokeh — 0% Hair Halo)", ImGuiTreeNodeFlags.DefaultOpen))
+        if (_stackedDof != null && StudioTheme.GlassCollapsingHeader("GPose Optical Stack & Pixel-Shift Super-Resolution", StudioTheme.AccentColor, ImGuiTreeNodeFlags.DefaultOpen))
         {
             bool inGpose = _clientState.IsGPosing;
             bool isBusy = _stackedDof.Phase != OpticalStackPhase.Idle;
+            bool isPixelShift = _stackedDof.Mode == OpticalStackMode.PixelShiftSuperRes;
 
-            int fIdx = _stackedDof.SelectedFramesIndex;
+            // Mode selector pills: Optical Bokeh Stack | Pixel-Shift Super-Res (SSAA)
+            float stkAvailW = ImGui.GetContentRegionAvail().X;
+            const float stkGap = 5f;
+            float stkPillW = MathF.Max(110f, MathF.Floor((stkAvailW - stkGap) * 0.5f));
             if (isBusy) ImGui.BeginDisabled();
-            if (ImGui.Combo("Stack Samples", ref fIdx, "32 Frames (Fast)\064 Frames (Balanced)\0128 Frames (Ultra Smooth)\0256 Frames (Cinema Still)\0"))
-                _stackedDof.SelectedFramesIndex = Math.Clamp(fIdx, 0, StackedDofController.FrameCountPresets.Length - 1);
+            if (StudioTheme.DrawOptionPill("##stk_mode_bokeh", "Optical Bokeh Stack", new Vector2(stkPillW, 24f), !isPixelShift, StudioTheme.AccentColor,
+                "Steps camera across physical lens aperture for 100% real optical bokeh with ZERO hair/transparency haloing (requires Lens DoF ON)."))
+                _stackedDof.Mode = OpticalStackMode.OpticalBokeh;
+            ImGui.SameLine(0, stkGap);
+            if (StudioTheme.DrawOptionPill("##stk_mode_ps", "Pixel-Shift Super-Res (SSAA)", new Vector2(stkPillW, 24f), isPixelShift, StudioTheme.AccentColor,
+                "Sony/Hasselblad-style multi-frame sub-pixel Halton(2,3) projection shift.\nDelivers 4K/8K-crisp alpha hair, eyelashes & fabric detail at native resolution — zero window upscale, zero extra VRAM, works even with Lens DoF OFF!\nBest results with FFXIV native 100% resolution (FXAA / Off / TSCMAA)."))
+                _stackedDof.Mode = OpticalStackMode.PixelShiftSuperRes;
             if (isBusy) ImGui.EndDisabled();
 
-            if (!isBusy)
+            isPixelShift = _stackedDof.Mode == OpticalStackMode.PixelShiftSuperRes;
+            ImGui.Spacing();
+
+            if (isPixelShift)
             {
-                bool canStart = inGpose && _state.DoFEnabled;
-                if (!canStart) ImGui.BeginDisabled();
-                ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.10f, 0.50f, 0.38f, 0.96f));
-                ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.14f, 0.60f, 0.46f, 1.00f));
-                ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.08f, 0.42f, 0.32f, 1.00f));
-                ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1.00f, 1.00f, 1.00f, 1.00f));
-                if (ImGui.Button("Capture Optical Stack (Freeze Pose First)"))
-                    _stackedDof.RequestCapture();
-                ImGui.PopStyleColor(4);
-                if (!canStart) ImGui.EndDisabled();
+                int psIdx = _stackedDof.SelectedPixelShiftFramesIndex;
+                if (isBusy) ImGui.BeginDisabled();
+                if (ImGui.Combo("Super-Res Samples##ps_smpl", ref psIdx, "8x SSAA (Instant · ~0.2s)\016x SSAA (4K Crisp · Recommended)\032x SSAA (8K Studio)\0"))
+                    _stackedDof.SelectedPixelShiftFramesIndex = Math.Clamp(psIdx, 0, StackedDofController.PixelShiftFramePresets.Length - 1);
+
+                int spIdx = _stackedDof.SelectedPixelShiftSpreadIndex;
+                if (ImGui.Combo("Sub-Pixel Filter##ps_spr", ref spIdx, "Crisp Detail (0.75 px)\0Balanced 4K/8K (0.90 px)\0Ultra Smooth Hair (1.00 px)\0"))
+                    _stackedDof.SelectedPixelShiftSpreadIndex = Math.Clamp(spIdx, 0, StackedDofController.PixelShiftSpreadPresets.Length - 1);
+                if (isBusy) ImGui.EndDisabled();
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    ImGui.SetTooltip("Steps the GPose camera microscopically across your physical lens aperture and accumulates frames in linear RGBA16F (50% less 4K/8K VRAM).\nProduces 100% real optical bokeh with ZERO hair/transparency haloing.\nRequires: GPose active, Lens DoF ON, and pose/motion frozen.");
+                    ImGui.SetTooltip("Controls sub-pixel jitter span per pixel:\n0.75 px = Maximum micro-texture crispness\n0.90 px = Balanced sharp fabric + smooth hair\n1.00 px = Full pixel box filter for maximum edge anti-aliasing.");
+
+                if (!isBusy)
+                {
+                    bool canStart = inGpose;
+                    if (!canStart) ImGui.BeginDisabled();
+                    ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.10f, 0.50f, 0.38f, 0.96f));
+                    ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.14f, 0.60f, 0.46f, 1.00f));
+                    ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.08f, 0.42f, 0.32f, 1.00f));
+                    ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1.00f, 1.00f, 1.00f, 1.00f));
+                    int nFrames = StackedDofController.PixelShiftFramePresets[Math.Clamp(_stackedDof.SelectedPixelShiftFramesIndex, 0, StackedDofController.PixelShiftFramePresets.Length - 1)];
+                    if (ImGui.Button($"Capture {nFrames}x Pixel-Shift Super-Res (Freeze Pose First)"))
+                    {
+                        _longExposure?.StopAndClear(string.Empty);
+                        _stackedDof.RequestCapture();
+                    }
+                    ImGui.PopStyleColor(4);
+                    if (!canStart) ImGui.EndDisabled();
+                    if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                        ImGui.SetTooltip("Captures 8–32 sub-pixel-jittered frames in linear 16-bit HDR for true geometric & alpha-hair supersampling without resizing the game window.\nWorks even with Lens DoF OFF; freeze pose/motion in GPose first!");
+                }
+                else
+                {
+                    ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.70f, 0.20f, 0.22f, 0.96f));
+                    ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.82f, 0.26f, 0.28f, 1.00f));
+                    ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.58f, 0.16f, 0.18f, 1.00f));
+                    ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1.00f, 1.00f, 1.00f, 1.00f));
+                    if (ImGui.Button(_stackedDof.Phase == OpticalStackPhase.Hold ? "Clear Pixel-Shift Frame (Resume Live)" : "Cancel Pixel-Shift"))
+                        _stackedDof.StopAndClear("Cleared.");
+                    ImGui.PopStyleColor(4);
+                }
+
+                bool psLiveDof = _stackedDof.PixelShiftIncludeLiveDof;
+                if (ImGui.Checkbox("Include Live Lens DoF (Post-Capture)##ps_dof", ref psLiveDof))
+                    _stackedDof.PixelShiftIncludeLiveDof = psLiveDof;
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("When Lens DoF is ON, applies live adjustable bokeh on top of the razor-sharp Pixel-Shift Super-Resolution frame (even while Frozen!).");
             }
             else
             {
-                ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.70f, 0.20f, 0.22f, 0.96f));
-                ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.82f, 0.26f, 0.28f, 1.00f));
-                ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.58f, 0.16f, 0.18f, 1.00f));
-                ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1.00f, 1.00f, 1.00f, 1.00f));
-                if (ImGui.Button(_stackedDof.Phase == OpticalStackPhase.Hold ? "Clear Held Stack (Resume Live)" : "Cancel Optical Stack"))
-                    _stackedDof.StopAndClear("Cleared.");
-                ImGui.PopStyleColor(4);
-            }
+                int fIdx = _stackedDof.SelectedFramesIndex;
+                if (isBusy) ImGui.BeginDisabled();
+                if (ImGui.Combo("Stack Samples", ref fIdx, "32 Frames (Fast)\064 Frames (Balanced)\0128 Frames (Ultra Smooth)\0256 Frames (Cinema Still)\0"))
+                    _stackedDof.SelectedFramesIndex = Math.Clamp(fIdx, 0, StackedDofController.FrameCountPresets.Length - 1);
+                if (isBusy) ImGui.EndDisabled();
 
-            bool autoRestack = _stackedDof.AutoRestackOnUpscale;
-            if (ImGui.Checkbox("Auto-Stack on 4K/8K Upscale (XIVWindowResizer)", ref autoRestack))
-                _stackedDof.AutoRestackOnUpscale = autoRestack;
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("When you upscale GPose (e.g. 1.00x -> 2.00x 4K in XIVWindowResizer), waits for ReShade resize to settle then automatically runs Optical Stack.\nResizing back down to 1.00x automatically clears the held stack and resumes live preview!");
+                if (!isBusy)
+                {
+                    bool canStart = inGpose && _state.DoFEnabled;
+                    if (!canStart) ImGui.BeginDisabled();
+                    ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.10f, 0.50f, 0.38f, 0.96f));
+                    ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.14f, 0.60f, 0.46f, 1.00f));
+                    ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.08f, 0.42f, 0.32f, 1.00f));
+                    ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1.00f, 1.00f, 1.00f, 1.00f));
+                    if (ImGui.Button("Capture Optical Stack (Freeze Pose First)"))
+                    {
+                        _longExposure?.StopAndClear(string.Empty);
+                        _stackedDof.RequestCapture();
+                    }
+                    ImGui.PopStyleColor(4);
+                    if (!canStart) ImGui.EndDisabled();
+                    if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                        ImGui.SetTooltip("Steps the GPose camera microscopically across your physical lens aperture and accumulates frames in linear RGBA16F (50% less 4K/8K VRAM).\nProduces 100% real optical bokeh with ZERO hair/transparency haloing.\nRequires: GPose active, Lens DoF ON, and pose/motion frozen.");
+                }
+                else
+                {
+                    ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.70f, 0.20f, 0.22f, 0.96f));
+                    ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.82f, 0.26f, 0.28f, 1.00f));
+                    ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.58f, 0.16f, 0.18f, 1.00f));
+                    ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1.00f, 1.00f, 1.00f, 1.00f));
+                    if (ImGui.Button(_stackedDof.Phase == OpticalStackPhase.Hold ? "Clear Held Stack (Resume Live)" : "Cancel Optical Stack"))
+                        _stackedDof.StopAndClear("Cleared.");
+                    ImGui.PopStyleColor(4);
+                }
+
+                bool autoRestack = _stackedDof.AutoRestackOnUpscale;
+                if (ImGui.Checkbox("Auto-Stack on 4K/8K Upscale (XIVWindowResizer)", ref autoRestack))
+                    _stackedDof.AutoRestackOnUpscale = autoRestack;
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("When you upscale GPose (e.g. 1.00x -> 2.00x 4K in XIVWindowResizer), waits for ReShade resize to settle then automatically runs Optical Stack.\nResizing back down to 1.00x automatically clears the held stack and resumes live preview!");
+            }
 
             if (_stackedDof.Phase is OpticalStackPhase.WarmUp or OpticalStackPhase.Run or OpticalStackPhase.Tail)
             {
@@ -782,7 +979,309 @@ public sealed partial class ColorView
             ImGui.TextDisabled($"Camera Hook: {_stackedDof.HookStatus}");
         }
 
-        if (ImGui.CollapsingHeader("Focus & 3D Target Eye-AF", ImGuiTreeNodeFlags.DefaultOpen))
+        if (_longExposure != null && (_config?.EnableExperimentalFeatures ?? false) && StudioTheme.GlassCollapsingHeader("GPose Long Exposure & Star Trails [Experimental]", StudioTheme.AccentColor, ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            bool inGpose = _clientState.IsGPosing;
+            bool isBusy = _longExposure.Phase is LongExposurePhase.WarmUp or LongExposurePhase.Capturing;
+            bool isCapturing = _longExposure.Phase == LongExposurePhase.Capturing;
+            bool isHolding = _longExposure.Phase == LongExposurePhase.Hold;
+
+            // Quick 1-Click Recipes: Silky Water | Star Trails | Cloud Sweep
+            float leAvailW = ImGui.GetContentRegionAvail().X;
+            const float leGap = 4f;
+            float lePillW = MathF.Max(78f, MathF.Floor((leAvailW - leGap * 2f) / 3f));
+
+            if (isBusy) ImGui.BeginDisabled();
+            ImGui.TextDisabled("Quick Recipes:");
+            bool isSilkyPreset = _longExposure.Mode == LongExposureMode.SmoothMotion && !_longExposure.EnableTimeLapse;
+            bool isStarPreset  = _longExposure.Mode == LongExposureMode.LightPainting && _longExposure.EnableTimeLapse;
+            bool isCloudPreset = _longExposure.Mode == LongExposureMode.SmoothMotion && _longExposure.EnableTimeLapse;
+            if (StudioTheme.DrawOptionPill("##le_q_water", "Silky Water", new Vector2(lePillW, 22f), isSilkyPreset, StudioTheme.AccentColor,
+                "1-Click Silky Water / Rain / Crowd Blur:\nSmooth Motion + 2.0s Shutter (ND Filter look)."))
+                _longExposure.ApplySilkyWaterPreset();
+            ImGui.SameLine(0, leGap);
+            if (StudioTheme.DrawOptionPill("##le_q_stars", "Star Trails", new Vector2(lePillW, 22f), isStarPreset, StudioTheme.AccentColor,
+                "1-Click Real FFXIV Star Trails:\nLight Painting (Threshold 0.22 + Moon Rejection ON) + Ultra Smooth 4K Frame-Locked Sweep (450 frames · 23:30 -> 01:00 ET) + Clear Skies + Live Sky Preview.\nAutomatically prevents moving moons from painting white bands across your star trails, and auto-restores original time & weather!"))
+                _longExposure.ApplyStarTrailPreset();
+            ImGui.SameLine(0, leGap);
+            if (StudioTheme.DrawOptionPill("##le_q_cloud", "Cloud Sweep", new Vector2(lePillW, 22f), isCloudPreset, StudioTheme.AccentColor,
+                "1-Click Dramatic Cloud & Sunset Sweep:\nSmooth Motion + 4.0s Shutter + Time-Lapse Sweep (+2.0h ET from current time)."))
+                _longExposure.ApplyCloudSweepPreset();
+
+            ImGui.Spacing();
+
+            // 3 Mode Pills: Smooth Motion (Silky Water), Light Painting (Live Composite), Trail Echo
+            string[] modeLabels = ["Smooth Motion", "Light Painting", "Trail Echo"];
+            string[] modeTips =
+            [
+                "Smooth Motion (ND Filter Average)\nIdeal for Silky Waterfalls, Ocean Waves, Rain, Cloud Sweeps & Crowd Motion Blur while your posed character stays 100% sharp.",
+                "Light Painting (Live Composite Peak)\nAccumulates glowing highlights above threshold onto a crisp base frame.\nIdeal for Real Star Trails (with Time-Lapse), Magic VFX, Fireworks, or dragging a Visible 3D Neon Orb in Darkroom!",
+                "Trail Echo (Cinema Rear-Curtain Decay)\nExponentially fades earlier motion into dynamic trailing streaks while keeping the final moment sharpest.",
+            ];
+            LongExposureMode[] modeValues = [LongExposureMode.SmoothMotion, LongExposureMode.LightPainting, LongExposureMode.TrailEcho];
+
+            for (int m = 0; m < 3; m++)
+            {
+                if (m > 0) ImGui.SameLine(0, leGap);
+                if (StudioTheme.DrawOptionPill($"##le_mode_{m}", modeLabels[m], new Vector2(lePillW, 24f), _longExposure.Mode == modeValues[m], StudioTheme.AccentColor, modeTips[m]))
+                    _longExposure.Mode = modeValues[m];
+            }
+
+            int sIdx = _longExposure.SelectedShutterIndex;
+            if (ImGui.Combo("Shutter Speed", ref sIdx, LongExposureController.ShutterPresetLabels, LongExposureController.ShutterPresetLabels.Length))
+                _longExposure.SelectedShutterIndex = Math.Clamp(sIdx, 0, LongExposureController.ShutterPresetsSec.Length - 1);
+
+            if (_longExposure.Mode == LongExposureMode.LightPainting)
+            {
+                float lpThr = _longExposure.LightPaintThreshold;
+                if (ImGui.SliderFloat("Light Threshold##le_thr", ref lpThr, 0.00f, 1.00f, "%.2f"))
+                    _longExposure.LightPaintThreshold = Math.Clamp(lpThr, 0f, 1f);
+                if (ImGui.IsItemClicked(ImGuiMouseButton.Right))
+                    _longExposure.LightPaintThreshold = 0.15f;
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("Minimum brightness required to paint light trails over the base scene.\n0.00 - 0.10 = Star Trails / Darkroom Neon · 0.15 = Night VFX · 0.40+ = Bright HDR highlights only.\nRight-click to reset.");
+
+                bool rejectMoon = _longExposure.RejectMoonGlow;
+                if (ImGui.Checkbox("Reject Moon / Large Sky Glow (Star Trails)##le_rmoon", ref rejectMoon))
+                    _longExposure.RejectMoonGlow = rejectMoon;
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("Prevents moving moons (full, half, or crescent) and bright lunar halos from painting thick white streaks across your Star Trails.\nOnly affects the skybox — pinpoint stars and all foreground lamps, eyes, and VFX remain 100% untouched.\nIf the moon is already in frame at shutter start, it stays crisp and static!");
+            }
+            else if (_longExposure.Mode == LongExposureMode.TrailEcho)
+            {
+                float trLen = _longExposure.TrailLength;
+                if (ImGui.SliderFloat("Trail Length##le_tr", ref trLen, 0.00f, 1.00f, "%.2f"))
+                    _longExposure.TrailLength = Math.Clamp(trLen, 0f, 1f);
+                if (ImGui.IsItemClicked(ImGuiMouseButton.Right))
+                    _longExposure.TrailLength = 0.65f;
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("Controls how slowly earlier frames fade out.\nLower = Short crisp echo · Higher = Long dreamy motion streaks.\nRight-click to reset.");
+            }
+
+            // Time-Lapse / Star Trail Sky Sync
+            bool tlOn = _longExposure.EnableTimeLapse;
+            if (ImGui.Checkbox("Time-Lapse Sky Sweep (Real Star Trails & Cloud Motion)##le_tl", ref tlOn))
+                _longExposure.EnableTimeLapse = tlOn;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Smoothly advances FFXIV's native Eorzea Time during shutter capture so real stars, moon & clouds rotate across the sky.\nAutomatically restores your original Eorzea Time & Weather when finished.\nTip: Disable Time Freeze in Brio/Ktisis while capturing Time-Lapse.");
+
+            if (_longExposure.EnableTimeLapse)
+            {
+                ImGui.Indent(10f);
+                bool hasSky = GposeTimeLapseDriver.TryReadCurrentSky(out long curEt, out _);
+                bool isBulbSelected = _longExposure.SelectedShutterIndex == LongExposureController.ShutterPresetsSec.Length - 1;
+
+                if (!isBulbSelected)
+                {
+                    float sweepH = _longExposure.TimeLapseSweepHours;
+                    if (ImGui.SliderFloat("Sweep Span (Eorzea Hours)##le_swp", ref sweepH, 0.5f, 8.0f, "+%.1f h ET"))
+                        _longExposure.TimeLapseSweepHours = Math.Clamp(sweepH, 0.5f, 8.0f);
+                    if (ImGui.IsItemClicked(ImGuiMouseButton.Right))
+                        _longExposure.TimeLapseSweepHours = 1.5f;
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip("How many Eorzea hours pass during the sweep.\nFrame-locked automatically so star arcs stay silky-smooth even at 4K/8K FPS!");
+
+                    int smIdx = _longExposure.SelectedTimeLapseSmoothnessIndex;
+                    if (ImGui.Combo("Trail Smoothness##le_sm", ref smIdx, LongExposureController.TimeLapseSmoothnessLabels, LongExposureController.TimeLapseSmoothnessLabels.Length))
+                        _longExposure.SelectedTimeLapseSmoothnessIndex = Math.Clamp(smIdx, 0, LongExposureController.TimeLapseFramesPerHourPresets.Length - 1);
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip($"Frame-locked step density ({_longExposure.ComputeRequiredTimeLapseFrames()} frames total for +{_longExposure.TimeLapseSweepHours:F1}h ET).\nHigher smoothness overlaps stars every 1-2 px at 4K so trails are 100% solid with zero dots/beading!");
+                }
+                else
+                {
+                    float bulbSpd = _longExposure.TimeLapseBulbSpeedMinutesPerSec;
+                    if (ImGui.SliderFloat("BULB Time Speed##le_bspd", ref bulbSpd, 5f, 180f, "%.0f ET min/s"))
+                        _longExposure.TimeLapseBulbSpeedMinutesPerSec = Math.Clamp(bulbSpd, 5f, 180f);
+                    if (ImGui.IsItemClicked(ImGuiMouseButton.Right))
+                        _longExposure.TimeLapseBulbSpeedMinutesPerSec = 45f;
+                }
+
+                bool customStart = _longExposure.UseCustomStartTime;
+                if (ImGui.Checkbox("Custom Start Time (ET)##le_cst", ref customStart))
+                    _longExposure.UseCustomStartTime = customStart;
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("Temporarily jumps the sky to your chosen Eorzea hour (e.g. 21:00 ET night) for the capture, then restores your real time afterward.\nGreat for shooting Star Trails even during daytime!");
+
+                if (_longExposure.UseCustomStartTime)
+                {
+                    float startHr = _longExposure.CustomStartHourEt;
+                    int hInt = (int)MathF.Floor(startHr);
+                    int mInt = (int)MathF.Round((startHr - hInt) * 60f);
+                    if (mInt >= 60) { hInt = (hInt + 1) % 24; mInt = 0; }
+                    if (ImGui.SliderFloat("Start Hour##le_shr", ref startHr, 0.0f, 23.75f, $"{hInt:D2}:{mInt:D2} ET"))
+                        _longExposure.CustomStartHourEt = MathF.Round(Math.Clamp(startHr, 0f, 23.75f) * 4f) * 0.25f;
+                    if (ImGui.IsItemClicked(ImGuiMouseButton.Right))
+                        _longExposure.CustomStartHourEt = 23.5f;
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip("Adjust Start Hour while Live Sky Preview is ON to position stars or move the moon out of frame.\nRight-click to reset to 23:30 ET.");
+                }
+
+                bool clrSky = _longExposure.ForceClearSkiesDuringCapture;
+                if (ImGui.Checkbox("Lock Clear Skies during Capture (Auto-Restore)##le_clr", ref clrSky))
+                    _longExposure.ForceClearSkiesDuringCapture = clrSky;
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("Temporarily sets Clear Skies (or Fair Skies if unsupported by zone) during capture so clouds do not block star trails, then restores zone weather automatically.");
+
+                bool livePrev = _longExposure.LiveSkyPreview;
+                if (ImGui.Checkbox("Live Sky Preview (Sync Sky while Adjusting)##le_prev", ref livePrev))
+                    _longExposure.LiveSkyPreview = livePrev;
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("Immediately previews your chosen Start Hour & Clear Skies live in GPose while you adjust sliders.\nUncheck or exit GPose to restore your original game time & weather.");
+
+                if (hasSky)
+                {
+                    long baseEt = (_timeLapseDriver != null && _timeLapseDriver.IsOverriding)
+                        ? _timeLapseDriver.OriginalBaseEorzeaTime
+                        : curEt;
+                    long previewStart = _longExposure.ComputeStartEorzeaTime(baseEt);
+                    if (_timeLapseDriver != null && _timeLapseDriver.IsSweeping)
+                    {
+                        ImGui.TextColored(StudioTheme.AdaptText(new Vector4(0.45f, 0.88f, 1.00f, 1f)),
+                            $"Sweeping Sky: {LongExposureController.FormatEorzeaTime(_timeLapseDriver.LiveSweepEorzeaTime)}");
+                    }
+                    else if (!isBulbSelected)
+                    {
+                        long previewEnd = previewStart + (long)Math.Round(_longExposure.TimeLapseSweepHours * 3600.0);
+                        string liveTag = (_timeLapseDriver != null && _timeLapseDriver.IsOverriding) ? " [LIVE PREVIEW]" : string.Empty;
+                        ImGui.TextDisabled($"Sky Window{liveTag}: {LongExposureController.FormatEorzeaTime(previewStart)} -> {LongExposureController.FormatEorzeaTime(previewEnd)}");
+                        if (_longExposure.Mode == LongExposureMode.LightPainting
+                            && LongExposureController.DoesSweepCrossDaylight(previewStart, _longExposure.TimeLapseSweepHours))
+                        {
+                            ImGui.TextColored(StudioTheme.StatusAmber,
+                                "Tip: Sweep crosses daytime/dawn (05:15-18:45 ET) — use 20:00-04:30 ET for dark Star Trails!");
+                        }
+                    }
+                    else
+                    {
+                        ImGui.TextDisabled($"Start Sky: {LongExposureController.FormatEorzeaTime(previewStart)}");
+                    }
+                }
+
+                if (_timeLapseDriver != null && _timeLapseDriver.HasExternalTimeConflict)
+                {
+                    ImGui.Spacing();
+                    string warnMsg = $"External Time/Weather override detected ({_timeLapseDriver.ExternalConflictReason}). Disable Time Freeze / Weather Lock in Brio or Ktisis for smooth Star Trails.";
+                    float warnAvailW = MathF.Max(120f, ImGui.GetContentRegionAvail().X);
+                    float warnTextH = ImGui.CalcTextSize(warnMsg, false, MathF.Max(80f, warnAvailW - 16f)).Y;
+                    ImGui.PushStyleColor(ImGuiCol.ChildBg, new Vector4(0.32f, 0.22f, 0.05f, 0.42f));
+                    ImGui.PushStyleColor(ImGuiCol.Border, StudioTheme.StatusAmber);
+                    ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, 4f);
+                    ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(8f, 6f));
+                    if (ImGui.BeginChild("##le_conflict_warn", new Vector2(warnAvailW, warnTextH + 14f), true, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
+                    {
+                        ImGui.PushStyleColor(ImGuiCol.Text, StudioTheme.AdaptText(StudioTheme.StatusAmber));
+                        ImGui.TextWrapped(warnMsg);
+                        ImGui.PopStyleColor();
+                    }
+                    ImGui.EndChild();
+                    ImGui.PopStyleVar(2);
+                    ImGui.PopStyleColor(2);
+                }
+
+                ImGui.Spacing();
+                ImGui.PushStyleColor(ImGuiCol.Text, StudioTheme.AdaptText(StudioTheme.StatusAmber));
+                ImGui.TextWrapped("Star Trails & Sky Sweep Notes:");
+                ImGui.PopStyleColor();
+                ImGui.PushStyleColor(ImGuiCol.Text, StudioTheme.UiTextMuted);
+                ImGui.Bullet(); ImGui.TextWrapped("Brio / Ktisis / Weatherman Guard: Disable Time Freeze, Time Override, and Weather Lock in Brio or Ktisis before opening the shutter. Lumia watches passively and warns you live if another tool fights the sky sweep.");
+                ImGui.Bullet(); ImGui.TextWrapped("Moon Rejection: Keep 'Reject Moon / Large Sky Glow' checked so moving moons (full, half, or crescent) never leave thick white bands across your star trails — if the moon is already framed when you open the shutter, it stays crisp and static!");
+                ImGui.PopStyleColor();
+                ImGui.Unindent(10f);
+            }
+            if (isBusy) ImGui.EndDisabled();
+
+            if (_longExposure.Phase == LongExposurePhase.Idle)
+            {
+                bool canStart = inGpose;
+                if (!canStart) ImGui.BeginDisabled();
+                ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.10f, 0.50f, 0.38f, 0.96f));
+                ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.14f, 0.60f, 0.46f, 1.00f));
+                ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.08f, 0.42f, 0.32f, 1.00f));
+                ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1.00f, 1.00f, 1.00f, 1.00f));
+                string btnLabel = _longExposure.IsSelectedBulb
+                    ? "Open BULB Shutter (Manual Capture)"
+                    : (_longExposure.EnableTimeLapse
+                        ? $"Open Time-Lapse Shutter ({_longExposure.ComputeRequiredTimeLapseFrames()} frames · +{_longExposure.TimeLapseSweepHours:F1}h ET)"
+                        : $"Open Shutter ({LongExposureController.ShutterPresetsSec[_longExposure.SelectedShutterIndex]:F1}s Long Exposure)");
+                if (ImGui.Button(btnLabel))
+                {
+                    _stackedDof?.StopAndClear(string.Empty);
+                    _longExposure.StartCapture();
+                }
+                ImGui.PopStyleColor(4);
+                if (!canStart) ImGui.EndDisabled();
+                if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                    ImGui.SetTooltip("Captures real multi-frame Long Exposure in linear RGBA16F upstream of ColorStudio (works even when Lens DoF is OFF!).\nOnce frozen, you can still tweak Color Grading, Bloom & Overlays live before taking your screenshot.\nRequires: GPose active.");
+            }
+            else if (isBusy)
+            {
+                if (isCapturing)
+                {
+                    ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.76f, 0.50f, 0.12f, 0.96f));
+                    ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.88f, 0.60f, 0.18f, 1.00f));
+                    ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.64f, 0.40f, 0.08f, 1.00f));
+                    ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1.00f, 1.00f, 1.00f, 1.00f));
+                    string freezeLabel = _longExposure.IsBulbMode ? "Close Shutter & Freeze" : "Freeze Early";
+                    if (ImGui.Button(freezeLabel))
+                        _longExposure.CloseShutterAndHold();
+                    ImGui.PopStyleColor(4);
+                    ImGui.SameLine(0, 6);
+                }
+
+                ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.70f, 0.20f, 0.22f, 0.96f));
+                ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.82f, 0.26f, 0.28f, 1.00f));
+                ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.58f, 0.16f, 0.18f, 1.00f));
+                ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1.00f, 1.00f, 1.00f, 1.00f));
+                if (ImGui.Button("Cancel##le_cancel"))
+                    _longExposure.StopAndClear("Cancelled.");
+                ImGui.PopStyleColor(4);
+
+                if (isCapturing && !_longExposure.IsBulbMode)
+                {
+                    string progLabel = _longExposure.IsFrameLockedTimeLapse
+                        ? $"{_longExposure.CapturedFrames} / {_longExposure.TargetFrames} frames ({_longExposure.ElapsedSeconds:F1}s)"
+                        : $"{_longExposure.ElapsedSeconds:F1}s / {_longExposure.TargetSeconds:F1}s ({_longExposure.CapturedFrames} frames)";
+                    ImGui.ProgressBar(_longExposure.Progress01, new Vector2(-1f, 0f), progLabel);
+                }
+            }
+            else if (isHolding)
+            {
+                ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.70f, 0.20f, 0.22f, 0.96f));
+                ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.82f, 0.26f, 0.28f, 1.00f));
+                ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.58f, 0.16f, 0.18f, 1.00f));
+                ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1.00f, 1.00f, 1.00f, 1.00f));
+                if (ImGui.Button("Clear Frozen Exposure (Resume Live)"))
+                    _longExposure.StopAndClear("Cleared.");
+                ImGui.PopStyleColor(4);
+            }
+
+            bool autoClearCam = _longExposure.AutoResetOnCameraMove;
+            if (ImGui.Checkbox("Auto-Clear on Camera Move##le_cam", ref autoClearCam))
+                _longExposure.AutoResetOnCameraMove = autoClearCam;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("ON (Recommended): Automatically clears exposure if you nudge the camera.\nOFF: Allows intentional camera pan / tilt during exposure for artistic ICM motion streaks.");
+
+            ImGui.SameLine(0, 12);
+            bool incDof = _longExposure.IncludeLiveDof;
+            if (ImGui.Checkbox("Include Live Lens DoF##le_dof", ref incDof))
+                _longExposure.IncludeLiveDof = incDof;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("When Lens DoF is ON, combines live bokeh with Long Exposure (e.g., blurred silky waterfall behind a sharp portrait).\nIgnored automatically when Lens DoF is OFF.");
+
+            if (!string.IsNullOrEmpty(_longExposure.StatusMessage))
+            {
+                Vector4 leMsgCol = isHolding
+                    ? StudioTheme.StatusGreen
+                    : (_longExposure.Phase == LongExposurePhase.Idle
+                        ? StudioTheme.StatusAmber
+                        : StudioTheme.AdaptText(new Vector4(0.45f, 0.88f, 1.00f, 1f)));
+                ImGui.PushStyleColor(ImGuiCol.Text, leMsgCol);
+                ImGui.TextWrapped(_longExposure.StatusMessage);
+                ImGui.PopStyleColor();
+            }
+        }
+
+        if (StudioTheme.GlassCollapsingHeader("Focus & 3D Target Eye-AF", StudioTheme.AccentColor, ImGuiTreeNodeFlags.DefaultOpen))
         {
             int fm = opt.FocusMode;
             if (ImGui.Combo("Focus Mode", ref fm, FocusModes, FocusModes.Length)) { _state.PushUndo(); opt.FocusMode = fm; }
@@ -841,7 +1340,7 @@ public sealed partial class ColorView
             }
         }
 
-        if (ImGui.CollapsingHeader("Portrait Auto-Blur (Keep Entire Subject Sharp)", ImGuiTreeNodeFlags.DefaultOpen))
+        if (StudioTheme.GlassCollapsingHeader("Portrait Auto-Blur (Keep Entire Subject Sharp)", StudioTheme.AccentColor, ImGuiTreeNodeFlags.DefaultOpen))
         {
             bool pOn = opt.PortraitAutoBlur;
             if (ImGui.Checkbox("Enable Portrait Auto-Blur (Subject Safe Zone + Max BG Blur)", ref pOn))
@@ -885,7 +1384,7 @@ public sealed partial class ColorView
             }
         }
 
-        if (ImGui.CollapsingHeader("Camera Sensor & Lens Optics", ImGuiTreeNodeFlags.DefaultOpen))
+        if (StudioTheme.GlassCollapsingHeader("Camera Sensor & Lens Optics", StudioTheme.AccentColor, ImGuiTreeNodeFlags.DefaultOpen))
         {
             Vector2 sensBtn = new(30f, 24f);
             float sBaseX = ImGui.GetCursorPosX();
@@ -946,7 +1445,7 @@ public sealed partial class ColorView
         }
 
         // Opsi 1: Swirly Vintage Bokeh (Helios 44-2 / Petzval / Trioplan Soap-Bubble)
-        if (ImGui.CollapsingHeader("Swirly Vintage Bokeh (Helios / Petzval)", ImGuiTreeNodeFlags.DefaultOpen))
+        if (StudioTheme.GlassCollapsingHeader("Swirly Vintage Bokeh (Helios / Petzval)", StudioTheme.AccentColor, ImGuiTreeNodeFlags.DefaultOpen))
         {
             float availW = ImGui.GetContentRegionAvail().X;
             const float gap = 5f;
@@ -976,7 +1475,7 @@ public sealed partial class ColorView
             {
                 if (i > 0) ImGui.SameLine(0f, gap);
                 bool active = activeSwirl == i;
-                if (StudioTheme.DrawOptionPill($"##dof_swirl_{i}", swirlLabels[i], new Vector2(pillW, 24f), active, goldAccent, swirlTips[i]))
+                if (StudioTheme.DrawOptionPill($"##dof_swirl_{i}", swirlLabels[i], new Vector2(pillW, 24f), active, StudioTheme.AccentColor, swirlTips[i]))
                 {
                     _state.PushUndo();
                     switch (i)
@@ -1021,7 +1520,6 @@ public sealed partial class ColorView
             if (SliderWithUndo("Center Safe Zone##dof_swz", ref swSafe, 0.0f, 1.0f, "%.2f", 0.35f)) opt.SwirlSafeZone = swSafe;
             if (ImGui.IsItemHovered())
                 ImGui.SetTooltip("Lower = swirl begins close to the subject (Petzval).\nHigher = keeps inner bokeh round and swirls only the outer edges.");
-            ImGui.EndDisabled();
 
             // Compact live vintage bokeh diagram + lens character label + Reset
             Vector2 diagPos = ImGui.GetCursorScreenPos();
@@ -1063,7 +1561,6 @@ public sealed partial class ColorView
                 float rx = MathF.Max(1.4f, 3.6f * (1f - Math.Clamp(opt.CatEye * 0.45f + sf * 0.65f, 0f, 0.78f)));
                 float ry = 3.6f * (1f + sf * 0.75f);
                 Vector2 cPt = dCtr + new Vector2(dx, dy);
-                // 10-vertex oriented ellipse matching actual radial/tangential Petzval orb shape
                 for (int k = 0; k < 10; k++)
                 {
                     float a = (k / 10f) * MathF.PI * 2f;
@@ -1091,9 +1588,10 @@ public sealed partial class ColorView
                 opt.SwirlSafeZone = 0.35f;
             }
             ImGui.EndGroup();
+            ImGui.EndDisabled();
         }
 
-        if (ImGui.CollapsingHeader("Bokeh Geometry & Vintage Character"))
+        if (StudioTheme.GlassCollapsingHeader("Bokeh Geometry & Vintage Character", StudioTheme.AccentColor))
         {
             int bl = opt.Blades;
             if (SliderIntWithUndo("Aperture Blades (0 = Round)", ref bl, 0, 12)) opt.Blades = bl;
@@ -1115,7 +1613,7 @@ public sealed partial class ColorView
             if (SliderWithUndo("Longitudinal CA (LoCA)", ref ca, 0.0f, 0.60f, "%.2f")) opt.ChromaticAberration = ca;
         }
 
-        if (ImGui.CollapsingHeader("Quality & Focus Diagnostics"))
+        if (StudioTheme.GlassCollapsingHeader("Quality & Focus Diagnostics", StudioTheme.AccentColor))
         {
             int smp = opt.Samples;
             if (SliderIntWithUndo("Bokeh Samples", ref smp, 24, 192)) opt.Samples = smp;

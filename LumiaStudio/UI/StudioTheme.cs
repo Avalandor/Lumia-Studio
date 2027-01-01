@@ -851,8 +851,12 @@ public static partial class StudioTheme
         Vector2 size,
         bool active,
         Vector4 accent,
-        string? tooltip = null)
+        string? tooltip = null,
+        bool respectUnifiedAccent = true)
     {
+        if (respectUnifiedAccent)
+            accent = ResolveAccent(accent);
+
         Vector2 p0 = ImGui.GetCursorScreenPos();
         bool clicked = ImGui.InvisibleButton(id, size);
         bool hov = ImGui.IsItemHovered();
@@ -873,7 +877,7 @@ public static partial class StudioTheme
                     Math.Clamp(p.CardTop.Y * (1f - tint) + inkAcc.Y * tint, 0f, 1f),
                     Math.Clamp(p.CardTop.Z * (1f - tint) + inkAcc.Z * tint, 0f, 1f),
                     1.00f);
-                brd = new Vector4(inkAcc.X, inkAcc.Y, inkAcc.Z, hov ? 0.92f : 0.76f);
+                brd = new Vector4(inkAcc.X, inkAcc.Y, inkAcc.Z, hov ? 0.92f : 0.78f);
                 txt = new Vector4(inkAcc.X, inkAcc.Y, inkAcc.Z, 1.00f);
             }
             else
@@ -882,26 +886,39 @@ public static partial class StudioTheme
                 bg = new Vector4(p.ButtonBg.X * mul, p.ButtonBg.Y * mul, p.ButtonBg.Z * mul, 0.98f);
                 brd = hov
                     ? new Vector4(ActiveAccent.X, ActiveAccent.Y, ActiveAccent.Z, 0.58f)
-                    : new Vector4(0.118f, 0.176f, 0.290f, 0.24f);
+                    : new Vector4(p.Border.X, p.Border.Y, p.Border.Z, MathF.Max(p.Border.W, 0.26f));
                 txt = hov ? UiTextPrimary : UiTextSecondary;
             }
         }
         else
         {
-            bg = active
-                ? new Vector4(accent.X, accent.Y, accent.Z, held ? 0.28f : 0.22f)
-                : (hov ? new Vector4(0.18f, 0.20f, 0.27f, 0.96f) : new Vector4(0.12f, 0.14f, 0.19f, 0.92f));
-            brd = active
-                ? new Vector4(accent.X, accent.Y, accent.Z, 0.82f)
-                : new Vector4(0.28f, 0.31f, 0.40f, hov ? 0.72f : 0.50f);
-            txt = active ? accent : (hov ? new Vector4(0.95f, 0.97f, 1f, 1f) : new Vector4(0.72f, 0.76f, 0.85f, 0.94f));
+            if (active)
+            {
+                bg = new Vector4(accent.X, accent.Y, accent.Z, held ? 0.28f : (hov ? 0.25f : 0.20f));
+                brd = new Vector4(accent.X, accent.Y, accent.Z, hov ? 0.95f : 0.82f);
+                txt = accent;
+            }
+            else
+            {
+                float mul = held ? 0.88f : (hov ? 1.18f : 0.94f);
+                bg = new Vector4(
+                    MathF.Min(1f, p.ButtonBg.X * mul),
+                    MathF.Min(1f, p.ButtonBg.Y * mul),
+                    MathF.Min(1f, p.ButtonBg.Z * mul),
+                    0.94f);
+                brd = hov
+                    ? new Vector4(accent.X, accent.Y, accent.Z, 0.65f)
+                    : new Vector4(p.Border.X, p.Border.Y, p.Border.Z, MathF.Max(p.Border.W * 1.45f, 0.30f));
+                txt = hov ? p.Text : p.TextDisabled;
+            }
         }
 
         dl.AddRectFilled(p0, p0 + size, ImGui.ColorConvertFloat4ToU32(bg), 4.5f);
         dl.AddRect(p0, p0 + size, ImGui.ColorConvertFloat4ToU32(brd), 4.5f, ImDrawFlags.None, active ? 1.25f : 1.0f);
-        Vector2 ts = ImGui.CalcTextSize(label);
+        string displayLbl = TruncateTextWithEllipsis(label, MathF.Max(20f, size.X - 8f));
+        Vector2 ts = ImGui.CalcTextSize(displayLbl);
         dl.AddText(new Vector2(p0.X + (size.X - ts.X) * 0.5f, p0.Y + (size.Y - ts.Y) * 0.5f),
-            ImGui.ColorConvertFloat4ToU32(txt), label);
+            ImGui.ColorConvertFloat4ToU32(txt), displayLbl);
 
         if (hov && !string.IsNullOrEmpty(tooltip))
             ImGui.SetTooltip(tooltip);
@@ -1048,10 +1065,44 @@ public static partial class StudioTheme
     }
 
     /// <summary>
+    /// Truncates a string to fit within <paramref name="maxWidth"/> pixels using the active ImGui font,
+    /// appending "..." when clipped. Returns the original string untouched when it already fits.
+    /// </summary>
+    public static string TruncateTextWithEllipsis(string text, float maxWidth)
+    {
+        if (string.IsNullOrEmpty(text) || maxWidth <= 12f)
+            return string.Empty;
+
+        if (ImGui.CalcTextSize(text).X <= maxWidth)
+            return text;
+
+        const string ellipsis = "...";
+        float ellW = ImGui.CalcTextSize(ellipsis).X;
+        if (maxWidth <= ellW)
+            return ellipsis;
+
+        int lo = 0;
+        int hi = text.Length;
+        while (lo < hi)
+        {
+            int mid = (lo + hi + 1) >> 1;
+            if (ImGui.CalcTextSize(text.AsSpan(0, mid)).X + ellW <= maxWidth)
+                lo = mid;
+            else
+                hi = mid - 1;
+        }
+
+        if (lo <= 0)
+            return ellipsis;
+
+        return string.Concat(text.AsSpan(0, lo).TrimEnd(), ellipsis);
+    }
+
+    /// <summary>
     /// Low-allocation frosted-glass status pill primitive returning click &amp; hover state
     /// so callers can build tooltips lazily on hover without allocating delegates or strings every frame.
     /// </summary>
-    public static bool DrawStatusPillInteractive(string label, int state, bool clickable, out bool hovered, string? idOverride = null)
+    public static bool DrawStatusPillInteractive(string label, int state, bool clickable, out bool hovered, string? idOverride = null, bool appendStateSuffix = true)
     {
         Vector4 col = state switch
         {
@@ -1059,12 +1110,14 @@ public static partial class StudioTheme
             1 => StatusAmber,
             _ => StatusRed,
         };
-        string display = state switch
-        {
-            2 => label,
-            1 => $"{label}: OFF",
-            _ => $"{label}: ?",
-        };
+        string display = !appendStateSuffix
+            ? label
+            : state switch
+            {
+                2 => label,
+                1 => $"{label} · OFF",
+                _ => $"{label} · ?",
+            };
 
         Vector2 textSize = ImGui.CalcTextSize(display);
         float dotArea = 12f;
@@ -1105,21 +1158,23 @@ public static partial class StudioTheme
     /// Compact frosted-glass status pill chip (supports hover highlight, tooltip &amp; 1-click enable).
     /// state: 2 = Enabled (green), 1 = Disabled clickable (amber), 0 = Missing (rose).
     /// </summary>
-    public static void DrawStatusPill(string label, int state, string shaderDesc, Action onEnableClick, bool allowClickWhenMissing = false)
+    public static void DrawStatusPill(string label, int state, string shaderDesc, Action onEnableClick, bool allowClickWhenMissing = false, bool appendStateSuffix = true, string? statusLineOverride = null)
     {
         bool clickable = state == 1 || (allowClickWhenMissing && state == 0);
-        bool clicked = DrawStatusPillInteractive(label, state, clickable, out bool hov);
+        bool clicked = DrawStatusPillInteractive(label, state, clickable, out bool hov, appendStateSuffix: appendStateSuffix);
 
         if (hov)
         {
-            string tip = state switch
-            {
-                2 => $"{shaderDesc}\nStatus: ENABLED & READY",
-                1 => $"{shaderDesc}\nStatus: Disabled in ReShade.\nClick to 1-Click Enable!",
-                _ => allowClickWhenMissing
-                    ? $"{shaderDesc}\nClick to open Settings."
-                    : $"{shaderDesc}\nStatus: Shader not loaded in active ReShade preset.",
-            };
+            string tip = !string.IsNullOrEmpty(statusLineOverride)
+                ? $"{shaderDesc}\n{statusLineOverride}"
+                : state switch
+                {
+                    2 => $"{shaderDesc}\nStatus: ENABLED & READY",
+                    1 => $"{shaderDesc}\nStatus: Disabled in ReShade.\nClick to 1-Click Enable!",
+                    _ => allowClickWhenMissing
+                        ? $"{shaderDesc}\nClick to open Settings."
+                        : $"{shaderDesc}\nStatus: Shader not loaded in active ReShade preset.",
+                };
             ImGui.SetTooltip(tip);
         }
 
@@ -1153,6 +1208,116 @@ public static partial class StudioTheme
             ImGui.TextUnformatted(tooltip);
             ImGui.EndTooltip();
         }
+    }
+
+    /// <summary>
+    /// Draws a crisp vector Discord silhouette icon centered at <paramref name="center"/>.
+    /// </summary>
+    public static void DrawDiscordIcon(ImDrawListPtr dl, Vector2 center, float scale, uint fgCol, uint eyeCol)
+    {
+        float hw = 5.4f * scale;
+        float hh = 3.5f * scale;
+
+        // Upper rounded visor body
+        dl.AddRectFilled(
+            center + new Vector2(-hw, -hh),
+            center + new Vector2(hw, hh * 0.72f),
+            fgCol,
+            3.0f * scale);
+
+        // Subtle left & right lower controller ears
+        dl.AddCircleFilled(center + new Vector2(-hw * 0.64f, hh * 0.62f), 2.15f * scale, fgCol, 10);
+        dl.AddCircleFilled(center + new Vector2( hw * 0.64f, hh * 0.62f), 2.15f * scale, fgCol, 10);
+
+        // Smooth bridge across bottom cheeks
+        dl.AddRectFilled(
+            center + new Vector2(-hw * 0.62f, hh * 0.10f),
+            center + new Vector2( hw * 0.62f, hh * 0.72f),
+            fgCol,
+            1.0f * scale);
+
+        // Two crisp eyes punched out with surface color
+        float eyeX = 2.05f * scale;
+        float eyeY = -0.15f * scale;
+        float eyeR = 1.18f * scale;
+        dl.AddCircleFilled(center + new Vector2(-eyeX, eyeY), eyeR, eyeCol, 10);
+        dl.AddCircleFilled(center + new Vector2( eyeX, eyeY), eyeR, eyeCol, 10);
+    }
+
+    /// <summary>
+    /// Compact frosted Blurple pill (or solid Blurple CTA button) with vector Discord icon.
+    /// Pass null/empty <paramref name="label"/> for icon-only compact pill mode.
+    /// </summary>
+    public static bool DrawDiscordPillButton(string id, string? label, float height, string tooltip, bool solid = false)
+    {
+        bool hasLabel = !string.IsNullOrEmpty(label);
+        Vector2 txtSz = hasLabel ? ImGui.CalcTextSize(label!) : Vector2.Zero;
+        float iconW = 13f;
+        float padX = hasLabel ? 8f : 5.5f;
+        float gap = hasLabel ? 5f : 0f;
+        float w = hasLabel ? (padX * 2f + iconW + gap + txtSz.X) : MathF.Max(24f, height + 3f);
+        Vector2 size = new(w, height);
+
+        Vector2 origin = ImGui.GetCursorScreenPos();
+        Vector2 maxPos = origin + size;
+        bool clicked = ImGui.InvisibleButton(id, size);
+        bool hov = ImGui.IsItemHovered();
+        bool act = ImGui.IsItemActive();
+
+        var dl = ImGui.GetWindowDrawList();
+        bool light = IsLightTheme;
+        float rounding = solid ? 5.5f : height * 0.5f;
+
+        uint bgCol;
+        uint bdCol;
+        uint fgCol;
+        uint eyeCol;
+
+        if (solid)
+        {
+            Vector4 solidBg = act
+                ? new Vector4(0.28f, 0.33f, 0.80f, 1.00f)
+                : (hov ? new Vector4(0.41f, 0.46f, 0.98f, 1.00f) : new Vector4(0.345f, 0.396f, 0.949f, 0.98f));
+            bgCol = ImGui.ColorConvertFloat4ToU32(solidBg);
+            bdCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.55f, 0.62f, 1.00f, hov ? 0.85f : 0.45f));
+            fgCol = ImGui.ColorConvertFloat4ToU32(Vector4.One);
+            eyeCol = bgCol;
+        }
+        else
+        {
+            Vector4 blurple = light
+                ? new Vector4(0.28f, 0.32f, 0.77f, 1.00f)
+                : new Vector4(0.56f, 0.63f, 1.00f, 1.00f);
+            float bgA = act ? 0.30f : (hov ? 0.24f : (light ? 0.14f : 0.18f));
+            float bdA = act ? 0.90f : (hov ? 0.82f : (light ? 0.50f : 0.54f));
+            bgCol = U32(0.345f, 0.396f, 0.949f, bgA);
+            bdCol = U32(blurple.X, blurple.Y, blurple.Z, bdA);
+            fgCol = ImGui.ColorConvertFloat4ToU32(blurple);
+            var p = ActivePalette;
+            eyeCol = U32(p.WinBg.X, p.WinBg.Y, p.WinBg.Z, 1.0f);
+        }
+
+        dl.AddRectFilled(origin, maxPos, bgCol, rounding);
+        dl.AddRect(origin, maxPos, bdCol, rounding, ImDrawFlags.None, hov ? 1.25f : 1.0f);
+
+        Vector2 iconCenter = hasLabel
+            ? new Vector2(origin.X + padX + iconW * 0.5f, origin.Y + height * 0.5f)
+            : origin + size * 0.5f;
+        DrawDiscordIcon(dl, iconCenter, hasLabel ? 0.96f : 0.92f, fgCol, eyeCol);
+
+        if (hasLabel)
+        {
+            dl.AddText(new Vector2(origin.X + padX + iconW + gap, origin.Y + (height - txtSz.Y) * 0.5f), fgCol, label!);
+        }
+
+        if (hov && !string.IsNullOrEmpty(tooltip))
+        {
+            ImGui.BeginTooltip();
+            ImGui.TextUnformatted(tooltip);
+            ImGui.EndTooltip();
+        }
+
+        return clicked;
     }
 
     /// <summary>
